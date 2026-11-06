@@ -345,16 +345,165 @@ def test_check_catches_a_partial_roster(tmp_path):
     assert "mixed" in result.stdout.lower()
 
 
-def test_the_shipped_table_and_roster_agree(tmp_path):
-    """The committed state is cloud in the table and cloud in the frontmatter."""
+def _clean_columns(roles: dict[str, dict]) -> dict[str, dict[str, str]]:
+    """The rosters `--check` can call clean: a column every role has a value on.
+
+    The same rule `check()` applies through `mode_of`: a null cell is the table saying it
+    does not describe that role in that column, so a roster can never match it.
+    """
+    return {
+        column: {role: roles[role][column] for role in roles}
+        for column in ("cloud", "local")
+        if all(roles[role][column] is not None for role in roles)
+    }
+
+
+def _diverging_roles(roles: dict[str, dict], on_disk: dict[str, str]) -> list[str]:
+    """Roles whose on-disk model is on neither column of their own row.
+
+    Derived here from the two files rather than imported from the script: a fixture that
+    shares the code under test agrees with its bugs and cannot show the verdict was wrong.
+
+    One column is not the rule: `mode_of` tags a value matching the `local` cell too, so a
+    filled `local` column makes a fully local roster a clean state, and a derivation that
+    only knew `cloud` would fail red on the first machine that ran `--mode local`.
+    """
+    diverging = []
+    for role in roles:
+        columns = {roles[role]["cloud"], roles[role]["local"]} - {None}
+        disk = on_disk.get(role)
+        if disk is None or disk not in columns:
+            diverging.append(role)
+    return sorted(diverging)
+
+
+# `--check` names a role two ways: a per-role drift line, or inside one of the comma lists
+# `shape_problems` prints for a file/table mismatch.
+_NAMED_IN_A_LIST = ("on disk, no table row: ", "in the table, no agent file: ")
+
+
+def _names_role(output: str, role: str) -> bool:
+    """True when `--check` named `role`, in whichever shape it used.
+
+    A value drift prints `  {role}: disk … — table cloud=…`; a missing agent file prints
+    `  in the table, no agent file: {role}`. Matching only the first reports "did not name
+    {role}" about output that named it, which points a reader at the wrong failure.
+    """
+    if re.search(rf"^\s*{role}:", output, re.M):
+        return True
+    for line in output.splitlines():
+        for label in _NAMED_IN_A_LIST:
+            _, found, names = line.partition(label)
+            if found and role in {name.strip() for name in names.split(",")}:
+                return True
+    return False
+
+
+def test_the_shipped_table_and_roster_agree():
+    """A tuned roster is a decision; a checker that reports it clean is the failure.
+
+    The committed state is cloud in the table *and* cloud in the frontmatter, but a
+    machine may point its `model:` lines at free ids in place — a low-memory host cannot
+    run the Ollama fleet, and tuning there is the operator's choice, not drift this suite
+    should fail on. So the expected verdict is derived here the way `check()` derives it:
+    the clean states are the table's fully-filled columns, and `--check` must exit 0 iff
+    the roster is one of them, otherwise exit 1 naming each role that is on neither column
+    of its own row. A `--check` that returns 0 on a diverging roster still fails.
+
+    Every `local` cell is null in the shipped table, so cloud is its only clean state
+    today; `test_a_filled_local_column_is_a_clean_state` pins the other one.
+    """
+    roles = json.loads(SHIPPED_TABLE.read_text(encoding="utf-8"))["roles"]
+    on_disk = {p.stem: _model_on_disk(p) for p in sorted(REAL_AGENTS.glob("*.md"))}
+    before = {
+        path.name: (path.read_text(encoding="utf-8"), path.stat().st_mtime_ns)
+        for path in REAL_AGENTS.glob("*.md")
+    }
+
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--check"],
         capture_output=True,
         text=True,
         timeout=30,
     )
+
+    after = {
+        path.name: (path.read_text(encoding="utf-8"), path.stat().st_mtime_ns)
+        for path in REAL_AGENTS.glob("*.md")
+    }
+    assert after == before, "--check wrote to the roster"
+    clean = [column for column, models in _clean_columns(roles).items() if models == on_disk]
+    if clean:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "no drift" in result.stdout
+        assert clean[0] in result.stdout, (
+            f"--check called the roster clean without naming the {clean[0]} column"
+        )
+        return
+    diverging = _diverging_roles(roles, on_disk)
+    assert result.returncode == 1, (
+        f"--check reported {result.returncode} for a roster matching no fully-filled "
+        f"column of the table ({', '.join(diverging) or 'mixed'}); a clean verdict on "
+        f"drift is the failure this test exists to catch\n{result.stdout}{result.stderr}"
+    )
+    for role in diverging:
+        assert _names_role(result.stdout, role), (
+            f"--check did not name {role}, which is on neither column of its own row\n"
+            f"{result.stdout}"
+        )
+    assert "drift" in result.stdout, (
+        f"--check refused the roster without saying why\n{result.stdout}"
+    )
+    assert "no drift" not in result.stdout, (
+        f"--check called a diverging roster clean\n{result.stdout}"
+    )
+
+
+def test_a_filled_local_column_is_a_clean_state(tmp_path):
+    """A roster on the table's `local` column is exit 0, not eight diverging roles.
+
+    The day the column fills, `check()` tags a fully local roster `local` and calls it
+    clean. The derivation above must agree, or it fails red on the first machine to run
+    `--mode local` — the false red it was introduced to remove, one column over.
+    """
+    bench = Bench(tmp_path, LOCAL)
+    roles = json.loads(bench.table.read_text(encoding="utf-8"))["roles"]
+
+    result = bench.run("--check")
+
     assert result.returncode == 0, result.stdout + result.stderr
     assert "no drift" in result.stdout
+    assert "local" in _clean_columns(roles), "the filled local column is not a clean state"
+    assert _diverging_roles(roles, bench.models()) == [], (
+        "the derivation called a roster the checker calls clean divergent"
+    )
+
+
+def test_check_names_a_role_it_reports_in_either_shape(tmp_path):
+    """A role is named as a drift line or inside a comma list; both count as named.
+
+    The list shape (`in the table, no agent file: {role}`) was the one the per-role regex
+    missed, so a deleted agent file read as "did not name the role" while `--check` had
+    named it — an error message pointing at the wrong failure.
+    """
+    bench = Bench(tmp_path, LOCAL)
+    (bench.agents / "doc-gardener.md").unlink()
+
+    shape = bench.run("--check")
+
+    assert shape.returncode == 1, shape.stdout + shape.stderr
+    assert _names_role(shape.stdout, "doc-gardener"), (
+        f"--check reported a missing agent file without naming the role\n{shape.stdout}"
+    )
+
+    bench.rewrite("reviewer", "opencode-go/glm-5.3")
+
+    drift = bench.run("--check")
+
+    assert drift.returncode == 1, drift.stdout + drift.stderr
+    assert _names_role(drift.stdout, "reviewer"), (
+        f"--check reported a value drift without naming the role\n{drift.stdout}"
+    )
 
 
 # --- AC2: local mode is fail-closed -----------------------------------------

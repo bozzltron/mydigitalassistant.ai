@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = ROOT / ".agents" / "agents"
 SKILLS_DIR = ROOT / ".agents" / "skills"
 RUNS_DIR = ROOT / ".agents" / "runs"
+SHIPPED_TABLE = ROOT / ".agents" / "agent-models.json"
 
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$")
 
@@ -149,11 +150,17 @@ def test_the_implementor_stays_on_the_validated_model():
     for implementation (docs/AGENTIC_WORKFLOW.md §Model choice). If this fails, the
     change is a bet on the highest-volume role — say what measurement it rests on, or put
     it back.
+
+    The pin is on the **table's** `cloud` cell, not the frontmatter, because the roster is
+    tuned in place per machine: a host that cannot run the Ollama fleet points its
+    `model:` lines at free ids, and that is a decision, not drift. What must not move
+    silently is the default this repo commits — `cloud` is what `--mode cloud` renders and
+    what docs/AGENTIC_WORKFLOW.md names, so changing that cell is the bet worth stopping.
     """
-    found = agents()
-    assert found["implementor"]["model"] == "opencode-go/deepseek-v4.1-flash", (
-        "the implementor moved off the validated model "
-        f"({found['implementor']['model']}); it carries ~74% of the run's tokens"
+    roles = json.loads(SHIPPED_TABLE.read_text(encoding="utf-8"))["roles"]
+    assert roles["implementor"]["cloud"] == "opencode-go/deepseek-v4.1-flash", (
+        "the committed implementor default moved off the validated model "
+        f"({roles['implementor']['cloud']}); it carries ~74% of the run's tokens"
     )
 
 
@@ -399,6 +406,44 @@ def test_the_planner_plans_outcomes_not_implementations():
         assert kept in text, f"the planner dropped {kept}, which the runbooks rely on"
 
 
+def _is_zero_cost(model_id: str) -> bool:
+    """A free-tier or self-hosted id: the analyzer must never cost money to run.
+
+    Three shapes qualify — the harness's free tier (`opencode/…`), a free snapshot of a
+    paid-tier model (`…-free`, the shape a tuned roster uses, e.g.
+    `opencode-go/beam-free`), and a model this machine hosts itself (`ollama/…`). The
+    property is "running this costs nothing", not the spelling of one provider: pinning a
+    prefix made the audit go red on a roster that had made exactly the choice the audit
+    wants. What must stay false is a paid id.
+    """
+    provider, _, name = model_id.partition("/")
+    return provider in ("opencode", "ollama") or name.endswith("-free")
+
+
+def test_the_analyzer_model_must_be_zero_cost():
+    """Pin the predicate against the ids it exists to separate.
+
+    Without this, `_is_zero_cost` could be widened to `return True` and the pin below
+    would still pass, which is how the audit would quietly move onto a paid model — the
+    one swing the rule exists to stop.
+    """
+    for free in (
+        "opencode/flint-40b-free",
+        "opencode/nemotron-3.5-super-vl-free",
+        # Free without the suffix ($0/$0 in the harness catalog, 2026-11-05): the case
+        # that keeps the provider branch, not the spelling, deciding `opencode/…` is free.
+        "opencode/big-pickle",
+        "opencode-go/beam-free",
+        "ollama/qwen3.5:4b",
+    ):
+        assert _is_zero_cost(free), f"{free} is a free-tier, -free or self-hosted id"
+    for paid in ("opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3"):
+        assert not _is_zero_cost(paid), (
+            f"{paid} is a paid id; the analyzer is arithmetic, and paying for it is the "
+            "decision this rule exists to forbid"
+        )
+
+
 def test_the_analyzer_is_an_audit_over_the_log_only():
     """The OAV gap: nothing read `log.jsonl` back and asked what the flow cost.
 
@@ -420,9 +465,10 @@ def test_the_analyzer_is_an_audit_over_the_log_only():
         "the analyzer is not told that it proposes and a human disposes"
     )
     meta = frontmatter(AGENTS_DIR / "analyzer.md")
-    assert meta["model"].startswith("opencode/"), (
-        "the analyzer is not on a free model; it is arithmetic, and it is the one "
-        "audit whose cost must never be the reason it does not run"
+    assert _is_zero_cost(meta["model"]), (
+        f"the analyzer runs {meta['model']!r}, which is not a zero-cost model; it is "
+        "arithmetic, and it is the one audit whose cost must never be the reason it "
+        "does not run"
     )
 
 
