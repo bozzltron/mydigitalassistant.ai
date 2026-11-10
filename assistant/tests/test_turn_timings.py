@@ -15,11 +15,25 @@ those numbers, and a failure would say nothing about whether the bug is fixed.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+from types import SimpleNamespace
 
 import pytest
 
 from assistant.backend.pipeline.orchestrator import Orchestrator
+
+
+def _timing_fields(caplog_text: str, prefix: str) -> dict[str, int]:
+    """Parse the `key=value` pairs of one timing line into integer milliseconds."""
+    line = next(line for line in caplog_text.splitlines() if f"{prefix}:" in line)
+    body = line.split(f"{prefix}:", 1)[1]
+    return {
+        field.partition("=")[0]: int(field.partition("=")[2])
+        for field in body.split()
+        if field.partition("=")[1] and field.partition("=")[0].endswith("_ms")
+    }
 
 
 class TestToolLoopRoundTiming:
@@ -234,3 +248,173 @@ class TestNonStreamingPathIsInstrumented:
         # Search is logged inside the pre-generation span, so a slow search turn
         # cannot hide behind a low pregen_ms.
         assert "search_ms" in loop_source
+
+
+class TestEachPhaseReportsItsOwnCost:
+    """`routing‖recall` and `plan‖extraction` must not log one number twice.
+
+    Both members of each pair start together and the clocks were read only after
+    the shared `gather`, so the *group* wall time was reported under two phase
+    names. That makes the line unable to answer the question it exists for --
+    which member of the pair is slow -- and every turn in a live window showed
+    `routing_ms == recall_ms` and `plan_ms == extraction_ms`.
+
+    These are behavioural tests with widely separated durations (10 ms against
+    300 ms); a source-grep would not notice one clock being read twice.
+    """
+
+    _ROUTE_S = 0.010
+    _RECALL_S = 0.300
+    _PLAN_S = 0.020
+    _EXTRACTION_S = 0.250
+
+    async def _drive(
+        self,
+        store,
+        stub_llm,
+        stub_search,
+        monkeypatch,
+        *,
+        route_s: float,
+        recall_s: float,
+        plan_s: float,
+        extraction_s: float,
+        skip_route: bool = False,
+    ):
+        from assistant.backend.memory.retrieval import MemoryContext, Retriever
+        from assistant.backend.pipeline import decision
+        from assistant.backend.pipeline import orchestrator as orch_module
+        from assistant.backend.pipeline.orchestrator import (
+            ChatRequest,
+            OrchestratorDeps,
+        )
+        from assistant.backend.pipeline.reasoner import Action, MemorySufficiency, Plan
+        from assistant.backend.pipeline.task_router import TaskType
+
+        orch = Orchestrator(
+            deps=OrchestratorDeps(
+                store=store,
+                retriever=Retriever(store=store, llm_client=stub_llm),
+                llm_client=stub_llm,
+                search_tool=stub_search,
+            )
+        )
+
+        async def sleep_retrieve(**kwargs):
+            await asyncio.sleep(recall_s)
+            return MemoryContext(
+                query=kwargs.get("query", ""),
+                retrieved_frames=[],
+                recent_episodes=[],
+                formatted="",
+            )
+
+        monkeypatch.setattr(orch.retriever, "retrieve", sleep_retrieve)
+
+        async def sleep_route(*args, **kwargs):
+            await asyncio.sleep(route_s)
+            return SimpleNamespace(task_type=TaskType.FUNCTIONAL, wants_search=False)
+
+        monkeypatch.setattr(orch_module, "route", sleep_route)
+
+        def sleep_plan(**kwargs):
+            time.sleep(plan_s)
+            return Plan(action=Action.ANSWER, sufficiency=MemorySufficiency.HIGH)
+
+        monkeypatch.setattr(orch_module, "classify_intent", sleep_plan)
+
+        async def sleep_extraction(**kwargs):
+            await asyncio.sleep(extraction_s)
+            return {}
+
+        monkeypatch.setattr(orch_module, "store_turn_memory", sleep_extraction)
+
+        async def no_action(text):
+            return None
+
+        monkeypatch.setattr(decision, "needs_action", no_action)
+
+        user = await store.create_user("timing_user")
+        async for _ in orch.chat_stream(
+            ChatRequest(user_id=user.id, message="hello", session_id="timing"),
+            skip_route=skip_route,
+        ):
+            pass
+
+    async def test_parallel_phases_report_their_own_duration(
+        self, store, stub_llm, stub_search, monkeypatch, caplog
+    ):
+        caplog.set_level(logging.INFO, logger="assistant.backend.pipeline.orchestrator")
+
+        await self._drive(
+            store,
+            stub_llm,
+            stub_search,
+            monkeypatch,
+            route_s=self._ROUTE_S,
+            recall_s=self._RECALL_S,
+            plan_s=self._PLAN_S,
+            extraction_s=self._EXTRACTION_S,
+        )
+
+        fields = _timing_fields(caplog.text, "turn_timings")
+        assert fields["routing_ms"] < 100, (
+            f"routing_ms={fields['routing_ms']} is the routing‖recall group wall "
+            f"time, not the router's own {self._ROUTE_S * 1000:.0f} ms: {caplog.text}"
+        )
+        assert fields["recall_ms"] > 200, (
+            f"recall_ms={fields['recall_ms']} did not report the ~"
+            f"{self._RECALL_S * 1000:.0f} ms retrieval: {caplog.text}"
+        )
+        assert fields["plan_ms"] < 100, (
+            f"plan_ms={fields['plan_ms']} is the plan‖extraction group wall "
+            f"time, not the reasoner's own {self._PLAN_S * 1000:.0f} ms: {caplog.text}"
+        )
+        assert fields["extraction_ms"] > 150, (
+            f"extraction_ms={fields['extraction_ms']} did not report the ~"
+            f"{self._EXTRACTION_S * 1000:.0f} ms extraction: {caplog.text}"
+        )
+
+    async def test_skip_route_omits_routing_ms(
+        self, store, stub_llm, stub_search, monkeypatch, caplog
+    ):
+        """A router that never ran has no duration -- on either timing line.
+
+        `skip_route` is the fallback branch where the router is deliberately not
+        called, reached from four sites in `_handle_scheduled_task`: task-field
+        extraction failure, run-now with a name that does not exist, run-now with
+        no name given, and unknown intent. The retrieval's duration was being
+        logged under the router's name there. A phase that did not run is omitted,
+        matching `_log_turn_timings`' own contract
+        (`test_omits_phases_that_did_not_run`).
+
+        A scheduled run is *not* one of these sites: `run_scheduled_task` calls
+        `self.chat(request)` with no `skip_route`, so it routes and logs
+        `routing_ms` like any other turn -- measured in prod 2026-11-09.
+        """
+        caplog.set_level(logging.INFO, logger="assistant.backend.pipeline.orchestrator")
+
+        await self._drive(
+            store,
+            stub_llm,
+            stub_search,
+            monkeypatch,
+            route_s=self._ROUTE_S,
+            recall_s=0.050,
+            plan_s=0.0,
+            extraction_s=0.0,
+            skip_route=True,
+        )
+
+        timings = _timing_fields(caplog.text, "turn_timings")
+        assert "routing_ms" not in timings, (
+            f"a skip_route turn logged routing_ms for a router that never ran: {caplog.text}"
+        )
+        assert timings["recall_ms"] > 0, (
+            f"the retrieval that did run lost its own number: {caplog.text}"
+        )
+
+        pregen = _timing_fields(caplog.text, "turn_pregen")
+        assert "routing_ms" not in pregen, (
+            f"turn_pregen still reports retrieval as routing on skip_route: {caplog.text}"
+        )

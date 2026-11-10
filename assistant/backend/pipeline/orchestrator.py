@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 from urllib.parse import urlparse
 
 from pydantic import BaseModel
@@ -56,6 +56,22 @@ if TYPE_CHECKING:  # avoids the circular import the lazy imports below also dodg
     from assistant.backend.pipeline.extractor import ExtractionResult
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+async def _timed(coro: Awaitable[T]) -> tuple[T, float]:
+    """Await one coroutine and return its result with its own duration.
+
+    Phases are logged individually but run in concurrent groups, so reading one
+    clock either side of the group's `gather` gives every member the group's wall
+    time. Wrapping each member measures that member; the wrappers still go into
+    the same `gather`, so the work stays concurrent.
+    """
+    start = time.monotonic()
+    result = await coro
+    return result, time.monotonic() - start
+
 
 # One wording, shared by chat() and chat_stream(). Local inference can be slow
 # (large prefill, model load) or the backend briefly unreachable; both paths must
@@ -798,6 +814,13 @@ class Orchestrator:
         runs, so latency work had no data to stand on. One structured line per
         turn makes it possible to ask "what is slow" instead of guessing.
 
+        Each phase is logged as its own duration. The phases run in two
+        concurrent groups -- routing‖recall, then plan‖extraction -- so a group's
+        wall time is the `max` of its members and is not logged again under the
+        other member's name. A phase that did not run is omitted (`None`) rather
+        than reported as a number: `routing_ms` is absent on a `skip_route` turn,
+        where the router is never called.
+
         `ttft_ms` is the one that reflects what a user perceives: on the streaming
         path the first token lands long before the turn ends, so total turn time
         is close to irrelevant. Routing, recall, plan and extraction all happen
@@ -1535,8 +1558,11 @@ class Orchestrator:
         await self._report(progress, "routing", "reading your message")
         await self._report(progress, "recall", "checking my memory")
 
-        routing_start = time.monotonic()
-        recall_start = time.monotonic()
+        # Each member of the group is timed individually. They run concurrently,
+        # so one clock either side of the `gather` would report the group's wall
+        # time under every member's name -- and in the skip_route branch there is
+        # no router at all to report for.
+        routing_time: float | None = None
 
         # Does the request need an action, and of which kind? A local decision model
         # judges it (decision.needs_action) — the model-first half of the fix for a turn
@@ -1552,35 +1578,44 @@ class Orchestrator:
         if skip_route:
             task_type = TaskType.FUNCTIONAL
             classification = None
-            # Still need retrieval even when skipping route
-            memory_context = await self.retriever.retrieve(
-                query=request.message,
-                user_id=request.user_id,
-                session_id=session_id,
-            )
-            action_kind = await needs_action(request.message)
-            expects_action = action_kind is not None
-        else:
-            # Run routing, retrieval and the action judgement concurrently
-            route_task = asyncio.create_task(route(request.message, self.llm_client))
-            retrieve_task = asyncio.create_task(
+            # Still need retrieval even when skipping route. `routing_time` stays
+            # None: the router never ran, so the phase is omitted rather than
+            # reporting the retrieval's duration as the router's.
+            memory_context, recall_time = await _timed(
                 self.retriever.retrieve(
                     query=request.message,
                     user_id=request.user_id,
                     session_id=session_id,
                 )
             )
-            action_task = asyncio.create_task(needs_action(request.message))
-            classification, memory_context, action_judgement = await asyncio.gather(
-                route_task, retrieve_task, action_task
+            action_kind = await needs_action(request.message)
+            expects_action = action_kind is not None
+        else:
+            # Run routing, retrieval and the action judgement concurrently
+            (
+                (classification, routing_time),
+                (memory_context, recall_time),
+                action_judgement,
+            ) = await asyncio.gather(
+                _timed(route(request.message, self.llm_client)),
+                _timed(
+                    self.retriever.retrieve(
+                        query=request.message,
+                        user_id=request.user_id,
+                        session_id=session_id,
+                    )
+                ),
+                needs_action(request.message),
             )
             action_kind = action_judgement
             expects_action = action_kind is not None
             task_type = classification.task_type
 
-        routing_time = time.monotonic() - routing_start
-        recall_time = time.monotonic() - recall_start
-        logger.debug("Routing: %.3fs, Memory recall: %.3fs (parallel)", routing_time, recall_time)
+        logger.debug(
+            "Routing: %s, Memory recall: %.3fs (parallel)",
+            f"{routing_time:.3f}s" if routing_time is not None else "skipped",
+            recall_time,
+        )
 
         # 3b. Handle scheduled task intent. Guarded against re-entry: when the
         # router is running *inside* a task's execution (force_search), the script
@@ -1599,31 +1634,36 @@ class Orchestrator:
 
         # 5. Reason: decide action based on memory sufficiency
         # 6. Extract user-stated facts BEFORE generation (parallel with reasoner)
-        plan_start = time.monotonic()
-        extraction_start = time.monotonic()
-
-        plan_task = asyncio.create_task(asyncio.to_thread(
-            classify_intent,
-            query=request.message,
-            task_type=task_type.value,
-            memory=memory_context,
-        ))
+        # Timed individually for the same reason as the routing group: the two run
+        # concurrently, so the pair's wall time is the max of the members.
+        plan_task = asyncio.create_task(
+            _timed(
+                asyncio.to_thread(
+                    classify_intent,
+                    query=request.message,
+                    task_type=task_type.value,
+                    memory=memory_context,
+                )
+            )
+        )
         # Report learning stage before parallel extraction
         await self._report(progress, "learning", "learning from our conversation")
         extraction_task = asyncio.create_task(
-            store_turn_memory(
-                user_message=request.message,
-                assistant_response="",
-                store=self.store,
-                llm_client=self.llm_client,
-                source_episode_id=user_episode.id,
+            _timed(
+                store_turn_memory(
+                    user_message=request.message,
+                    assistant_response="",
+                    store=self.store,
+                    llm_client=self.llm_client,
+                    source_episode_id=user_episode.id,
+                )
             )
         )
 
-        plan, extraction_summary = await asyncio.gather(plan_task, extraction_task)
+        (plan, plan_time), (extraction_summary, extraction_time) = await asyncio.gather(
+            plan_task, extraction_task
+        )
 
-        plan_time = time.monotonic() - plan_start
-        extraction_time = time.monotonic() - extraction_start
         logger.debug("Reasoner: %.3fs, Extraction: %.3fs (parallel)", plan_time, extraction_time)
 
         # The streaming path runs search after this point, so pre-generation
@@ -2065,14 +2105,19 @@ class Orchestrator:
         # before the first word. On the streaming path it is the latency that
         # matters -- total turn time is close to irrelevant once the answer is
         # arriving word by word.
-        logger.info(
-            "turn_pregen: pregen_ms=%.0f routing_ms=%.0f recall_ms=%.0f "
-            "plan_ms=%.0f extraction_ms=%.0f search_ms=%.0f",
-            (time.monotonic() - turn_start) * 1000,
-            routing_time * 1000, recall_time * 1000,
-            plan_time * 1000, extraction_time * 1000,
-            stream_search_s * 1000,
-        )
+        pregen_parts = [f"pregen_ms={(time.monotonic() - turn_start) * 1000:.0f}"]
+        for label, value in (
+            ("routing_ms", routing_time),
+            ("recall_ms", recall_time),
+            ("plan_ms", plan_time),
+            ("extraction_ms", extraction_time),
+            ("search_ms", stream_search_s),
+        ):
+            # A phase that did not run is omitted, not reported as a number:
+            # `routing_ms` is absent on `skip_route` turns.
+            if value is not None:
+                pregen_parts.append(f"{label}={value * 1000:.0f}")
+        logger.info("turn_pregen: " + " ".join(pregen_parts))
 
         # Initialised before either branch so a generation failure has something
         # to fall back to. The streaming path -- which the frontend actually
