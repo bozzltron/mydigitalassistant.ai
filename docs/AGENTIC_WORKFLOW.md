@@ -83,6 +83,39 @@ Two rules the model table encodes:
 Where the tool supports reasoning variants (`#low`, `#high`, `#max`), the planner and
 verifier are the only two worth raising; the rest should keep the default.
 
+### The three columns — `cloud`, `free`, `local`
+
+`.agents/agent-models.json` holds **one row per role and three cells per row**, and
+`scripts/agents-mode.py` is the only writer. A role's `model:` frontmatter is rendered from
+whichever column is active, so the table is the source of truth and the frontmatter is a
+projection of it. `--check` fails on any disagreement between the two.
+
+| Column | What it is | Probe | When |
+|---|---|---|---|
+| `cloud` | the paid `opencode-go` surface — the **committed default** | none | normally |
+| `free` | the zero-cost `opencode` surface | none | when the paid balance is empty |
+| `local` | Ollama on `127.0.0.1:11434` | `/api/tags` | off-network or privacy-locked work |
+
+A `null` cell means the table does not describe that role in that column, and a mode with
+**any** null cell **refuses to write** rather than shipping a roster where some roles were
+switched and others were not. `--mode free` on an unfunded account is therefore a command,
+not a fallback: the tree is dirty afterwards by design, and the frontmatter goes back to
+`cloud` before anything is committed.
+
+**Admission to the `free` column is a recorded smoke dispatch.** A free id is admitted only
+after one one-message dispatch of that role returns a completion, recorded with the model id
+and the round-trip in that run's `implementation.md`. **A smoke test proves dispatch, not
+quality** — it shows the id resolves and answers, and says nothing about whether its judgement
+is good enough for the role. Quality is graded post-ship by the falsifier the plan
+pre-registers (for the `2026-11-12-rst1` free column, the next two real runs' verdicts).
+Do not cite a smoke test as evidence that a model is fit to judge.
+
+**`--mode auto` does not detect funds.** There is no offline signal for an empty balance; the
+only one is a failed dispatch, which arrives after a run has already been spent. `auto` keeps
+its old meaning — local if the daemon serves every mapped model, else cloud — and a human runs
+`--mode free` explicitly. A mode that silently drops to weaker judges on a billing event would
+be worse than a command, because it would do it without anyone deciding to.
+
 ### Model choice — what is measured, what is assumed
 
 Prices come from the live `opencode-go` catalog and are exact. **Token volumes are

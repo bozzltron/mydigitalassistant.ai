@@ -17,6 +17,14 @@ a file. The design-principles and scoped-docs checks are verifier rubric rows.
 1. **Create or reuse a run ID** (`YYYY-MM-DD-xxxx`). Work in `.agents/runs/<run-id>/`. Create
    `ledger.md` with the header from `docs/AGENTIC_WORKFLOW.md` §The ledger. Skip any step whose
    output file exists.
+
+   **Check the roster mode before dispatching anything** — `./scripts/agents-mode.py --check`.
+   If dispatches then fail with `Insufficient balance`, the paid account is empty and the
+   roster's only runnable state is `./scripts/agents-mode.py --mode free`; record that in the
+   run's `implementation.md`, because a verdict from a free-tier judge is a weaker measurement
+   than a funded one and the log line must say so. The committed column is `cloud`: switch back
+   with `--mode cloud` **before** `scripts/agent-gates.sh --full`, which runs `--check` and
+   refuses a free roster by design.
 2. **Read the register first, then both stacks — always.** The register first: a deferred
    finding is the one thing a window of logs cannot tell you, because it happened in an earlier
    run, and if nothing reads it forward it dies there.

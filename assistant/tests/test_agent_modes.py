@@ -73,6 +73,23 @@ LOCAL = {
     "verifier": "ollama/qwen3.8:27b",
 }
 
+# The zero-cost column. `analyzer` deliberately shares its cloud id — the shipped table does
+# the same — so a mode inferred from one role's value could not tell a free roster from a cloud
+# one. The planner and the verifier are different vendors, which is the pin that keeps a free
+# roster from quietly collapsing onto one judge.
+FREE = {
+    "analyzer": "opencode/flint-40b-free",
+    "design-guardian": "opencode/flint-40b-free",
+    "doc-gardener": "opencode/glm-5.3-flash-free",
+    "implementor": "opencode/deepseek-v4.1-flash-free",
+    "memory-architect": "opencode/nemotron-3.5-super-vl-free",
+    "planner": "opencode/big-pickle",
+    "reviewer": "opencode/glm-5.3-flash-free",
+    "verifier": "opencode/minimax-m3.1-flash-free",
+}
+
+COLUMNS = ("cloud", "free", "local")
+
 ALL_NULL = dict.fromkeys(ROLES)
 
 QUOTED_MODEL_LINE = re.compile(r'^model:[ \t]*"[^"\n]*"[ \t]*$', re.M)
@@ -96,14 +113,25 @@ def _model_on_disk(path: Path) -> str:
     return match.group(0).split(":", 1)[1].strip().strip('"')
 
 
-def _write_table(path: Path, cloud: dict[str, str], local: dict[str, str | None]) -> None:
+def _write_table(
+    path: Path,
+    cloud: dict[str, str],
+    local: dict[str, str | None],
+    free: dict[str, str | None] | None = None,
+) -> None:
+    free = FREE if free is None else free
     path.write_text(
         json.dumps(
             {
-                "note": "role -> cloud / local harness model. `local: null` means no "
-                        "measured local model yet (Ticket 1).",
+                "note": "role -> cloud / free / local harness model. `null` means no measured "
+                        "model for that column yet, and that mode refuses to write.",
                 "roles": {
-                    role: {"cloud": cloud[role], "local": local.get(role)} for role in ROLES
+                    role: {
+                        "cloud": cloud[role],
+                        "free": free.get(role),
+                        "local": local.get(role),
+                    }
+                    for role in ROLES
                 },
             },
             indent=2,
@@ -151,17 +179,24 @@ print("stub link: roster reloaded")
 class Bench:
     """A temp roster with its own table, link script and live-registry stub."""
 
-    def __init__(self, tmp_path: Path, local: dict[str, str | None]) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        local: dict[str, str | None],
+        free: dict[str, str | None] | None = None,
+        start: dict[str, str] | None = None,
+    ) -> None:
         self.root = tmp_path
         self.agents = tmp_path / "agents"
         self.agents.mkdir()
+        free = FREE if free is None else free
         for path in sorted(REAL_AGENTS.glob("*.md")):
+            role = path.stem
             text = path.read_text(encoding="utf-8")
-            (self.agents / path.name).write_text(
-                _with_model(text, local[path.stem] or CLOUD[path.stem]), encoding="utf-8"
-            )
+            starting = (start or {}).get(role) or local.get(role) or CLOUD[role]
+            (self.agents / path.name).write_text(_with_model(text, starting), encoding="utf-8")
         self.table = tmp_path / "agent-models.json"
-        _write_table(self.table, CLOUD, local)
+        _write_table(self.table, CLOUD, local, free)
         for name, body in (("link.sh", LINK_STUB), ("live.py", LIVE_STUB)):
             stub = tmp_path / name
             stub.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
@@ -348,13 +383,13 @@ def test_check_catches_a_partial_roster(tmp_path):
 def _clean_columns(roles: dict[str, dict]) -> dict[str, dict[str, str]]:
     """The rosters `--check` can call clean: a column every role has a value on.
 
-    The same rule `check()` applies through `mode_of`: a null cell is the table saying it
-    does not describe that role in that column, so a roster can never match it.
+    The same rule the script applies through `infer_mode`: a null cell is the table saying
+    it does not describe that role in that column, so a roster can never match it.
     """
     return {
-        column: {role: roles[role][column] for role in roles}
-        for column in ("cloud", "local")
-        if all(roles[role][column] is not None for role in roles)
+        column: {role: roles[role].get(column) for role in roles}
+        for column in COLUMNS
+        if all(roles[role].get(column) is not None for role in roles)
     }
 
 
@@ -364,13 +399,13 @@ def _diverging_roles(roles: dict[str, dict], on_disk: dict[str, str]) -> list[st
     Derived here from the two files rather than imported from the script: a fixture that
     shares the code under test agrees with its bugs and cannot show the verdict was wrong.
 
-    One column is not the rule: `mode_of` tags a value matching the `local` cell too, so a
-    filled `local` column makes a fully local roster a clean state, and a derivation that
-    only knew `cloud` would fail red on the first machine that ran `--mode local`.
+    One column is not the rule: a value matching the `free` or `local` cell is a clean state
+    too, and a derivation that only knew `cloud` would fail red on the first machine that ran
+    `--mode free`.
     """
     diverging = []
     for role in roles:
-        columns = {roles[role]["cloud"], roles[role]["local"]} - {None}
+        columns = {roles[role].get(column) for column in COLUMNS} - {None}
         disk = on_disk.get(role)
         if disk is None or disk not in columns:
             diverging.append(role)
@@ -479,6 +514,39 @@ def test_a_filled_local_column_is_a_clean_state(tmp_path):
     )
 
 
+def test_check_reports_an_agent_file_with_no_table_row_even_when_the_roster_is_clean(tmp_path):
+    """A file outside the table is invisible to mode inference, which iterates the table.
+
+    So `--check` must look at the roster's *shape* first: a clean cloud roster plus a stray
+    `rogue.md` is not a clean state, and checking the mode first reported exactly that.
+    """
+    bench = Bench(tmp_path, LOCAL)
+    assert bench.run("--check").returncode == 0
+    (bench.agents / "rogue.md").write_text(
+        (bench.agents / "reviewer.md").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    result = bench.run("--check")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "rogue" in result.stdout
+    assert "no drift" not in result.stdout
+
+
+def test_a_single_drifted_line_is_not_called_a_mixed_roster(tmp_path):
+    """One stale line is a drift line, not a partial switch: "mixed" needs two columns."""
+    bench = Bench(tmp_path, LOCAL)
+    bench.rewrite("reviewer", "opencode-go/glm-5.3")
+
+    result = bench.run("--check")
+
+    assert result.returncode == 1
+    assert "reviewer" in result.stdout
+    assert "mixed" not in result.stdout.lower(), (
+        f"one stale line was reported as a partial switch\n{result.stdout}"
+    )
+
+
 def test_check_names_a_role_it_reports_in_either_shape(tmp_path):
     """A role is named as a drift line or inside a comma list; both count as named.
 
@@ -545,6 +613,104 @@ def test_local_mode_writes_all_eight_when_the_table_is_filled(tmp_path):
     assert result.returncode == 0, result.stderr
     assert bench.models() == LOCAL
     assert (bench.root / "link-ran").exists(), "the switch did not reload the harness"
+
+
+# --- AC2, the free column: the roster that still runs when the balance is empty ---
+
+
+def test_free_mode_rewrites_every_model_line_and_reloads(tmp_path):
+    """The unblock: a paid account at zero must not leave the harness unrunnable."""
+    bench = Bench(tmp_path, ALL_NULL)
+    before = bench.texts()
+
+    result = bench.run("--mode", "free")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert bench.models() == FREE
+    assert (bench.root / "link-ran").exists(), "the switch did not reload the harness"
+    after = bench.texts()
+    for path in sorted(REAL_AGENTS.glob("*.md")):
+        role = path.stem
+        old, new = before[path.name], after[path.name]
+        assert new == _with_model(old, FREE[role]), (
+            f"{role}.md changed something other than the model line"
+        )
+        assert len(old.splitlines()) == len(new.splitlines()), f"{role}.md changed line count"
+
+
+def test_free_mode_is_idempotent(tmp_path):
+    bench = Bench(tmp_path, ALL_NULL)
+    assert bench.run("--mode", "free").returncode == 0
+    once = bench.texts()
+    result = bench.run("--mode", "free")
+    assert result.returncode == 0, result.stderr
+    assert bench.texts() == once, "a second free switch rewrote bytes"
+
+
+def test_free_mode_with_a_null_free_cell_writes_nothing(tmp_path):
+    """`null` is the table saying "not admitted", so the mode refuses rather than guessing."""
+    bench = Bench(tmp_path, ALL_NULL, free={**FREE, "verifier": None})
+    before = bench.texts()
+
+    result = bench.run("--mode", "free")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "verifier" in result.stdout
+    assert "refusing" in result.stdout.lower()
+    assert bench.texts() == before, "--mode free wrote a partial roster"
+    assert not (bench.root / "link-ran").exists(), "a refused switch still reloaded the harness"
+
+
+def test_free_mode_refuses_a_table_that_puts_a_judge_in_the_implementor_family(tmp_path):
+    family = _harness_family()
+    breach = {**FREE, "design-guardian": FREE["implementor"]}
+    assert family(breach["design-guardian"]) == family(breach["implementor"])
+    bench = Bench(tmp_path, ALL_NULL, free=breach)
+    before = bench.texts()
+
+    result = bench.run("--mode", "free")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "design-guardian" in result.stdout
+    assert "family" in result.stdout.lower()
+    assert bench.texts() == before
+    assert not (bench.root / "link-ran").exists()
+
+
+def test_check_infers_the_free_column_as_a_clean_state(tmp_path):
+    bench = Bench(tmp_path, ALL_NULL, start=FREE)
+
+    result = bench.run("--check")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no drift" in result.stdout
+    assert "mode: free" in result.stdout
+
+
+def test_a_free_cell_that_equals_the_cloud_cell_does_not_hide_a_free_roster(tmp_path):
+    """The analyzer is on the same free id in both columns; the mode is the whole roster's.
+
+    A per-role derivation tags that one role `cloud` and every other role `free`, which reads
+    as a partial switch — a clean free roster reported as drift, the exact false red this
+    test exists to prevent.
+    """
+    bench = Bench(tmp_path, ALL_NULL, start=FREE)
+    assert FREE["analyzer"] == CLOUD["analyzer"], (
+        "the fixture no longer exercises the collision it was written for"
+    )
+
+    result = bench.run("--check")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "mixed" not in result.stdout.lower()
+
+
+def test_the_shipped_table_fills_every_free_cell():
+    """AC1: a null free cell is a mode that refuses, so the delivered column is all eight."""
+    roles = json.loads(SHIPPED_TABLE.read_text(encoding="utf-8"))["roles"]
+    for role in ROLES:
+        assert "free" in roles[role], f"{role} has no `free` cell"
+        assert roles[role]["free"], f"{role}: the free column is empty, so --mode free refuses"
 
 
 # --- AC3: auto picks local only when the daemon serves every mapped model ----
@@ -675,18 +841,35 @@ def test_the_shipped_table_keeps_every_judge_outside_the_implementor_family():
     family = _harness_family()
     roles = json.loads(SHIPPED_TABLE.read_text(encoding="utf-8"))["roles"]
     assert set(roles) == set(ROLES), "the table does not name the roster on disk"
-    for column in ("cloud", "local"):
-        implementor = roles["implementor"][column]
+    for column in COLUMNS:
+        implementor = roles["implementor"].get(column)
         if implementor is None:
             continue
         for role in JUDGES:
-            model = roles[role][column]
+            model = roles[role].get(column)
             if model is None:
                 continue
             assert family(model) != family(implementor), (
                 f"the {column} column puts {role} ({model}) in the implementor's "
                 f"{family(implementor)} family"
             )
+
+
+def test_the_shipped_free_column_keeps_the_planner_and_verifier_apart():
+    """Filling the free column must not create a state the rule would have to undo.
+
+    The planner/verifier rule itself lands in Ticket 2, with the cloud mapping that makes it
+    true there. What is pinned here is the pin this ticket chose: `minimax-m3.1-flash-free` is
+    the obvious cheap verifier, so the planner may not be a `minimax` id — otherwise the column
+    this ticket delivers is already the failure the next ticket exists to remove.
+    """
+    family = _harness_family()
+    roles = json.loads(SHIPPED_TABLE.read_text(encoding="utf-8"))["roles"]
+    planner, verifier = roles["planner"]["free"], roles["verifier"]["free"]
+    assert family(planner) != family(verifier), (
+        f"the free column puts the planner ({planner}) and the verifier ({verifier}) in one "
+        "family; a same-family judge cannot catch a criterion the planner wrote badly"
+    )
 
 
 def test_the_shipped_table_names_every_agent_file():

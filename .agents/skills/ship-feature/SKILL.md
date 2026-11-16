@@ -16,6 +16,13 @@ dispatches — `docs/AGENTIC_WORKFLOW.md` §Audits that are not runbook steps.
 1. **Create or reuse a run ID** — `YYYY-MM-DD-xxxx` — and work in `.agents/runs/<run-id>/`.
    Create `ledger.md` with the header from `docs/AGENTIC_WORKFLOW.md` §The ledger; it is the
    only place a finding may live. Skip any step whose output file already exists.
+
+   **Check the roster mode before dispatching anything** — `./scripts/agents-mode.py --check`.
+   If dispatches then fail with `Insufficient balance`, the paid account is empty and the
+   roster's only runnable state is `./scripts/agents-mode.py --mode free`; say so in
+   `implementation.md`, because that run is certified by a free-tier judge and the verdict
+   carries that caveat. The committed column is `cloud`: switch back with `--mode cloud`
+   **before** the step-9 gate, which runs `--check` and refuses a free roster by design.
 2. **planner** → `plan.md`, with numbered acceptance criteria (`AC1`…), a **risk tier**, and a
    pre-registered bar if the change is measurable. If the work is too big — more than ~5
    criteria, more than one independently mergeable change, or more than a day — write

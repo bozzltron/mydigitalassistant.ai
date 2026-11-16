@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Switch the subagent roster between the table's cloud and local columns.
+"""Switch the subagent roster between the table's cloud, free and local columns.
 
-One table — ``.agents/agent-models.json``, role -> ``{"cloud": id, "local": id|null}`` —
-and one writer. The harness reads the agent *frontmatter*, so this script rewrites the
-``model:`` line from the table and then proves the running harness holds what was written.
-Two homes for one fact is how the roster drifted before; ``--check`` is what makes the
-second home checkable.
+One table — ``.agents/agent-models.json``, role -> ``{"cloud": id, "free": id|null,
+"local": id|null}`` — and one writer. The harness reads the agent *frontmatter*, so this
+script rewrites the ``model:`` line from the table and then proves the running harness holds
+what was written. Two homes for one fact is how the roster drifted before; ``--check`` is
+what makes the second home checkable.
+
+Three columns, because availability is not one axis. ``cloud`` is the committed default on
+the paid ``opencode-go`` surface; ``free`` is the zero-cost ``opencode`` surface, which is the
+only column that runs when the paid balance is empty and needs no probe because a free id is
+either dispatchable or it is not; ``local`` is Ollama on ``127.0.0.1:11434``, probed through
+``/api/tags``. A role with a ``null`` cell is a role the table does not describe in that
+column, and a mode with any null **refuses** rather than shipping a partial roster.
 
 Why the reload is part of the switch: measured 2026-10-31, a model edited through a
 symlinked agents directory stayed the *old* model on the next dispatch for 90 minutes,
@@ -18,7 +25,8 @@ Exit codes — the run's bar is "each transition produces the documented exit co
 
   0  the roster on disk is the one the table describes, and the harness holds it
   1  refused: the requested state is not permitted by the table; **nothing was written**
-     (a null ``local``, a judge in the implementor's family, drift under ``--apply``)
+     (a null ``free``/``local`` cell, a judge in the implementor's family, drift under
+     ``--apply``)
   2  unusable input: missing/malformed table, missing agent file, no ``model:`` line
   3  written, but the running harness does not hold it (link script failed, or the live
      registry disagrees) — the disk is switched and the harness is not
@@ -26,13 +34,18 @@ Exit codes — the run's bar is "each transition produces the documented exit co
 Usage:
     scripts/agents-mode.py --check
     scripts/agents-mode.py --mode auto
-    scripts/agents-mode.py --mode cloud|local
+    scripts/agents-mode.py --mode cloud|free|local
     scripts/agents-mode.py --apply
 
-``--mode cloud|local|auto`` resolves a target and writes it. ``--apply`` does not probe and
-does not change mode: it re-renders the frontmatter from the table for the mode the roster
-is already in, which is what a table edit (Ticket 1 filling the local column) needs. It
-refuses a mixed roster rather than guessing which mode was meant.
+``--mode cloud|free|local|auto`` resolves a target and writes it. ``--apply`` does not probe
+and does not change mode: it re-renders the frontmatter from the table for the mode the
+roster is already in, which is what a table edit needs. It refuses a mixed roster rather than
+guessing which mode was meant.
+
+``auto`` means **local if the daemon serves every mapped model, else cloud**. It does not
+consider ``free``, and it does not try to detect an empty balance: there is no offline signal
+for one, and the only signal is a failed dispatch, which is too late and costs a run. Pointing
+the roster at free models on a billing event is a command (``--mode free``), not a guess.
 
 Loopback only by decision: the probe target is ``127.0.0.1:11434``, because the harness runs
 on the machine that hosts the daemon. A local id whose provider is not ``ollama`` is treated
@@ -64,6 +77,13 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_INPUT = 2
 EXIT_VERIFY = 3
+
+# The columns a role can be rendered from, in the order a tie is reported. `cloud` is the
+# committed default; `free` is the zero-cost surface that still runs when the paid balance is
+# empty; `local` is the Ollama fleet. A role may share a model id across two columns (the
+# analyzer is on the same free id in both cloud and free), which is why the active mode is
+# inferred from the **whole roster**, never from one role's value.
+COLUMNS = ("cloud", "free", "local")
 
 # The roles the family rule compares against the implementor. The run path's judges are
 # reviewer and verifier; the audits are included because the harness test checks them too,
@@ -100,9 +120,9 @@ def load_table(path: Path) -> dict[str, dict]:
     problems = []
     for role, columns in sorted(roles.items()):
         if not isinstance(columns, dict):
-            problems.append(f"{role}: expected an object with `cloud` and `local`")
+            problems.append(f"{role}: expected an object with `cloud`, `free` and `local`")
             continue
-        for column in ("cloud", "local"):
+        for column in COLUMNS:
             value = columns.get(column)
             if value is None:
                 if column == "cloud":
@@ -183,12 +203,26 @@ def rewrite_model(text: str, model: str) -> str:
 # --- drift -------------------------------------------------------------------
 
 
-def mode_of(columns: dict, disk: str | None) -> str:
-    if disk == columns["cloud"]:
-        return "cloud"
-    if columns["local"] is not None and disk == columns["local"]:
-        return "local"
-    return "drift"
+def columns_matching(columns: dict, disk: str | None) -> list[str]:
+    """Every column of one role whose cell equals what is on disk.
+
+    A role can match two: the analyzer's ``cloud`` and ``free`` cells are the same free id,
+    so "which column is this role on?" has no single answer. That is why the active mode is
+    inferred from the **whole roster** (`infer_mode`), never from one role's value — the
+    earlier per-role version could not tell a free roster from a cloud one.
+    """
+    if disk is None:
+        return []
+    return [
+        column
+        for column in COLUMNS
+        if columns.get(column) is not None and disk == columns[column]
+    ]
+
+
+def diverging_roles(roles: dict[str, dict], on_disk: dict[str, str]) -> list[str]:
+    """Roles whose on-disk model is on no column of their own row."""
+    return sorted(role for role in roles if not columns_matching(roles[role], on_disk.get(role)))
 
 
 def shape_problems(roles: dict[str, dict], on_disk: dict[str, str]) -> list[str]:
@@ -211,45 +245,68 @@ def shape_problems(roles: dict[str, dict], on_disk: dict[str, str]) -> list[str]
 
 def value_drift(roles: dict[str, dict], on_disk: dict[str, str]) -> list[str]:
     problems = []
-    for role in sorted(roles):
+    for role in diverging_roles(roles, on_disk):
         columns = roles[role]
-        if role not in on_disk or mode_of(columns, on_disk.get(role)) != "drift":
-            continue
         problems.append(
-            f"  {role}: disk {on_disk.get(role)} — table cloud={columns['cloud']} "
-            f"local={columns['local']}"
+            f"  {role}: disk {on_disk.get(role)} — table cloud={columns.get('cloud')} "
+            f"free={columns.get('free')} local={columns.get('local')}"
         )
     return problems
 
 
-def tags(roles: dict[str, dict], on_disk: dict[str, str]) -> dict[str, str]:
-    return {role: mode_of(roles[role], on_disk.get(role)) for role in roles}
+def infer_mode(roles: dict[str, dict], on_disk: dict[str, str]) -> str | None:
+    """The column every role sits on, or None while the roster is split or unknown.
 
-
-def mixed_line(tags_by_role: dict[str, str]) -> str | None:
-    """A roster split across the two columns is the failure that ships a judge nobody chose."""
-    cloud = sorted(role for role, tag in tags_by_role.items() if tag == "cloud")
-    local = sorted(role for role, tag in tags_by_role.items() if tag == "local")
-    if not (cloud and local):
-        return None
-    return (
-        f"  mixed roster: {len(cloud)} roles on the cloud column ({', '.join(cloud)}) and "
-        f"{len(local)} on the local column ({', '.join(local)}) — a partial switch ships a "
-        "roster nobody chose"
-    )
-
-
-def single_mode(tags_by_role: dict[str, str]) -> str | None:
-    """The column every role sits on, or None while the roster is split or unknown."""
-    cloud = sorted(role for role, tag in tags_by_role.items() if tag == "cloud")
-    local = sorted(role for role, tag in tags_by_role.items() if tag == "local")
-    if cloud and local:
-        return None
-    if cloud:
-        return "cloud"
-    if local:
-        return "local"
+    Strict on purpose: a roster matching no single column is drift, and `--check` exists to
+    report it. `apply_current` has its own, more forgiving rule; the two questions differ.
+    """
+    for column in COLUMNS:
+        if all(
+            roles[role].get(column) is not None
+            and on_disk.get(role) == roles[role][column]
+            for role in roles
+        ):
+            return column
     return None
+
+
+def infer_apply_mode(roles: dict[str, dict], on_disk: dict[str, str]) -> str | None:
+    """The column the roster is converging on, ignoring cells the table has just moved.
+
+    `--apply` exists for a table edit, and an edited cell deliberately no longer matches the
+    disk — so the strict rule would refuse the one case the command is for. A role that
+    matches **no** column is such a cell; a role that matches **two** is on a model both
+    columns share and says nothing about which one is active, so it is ignored too. Two
+    different columns each claiming roles is still a partial switch, and is refused.
+    """
+    claimed: list[str] = []
+    for role in roles:
+        matches = columns_matching(roles[role], on_disk.get(role))
+        if len(matches) == 1 and matches[0] not in claimed:
+            claimed.append(matches[0])
+    return claimed[0] if len(claimed) == 1 else None
+
+
+def partial_line(roles: dict[str, dict], on_disk: dict[str, str]) -> str | None:
+    """Name the columns the roster is patched across, or None if it is not patched.
+
+    Two columns or more is a partial switch. One column is not: the roles on it are
+    consistent and the odd ones out are reported by `value_drift`, so calling that "mixed"
+    would describe a split roster that does not exist.
+    """
+    grouped: dict[str, list[str]] = {}
+    for role in sorted(roles):
+        for column in columns_matching(roles[role], on_disk.get(role)):
+            grouped.setdefault(column, []).append(role)
+    claimed = [column for column in COLUMNS if grouped.get(column)]
+    if len(claimed) < 2:
+        return None
+    parts = []
+    for column in claimed:
+        names = grouped[column]
+        noun = "role" if len(names) == 1 else "roles"
+        parts.append(f"{len(names)} {noun} on the {column} column ({', '.join(names)})")
+    return f"  mixed roster: {' and '.join(parts)} — a partial switch ships a roster nobody chose"
 
 
 # --- the probe ---------------------------------------------------------------
@@ -285,7 +342,7 @@ def resolve_auto(roles: dict[str, dict], base_url: str, timeout: float) -> str:
     if names is None:
         print(f"probe: {reason} — falling back to cloud")
         return "cloud"
-    missing_locals = sorted(role for role, cols in roles.items() if cols["local"] is None)
+    missing_locals = sorted(role for role, cols in roles.items() if cols.get("local") is None)
     if missing_locals:
         print(
             "probe: daemon reachable, but the table has no local model for "
@@ -402,15 +459,14 @@ def apply_mode(
             "a judge in the implementor's family is a formality, not a second opinion:\n"
             + "\n".join(f"  {p}" for p in family_issues)
         )
-    if mode == "local":
-        nulls = sorted(role for role, cols in roles.items() if cols["local"] is None)
+    if mode != "cloud":
+        nulls = sorted(role for role, cols in roles.items() if cols.get(mode) is None)
         if nulls:
             raise RefusedError(
-                f"refusing --mode local: the table has no local model for {len(nulls)} of "
+                f"refusing --mode {mode}: the table has no {mode} model for {len(nulls)} of "
                 f"{len(roles)} roles ({', '.join(nulls)}).\n"
                 "Nothing was written, because a partial roster would leave some roles on a "
-                "model nobody chose. Fill the local column from the harness model evaluation "
-                "(Ticket 1), then run this again."
+                f"model nobody chose. Fill the {mode} column, then run this again."
             )
     on_disk = read_models(agents_dir)
     problems = shape_problems(roles, on_disk)
@@ -436,27 +492,34 @@ def apply_mode(
 
 def check(roles: dict[str, dict], agents_dir: Path) -> int:
     on_disk = read_models(agents_dir)
-    by_role = tags(roles, on_disk)
-    problems = shape_problems(roles, on_disk) + value_drift(roles, on_disk)
-    split = mixed_line(by_role)
+    # Shape first: a file with no table row is invisible to the mode rules, because they
+    # iterate the table. Checking the mode first would call such a roster clean.
+    problems = shape_problems(roles, on_disk)
+    mode = None if problems else infer_mode(roles, on_disk)
+    if mode is not None:
+        family_issues = family_problems(roles, mode)
+        if family_issues:
+            print(f"invalid: the {mode} roster matches the table but breaks the family rule:")
+            print("\n".join(f"  {p}" for p in family_issues))
+            return EXIT_REFUSED
+        print(f"mode: {mode} — no drift between the table and the {len(roles)} agent files")
+        return EXIT_OK
+    split = partial_line(roles, on_disk)
     if split:
         problems.insert(0, split)
-    if problems:
-        print(
-            "drift: the table and the frontmatter disagree — the roster on disk is not the "
-            "one the table describes:"
-        )
-        print("\n".join(problems))
-        print("Run `scripts/agents-mode.py --mode cloud|local` to re-render, or restore the line.")
-        return EXIT_REFUSED
-    mode = single_mode(by_role) or "cloud"
-    family_issues = family_problems(roles, mode)
-    if family_issues:
-        print(f"invalid: the {mode} roster matches the table but breaks the family rule:")
-        print("\n".join(f"  {p}" for p in family_issues))
-        return EXIT_REFUSED
-    print(f"mode: {mode} — no drift between the table and the {len(roles)} agent files")
-    return EXIT_OK
+    problems += value_drift(roles, on_disk)
+    if not problems:
+        problems.append("  no role on disk matches any column of the table")
+    print(
+        "drift: the table and the frontmatter disagree — the roster on disk is not the "
+        "one the table describes:"
+    )
+    print("\n".join(problems))
+    print(
+        "Run `scripts/agents-mode.py --mode cloud|free|local` to re-render, or restore "
+        "the line."
+    )
+    return EXIT_REFUSED
 
 
 def apply_current(
@@ -469,19 +532,18 @@ def apply_current(
             "refusing --apply: the table and the agent directory disagree:\n"
             + "\n".join(problems)
         )
-    by_role = tags(roles, on_disk)
-    split = mixed_line(by_role)
-    if split:
-        raise RefusedError(
-            "refusing --apply: there is no single mode to re-render:\n"
-            + split
-            + "\nRun --mode cloud|local to choose one."
-        )
-    mode = single_mode(by_role)
+    mode = infer_apply_mode(roles, on_disk)
     if mode is None:
+        split = partial_line(roles, on_disk)
+        if split:
+            raise RefusedError(
+                "refusing --apply: there is no single mode to re-render:\n"
+                + split
+                + "\nRun --mode cloud|free|local to choose one."
+            )
         raise RefusedError(
-            "refusing --apply: no role on disk matches either column, so the mode cannot be "
-            "inferred. Run --mode cloud|local."
+            "refusing --apply: no role on disk matches any column, so the mode cannot be "
+            "inferred. Run --mode cloud|free|local."
         )
     return apply_mode(mode, roles, agents_dir, link_script, live_cmd)
 
@@ -497,7 +559,11 @@ def build_parser() -> argparse.ArgumentParser:
         "the harness does not hold it",
     )
     parser.add_argument("--check", action="store_true", help="report drift; writes nothing")
-    parser.add_argument("--mode", choices=("cloud", "local", "auto"), help="resolve and write")
+    parser.add_argument(
+        "--mode",
+        choices=("cloud", "free", "local", "auto"),
+        help="resolve and write",
+    )
     parser.add_argument(
         "--apply",
         action="store_true",

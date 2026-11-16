@@ -1,36 +1,44 @@
 {
-  "note": "The one table. `cloud` is the harness roster on opencode-go; `local` is the Ollama roster on 127.0.0.1:11434. `null` means the harness model evaluation (Ticket 1) has not admitted a local model for that role, so `--mode local` refuses to write anything. scripts/agents-mode.py renders this into each agent's frontmatter `model:` line and verifies the running harness holds it; `--check` fails on any drift between this table and the frontmatter.",
+  "note": "The one table. `cloud` is the harness roster on opencode-go; `free` is the zero-cost roster on the opencode surface, which is the only column that runs when the paid balance is empty; `local` is the Ollama roster on 127.0.0.1:11434. `null` means the harness model evaluation has not admitted a model for that role in that column, so that mode refuses to write anything rather than shipping a partial roster. scripts/agents-mode.py renders this into each agent's frontmatter `model:` line and verifies the running harness holds it; `--check` fails on any drift between this table and the frontmatter.",
   "roles": {
     "analyzer": {
       "cloud": "opencode/flint-40b-free",
+      "free": "opencode/flint-40b-free",
       "local": null
     },
     "design-guardian": {
       "cloud": "opencode-go/gemini-4-argon",
+      "free": "opencode/flint-40b-free",
       "local": null
     },
     "doc-gardener": {
       "cloud": "opencode-go/glm-5.3",
+      "free": "opencode/glm-5.3-flash-free",
       "local": null
     },
     "implementor": {
       "cloud": "opencode-go/deepseek-v4.1-flash",
+      "free": "opencode/deepseek-v4.1-flash-free",
       "local": null
     },
     "memory-architect": {
       "cloud": "opencode-go/kimi-k3.1-pro",
+      "free": "opencode/nemotron-3.5-super-vl-free",
       "local": null
     },
     "planner": {
       "cloud": "opencode-go/qwen3.8-max",
+      "free": "opencode/big-pickle",
       "local": null
     },
     "reviewer": {
       "cloud": "opencode-go/glm-5.3-flash",
+      "free": "opencode/glm-5.3-flash-free",
       "local": null
     },
     "verifier": {
       "cloud": "opencode-go/qwen3.8-max",
+      "free": "opencode/minimax-m3.1-flash-free",
       "local": null
     }
   }
