@@ -22,9 +22,10 @@ a file. The design-principles and scoped-docs checks are verifier rubric rows.
    If dispatches then fail with `Insufficient balance`, the paid account is empty and the
    roster's only runnable state is `./scripts/agents-mode.py --mode free`; record that in the
    run's `implementation.md`, because a verdict from a free-tier judge is a weaker measurement
-   than a funded one and the log line must say so. The committed column is `cloud`: switch back
-   with `--mode cloud` **before** `scripts/agent-gates.sh --full`, which runs `--check` and
-   refuses a free roster by design.
+   than a funded one and the log line must say so. The committed column is `cloud`, so switch
+   back with `--mode cloud` before you commit: `--check` accepts a free roster (it is a
+   described column), but the gate only stamps a **clean tree**, and a free roster is a dirty
+   one by design.
 2. **Read the register first, then both stacks — always.** The register first: a deferred
    finding is the one thing a window of logs cannot tell you, because it happened in an earlier
    run, and if nothing reads it forward it dies there.

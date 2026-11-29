@@ -28,8 +28,9 @@ Exit codes — the run's bar is "each transition produces the documented exit co
      (a null ``free``/``local`` cell, a judge in the implementor's family, drift under
      ``--apply``)
   2  unusable input: missing/malformed table, missing agent file, no ``model:`` line
-  3  written, but the running harness does not hold it (link script failed, or the live
-     registry disagrees) — the disk is switched and the harness is not
+  3  written, but the running harness does not hold it (link script failed, the live
+     registry disagrees, or the registry cannot be read at all — an unverified write is
+     not a success)
 
 Usage:
     scripts/agents-mode.py --check
@@ -293,11 +294,17 @@ def partial_line(roles: dict[str, dict], on_disk: dict[str, str]) -> str | None:
     Two columns or more is a partial switch. One column is not: the roles on it are
     consistent and the odd ones out are reported by `value_drift`, so calling that "mixed"
     would describe a split roster that does not exist.
+
+    A role matching **two** columns claims neither. `analyzer` is on the same free id in
+    `cloud` and `free`, so attributing it to one would invent a column for it — with every
+    other role hand-edited off-table, `--check` would report a "mixed roster" made of a
+    single role counted twice.
     """
     grouped: dict[str, list[str]] = {}
     for role in sorted(roles):
-        for column in columns_matching(roles[role], on_disk.get(role)):
-            grouped.setdefault(column, []).append(role)
+        matches = columns_matching(roles[role], on_disk.get(role))
+        if len(matches) == 1:
+            grouped.setdefault(matches[0], []).append(role)
     claimed = [column for column in COLUMNS if grouped.get(column)]
     if len(claimed) < 2:
         return None
@@ -428,7 +435,10 @@ def reload_and_verify(link_script: Path, live_cmd: str, expected: dict[str, str]
             "switched, but a running harness still holds its previous roster. Start it and "
             "re-run this script to verify."
         )
-        return EXIT_OK
+        # Not EXIT_OK. The disk was written and nothing verified it, so reporting success
+        # would be a claim with no evidence behind it — and this script's whole job is to
+        # prove the harness holds what was written. Exit 3 already means "written, not held".
+        return EXIT_VERIFY
     problems = []
     for role, model in sorted(expected.items()):
         got = live.get(role)

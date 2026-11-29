@@ -202,7 +202,9 @@ class Bench:
             stub.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
             stub.chmod(0o755)
 
-    def run(self, *args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+    def run(
+        self, *args: str, timeout: int = 30, live_cmd: str | None = None
+    ) -> subprocess.CompletedProcess:
         return subprocess.run(
             [
                 sys.executable,
@@ -214,7 +216,7 @@ class Bench:
                 "--link-script",
                 str(self.root / "link.sh"),
                 "--live-cmd",
-                f"{sys.executable} {self.root / 'live.py'} {self.root}",
+                live_cmd or f"{sys.executable} {self.root / 'live.py'} {self.root}",
                 *args,
             ],
             capture_output=True,
@@ -547,6 +549,37 @@ def test_a_single_drifted_line_is_not_called_a_mixed_roster(tmp_path):
     )
 
 
+def test_an_ambiguous_role_does_not_invent_a_mixed_roster(tmp_path):
+    """`analyzer` matches `cloud` and `free`; attributing it to one fabricates a column.
+
+    The roster must start on a column **both of the analyzer's cells equal**, or the fixture
+    builds a state where the analyzer matches only `local` and the ambiguity never occurs —
+    the first draft of this test did exactly that and was green on the pre-fix script.
+    With the analyzer on its free id and the other seven hand-edited off-table, `--check`
+    must report seven drifting roles and no partial switch.
+    """
+    bench = Bench(tmp_path, ALL_NULL, start=CLOUD)
+    roles_in_table = json.loads(bench.table.read_text(encoding="utf-8"))["roles"]
+    assert roles_in_table["analyzer"]["cloud"] == roles_in_table["analyzer"]["free"], (
+        "the fixture no longer exercises the two-column collision it was written for"
+    )
+    for role in ROLES:
+        if role != "analyzer":
+            bench.rewrite(role, "opencode-go/some-model-nobody-mapped")
+
+    result = bench.run("--check")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "mixed" not in result.stdout.lower(), (
+        f"a single ambiguous role was reported as a partial switch\n{result.stdout}"
+    )
+    for role in ROLES:
+        if role != "analyzer":
+            assert _names_role(result.stdout, role), (
+                f"--check did not name the drifted role {role}\n{result.stdout}"
+            )
+
+
 def test_check_names_a_role_it_reports_in_either_shape(tmp_path):
     """A role is named as a drift line or inside a comma list; both count as named.
 
@@ -788,6 +821,23 @@ def test_a_harness_that_did_not_reload_fails_the_switch(tmp_path):
     assert result.returncode == 3, result.stdout + result.stderr
     assert "harness" in (result.stdout + result.stderr).lower()
     assert "reviewer" in result.stdout + result.stderr
+
+
+def test_a_live_registry_that_cannot_be_read_is_not_reported_as_success(tmp_path):
+    """Written and unverified is exit 3, not 0: an unproven switch is not a switch.
+
+    AC2 says exit 0 happens only when the live registry holds the written roster. The
+    registry being *unreadable* is the third case — the disk moved, nothing confirmed it —
+    and returning 0 there would report the one thing this script exists to prove without
+    having proved it.
+    """
+    bench = Bench(tmp_path, LOCAL)
+
+    result = bench.run("--mode", "cloud", live_cmd="false")
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert bench.models() == CLOUD, "the switch should still write the roster"
+    assert "could not read the live harness" in result.stdout
 
 
 def test_a_failing_link_script_fails_the_switch(tmp_path):
