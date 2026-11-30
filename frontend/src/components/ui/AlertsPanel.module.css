@@ -223,6 +223,17 @@
   line-height: 1.5;
 }
 
+.resolveError {
+  margin: 0 0 var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-left: 4px solid var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--text);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  border-radius: var(--radius-sm, 4px);
+}
+
 .optionsList {
   display: flex;
   flex-direction: column;

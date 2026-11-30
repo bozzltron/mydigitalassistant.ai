@@ -185,6 +185,35 @@ describe('AlertsPanel', () => {
       )
     })
 
+    it('closes the whole modal once the alert is attached', async () => {
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Friend Music Records'))
+
+      await waitFor(() =>
+        expect(openAlertConversation).toHaveBeenCalledWith(1, 1, 'conv_recent')
+      )
+      await waitFor(() =>
+        expect(screen.queryByText('Things I want to tell you')).toBeNull()
+      )
+    })
+
+    it('keeps the modal open with an actionable message when attaching fails', async () => {
+      vi.mocked(openAlertConversation).mockRejectedValue(new Error('boom'))
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Friend Music Records'))
+
+      await waitFor(() => expect(openAlertConversation).toHaveBeenCalled())
+      expect(screen.getByText('Things I want to tell you')).toBeTruthy()
+      expect(screen.getByText('Test Alert')).toBeTruthy()
+      expect(
+        await screen.findByText(/could not open that conversation/i)
+      ).toBeTruthy()
+    })
+
     it('broadcasts the chosen conversation so the chat can open it', async () => {
       const heard: Array<{ sessionId: string; seeded: boolean }> = []
       const listener = (e: Event) => heard.push((e as CustomEvent).detail)

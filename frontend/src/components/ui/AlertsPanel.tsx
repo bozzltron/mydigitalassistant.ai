@@ -41,6 +41,7 @@ export function AlertsPanel() {
   const [options, setOptions] = createSignal<AlertConversationOption[]>([])
   const [optionsLoading, setOptionsLoading] = createSignal(false)
   const [resolvingId, setResolvingId] = createSignal<number | null>(null)
+  const [resolveError, setResolveError] = createSignal<string | null>(null)
 
   // Per-component interval ID (not module-level)
   let intervalId: number | null = null
@@ -87,10 +88,12 @@ export function AlertsPanel() {
 
     if (picker()?.alertId === alert.id) {
       setPicker(null)
+      setResolveError(null)
       return
     }
 
     setPicker({ alertId: alert.id })
+    setResolveError(null)
     setOptionsLoading(true)
     setOptions([])
     try {
@@ -132,8 +135,12 @@ export function AlertsPanel() {
           detail: { sessionId: result.session_id, seeded: result.seeded },
         })
       )
+      setIsOpen(false)
     } catch (error) {
       console.error('Failed to resolve alert:', error)
+      setResolveError(
+        'Could not open that conversation. The alert is still here — pick another, or try again.'
+      )
     } finally {
       setResolvingId(null)
     }
@@ -231,7 +238,11 @@ export function AlertsPanel() {
 
       <Modal
         isOpen={isOpen()}
-        onClose={() => setIsOpen(false)}
+        onClose={() => {
+          setIsOpen(false)
+          setPicker(null)
+          setResolveError(null)
+        }}
         title="For You"
         size="large"
       >
@@ -293,6 +304,11 @@ export function AlertsPanel() {
                         no second modal, no wall of text. */}
                     <Show when={picker()?.alertId === alert.id}>
                       <div class={styles.inlinePicker}>
+                        <Show when={resolveError()}>
+                          <p class={styles.resolveError} role="alert">
+                            {resolveError()}
+                          </p>
+                        </Show>
                         <p class={styles.pickerHint}>
                           Pick the conversation to settle this in.
                           <Show when={options().length === 0 && !optionsLoading()}>
