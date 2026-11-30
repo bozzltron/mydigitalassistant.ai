@@ -86,9 +86,10 @@ a file. The design-principles and scoped-docs checks are verifier rubric rows.
     S2 — those escalate.
 11. **verifier** → `verification.md` + one line in `.agents/runs/log.jsonl`. It checks the bar
     from step 5, not the story from step 6; it reads `measurement.md` and every row in
-    `ledger.md`, walks the seven **design principles**, checks whether this diff made any
-    doc claim false, and reads the test diff for weakened assertions. A missing measurement
-    is `PARTIAL`; an open row is `PARTIAL`.
+    `ledger.md`, walks every one of the **design principles** in `AGENTS.md` and
+    `assistant/AGENTS.md` (no count: the two lists change independently), checks whether
+    this diff made any doc claim false, and reads the test diff for weakened assertions. A
+    missing measurement is `PARTIAL`; an open row is `PARTIAL`.
 12. **PARTIAL or FAIL** → gaps to the implementor, re-run 6–11. **Two retries maximum**, then a
     human takes over with `verification.md`.
 13. **PASS** → run `scripts/agent-gates.sh --full`, then commit with the trailers:

@@ -38,7 +38,7 @@
     },
     "verifier": {
       "cloud": "opencode-go/qwen3.8-max",
-      "free": "opencode/minimax-m3.1-flash-free",
+      "free": "opencode/flint-40b-free",
       "local": null
     }
   }

@@ -441,8 +441,8 @@ audit is reproducible and citeable even though it is not a step.
 - **`design-guardian` — periodic enforcement audit.** Trigger: quarterly, **or** immediately
   after a verifier verdict names a principle with no test, lint rule or log line enforcing
   it — the verifier's own verdict row is the trigger, since a `d-` row is this audit's
-  output. It owns the seven principles in `AGENTS.md` → Design principles, walks them one
-  at a time, and reports a gap where a principle is decoration.
+  output. It owns every design principle in `AGENTS.md` and `assistant/AGENTS.md`, walks
+  them one at a time, and reports a gap where a principle is decoration.
   Its output is repo-level — unpinned constants, unmeasured precision — which is why it is
   not a per-run gate: the per-run version recorded 0 blocking findings in 2/2 runs **and had
   never actually been dispatched**, so there was no evidence it earned a slot. The per-run
@@ -593,9 +593,10 @@ lives in `.agents/evals/` when there is something stable to regress against.
 - **Both environments or it isn't verified.** Dev 8443 and prod 8444 are separate
   images and databases; rebuild both before claiming a live change.
 - **The design pass and the docs pass are verifier rubric rows, not dispatches.**
-  Every run, after the reviewer, the verifier walks the seven principles and asks which
-  test or lint enforces each one — a principle with no verdict or no evidence is
-  `PARTIAL`, and a *violated* principle that no ledger row carries is `PARTIAL`. It then
+  Every run, after the reviewer, the verifier walks every design principle in `AGENTS.md`
+  and `assistant/AGENTS.md` and asks which test or lint enforces each one — a principle with
+  no verdict or no evidence is `PARTIAL`, and a *violated* principle that no ledger row
+  carries is `PARTIAL`. It then
   checks whether the diff made any doc claim false; a dead claim no ledger row carries
   blocks, cleanup proposals do not. Both used to be separate agents (`design-guardian`,
   `doc-gardener`); those are now periodic audits with a trigger and their own run ID

@@ -57,10 +57,11 @@ dispatches — `docs/AGENTIC_WORKFLOW.md` §Audits that are not runbook steps.
    something the implementor dispositions. No code changes unless a row demands one (then fix it
    and cite the fix); no deferral of S1 or S2 — those escalate.
 7. **verifier** → `verification.md` + one line in `.agents/runs/log.jsonl`. It re-derives the
-   requirements from the spec, audits every ledger row, walks the seven **design principles**
-   (`AGENTS.md`; a principle with no test or lint enforcing it is a reported gap), checks
-   whether this diff made any doc claim false, and reads your test diff for weakened
-   assertions. **An open row is `PARTIAL`.** It never fixes anything.
+   requirements from the spec, audits every ledger row, walks every one of the
+   **design principles** in `AGENTS.md` and `assistant/AGENTS.md` (a principle with no test
+   or lint enforcing it is a reported gap), checks whether this diff made any doc claim
+   false, and reads your test diff for weakened assertions. **An open row is `PARTIAL`.**
+   It never fixes anything.
 
    **It dispositions and closes its own `v-` rows.** They are opened *after* the only
    disposition pass, so nobody else may write them; leaving them open makes every run that

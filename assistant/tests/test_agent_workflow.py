@@ -227,6 +227,41 @@ def test_the_verifier_covers_a_ticket_and_a_whole_split():
     )
 
 
+def test_the_verifier_measures_instead_of_trusting():
+    """Six checks that were prose or missing, each cheap and each one a real run's lesson.
+
+    The judgment half of `verifier.md` was strong and its measurement half was soft:
+    `2026-11-29-map1` cost 2.2M input tokens for a two-line fix, a reviewer row turned a
+    plausible *premise* into work with no observation behind it, and the verifier's
+    tree-integrity claim ("byte-identical") was a self-report nothing checked. Pinning the
+    phrases keeps a later edit from quietly dropping the checks back into adjectives.
+    """
+    text = (AGENTS_DIR / "verifier.md").read_text(encoding="utf-8")
+    required = {
+        "revert check": "a new test that passes without the change proves nothing",
+        "base commit": "the revert check has to name where it runs or it is an adjective",
+        "git status --porcelain": "tree integrity must be measured before and after",
+        "pre-existing": (
+            "without the base-commit comparison a scoped failure is absorbed silently or "
+            "charged to the wrong run"
+        ),
+        "leftover": "debug output, .only/.skip and TODO blocks ship unless something greps",
+        "not a row": "a finding with no file:line or command output is a premise, not a row",
+        "later ticket": "in a split, work a later ticket owns is not this ticket's miss",
+        "escalation": (
+            "the verifier dispositions and closes its own rows; leaving them all open made "
+            "every finding permanently PARTIAL on 2026-10-31-b03"
+        ),
+        "No `BLOCKED` verdict": "the log schema has three verdicts; do not widen it in prose",
+    }
+    for phrase, why in required.items():
+        assert phrase in text, f"the verifier no longer checks: {phrase} — {why}"
+    assert "the seven" not in text, (
+        "verifier.md states a numeric principle count again; `AGENTS.md` and "
+        "`assistant/AGENTS.md` carry separate lists and the number has already gone stale"
+    )
+
+
 def test_runbooks_name_agents_that_exist():
     found = agents()
     skills = sorted(SKILLS_DIR.glob("*/SKILL.md"))
