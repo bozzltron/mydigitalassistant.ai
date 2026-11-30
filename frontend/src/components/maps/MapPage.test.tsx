@@ -40,6 +40,7 @@ const ENABLED = {
 describe('MapPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
   })
 
   it('says maps are off when the backend has them disabled', async () => {
@@ -89,5 +90,56 @@ describe('MapPage', () => {
     fireEvent.change(picker, { target: { value: 'camping.geojson' } })
 
     await waitFor(() => expect(getMap).toHaveBeenCalledWith('camping.geojson'))
+  })
+
+  it('shows the remembered file on load, not the default, when the listing has it', async () => {
+    // Regression: `file()` was restored from localStorage before the listing resolved,
+    // so the select mounted while only the default option existed and settled on it.
+    // The canvas still loaded the remembered file, leaving the two out of step until
+    // the user switched.
+    localStorage.setItem('map_file', 'ship-tracker.geojson')
+    vi.mocked(getSettings).mockResolvedValue(ENABLED)
+    vi.mocked(listMapFiles).mockResolvedValue({
+      files: ['map.geojson', 'ship-tracker.geojson'],
+    })
+    vi.mocked(getMap).mockResolvedValue({ type: 'FeatureCollection', features: [] })
+    render(() => <MapPage />)
+
+    const picker = await screen.findByLabelText('Map')
+    // The load follows the listing, so waiting on it also waits for the resolution.
+    await waitFor(() => expect(getMap).toHaveBeenCalledWith('ship-tracker.geojson'))
+    // The assertion that must go red on the unfixed page: the dropdown shows the
+    // remembered file, not the default it settles on when the option is missing.
+    expect(picker).toHaveValue('ship-tracker.geojson')
+  })
+
+  it('falls back to the default and loads it when the remembered file is gone', async () => {
+    // AC2: a file deleted outside the page must not leave the canvas pointing at a name
+    // nothing backs, and the select must show the file that was actually loaded.
+    localStorage.setItem('map_file', 'deleted.geojson')
+    vi.mocked(getSettings).mockResolvedValue(ENABLED)
+    vi.mocked(listMapFiles).mockResolvedValue({
+      files: ['map.geojson', 'ship-tracker.geojson'],
+    })
+    vi.mocked(getMap).mockResolvedValue({ type: 'FeatureCollection', features: [] })
+    render(() => <MapPage />)
+
+    const picker = await screen.findByLabelText('Map')
+    await waitFor(() => expect(getMap).toHaveBeenCalledWith('map.geojson'))
+    expect(picker).toHaveValue('map.geojson')
+  })
+
+  it('loads the default when the remembered file cannot be confirmed', async () => {
+    // A listing that fails (a backend that predates `/map/files`, or a transient error)
+    // leaves the page with only the default option: it must load that, not a remembered
+    // name nothing has confirmed exists.
+    localStorage.setItem('map_file', 'ship-tracker.geojson')
+    vi.mocked(getSettings).mockResolvedValue(ENABLED)
+    vi.mocked(listMapFiles).mockRejectedValue(new Error('no listing'))
+    vi.mocked(getMap).mockResolvedValue({ type: 'FeatureCollection', features: [] })
+    render(() => <MapPage />)
+
+    await waitFor(() => expect(getMap).toHaveBeenCalledWith('map.geojson'))
+    expect(getMap).not.toHaveBeenCalledWith('ship-tracker.geojson')
   })
 })

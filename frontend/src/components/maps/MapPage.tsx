@@ -37,9 +37,11 @@ export default function MapPage() {
     (typeof localStorage !== 'undefined' ? localStorage.getItem(STYLE_KEY) : null) || 'liberty'
   )
   const [files, setFiles] = createSignal<string[]>([DEFAULT_FILE])
-  const [file, setFile] = createSignal(
-    (typeof localStorage !== 'undefined' ? localStorage.getItem(FILE_KEY) : null) || DEFAULT_FILE
-  )
+  // Starts on the default and is only moved to a remembered file once the listing
+  // confirms it exists. Binding the select to an unconfirmed name while `files()`
+  // held only the default left the select on `map.geojson` while the canvas loaded
+  // the remembered file — the two disagreed until the user switched.
+  const [file, setFile] = createSignal(DEFAULT_FILE)
   const [data, setData] = createSignal<MapFeatureCollection>(emptyCollection())
   const [selected, setSelected] = createSignal<number | null>(null)
   const [draft, setDraft] = createSignal<{ lon: number; lat: number } | null>(null)
@@ -68,8 +70,14 @@ export default function MapPage() {
         const listing = await listMapFiles()
         setFiles(listing.files)
         // A remembered file may have been deleted outside the page; fall back rather
-        // than opening an empty canvas with a name nothing backs.
-        if (!listing.files.includes(file())) setFile(DEFAULT_FILE)
+        // than opening an empty canvas with a name nothing backs. The remembered name
+        // is applied here, once the listing confirms the option exists, so the select
+        // and the file the canvas loads are the same one.
+        const remembered =
+          typeof localStorage !== 'undefined' ? localStorage.getItem(FILE_KEY) : null
+        const resolved =
+          remembered && listing.files.includes(remembered) ? remembered : DEFAULT_FILE
+        setFile(resolved)
       } catch (e) {
         console.error('[maps] could not list the map files; using the default', e)
       }
