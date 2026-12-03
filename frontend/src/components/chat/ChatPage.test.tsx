@@ -22,6 +22,7 @@ vi.mock('../../services/api', () => ({
   postFeedback: vi.fn(),
   getUsers: vi.fn(),
   postFileUpload: vi.fn(),
+  getChatStatus: vi.fn(),
 }))
 
 vi.mock('../../services/status', () => ({
@@ -30,6 +31,8 @@ vi.mock('../../services/status', () => ({
   endTurnStatus: vi.fn(),
   setStreamStage: vi.fn(),
   getStageLabel: (stage: string, detail?: string) => detail || stage,
+  applyRestoredStatus: vi.fn(),
+  clearTurnStatus: vi.fn(),
 }))
 
 vi.mock('../../hooks/useVoiceRecording', () => ({

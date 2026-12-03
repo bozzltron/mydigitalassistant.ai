@@ -117,6 +117,32 @@ export function endTurnStatus(turnId?: string): void {
   }
 }
 
+export function applyRestoredStatus(turnId: string, s: {
+  stage: string
+  detail: string
+  elapsed_s: number
+  done: boolean
+}): void {
+  const entry = getOrCreateTurnStatus(turnId)
+  if (entry.interval) {
+    clearInterval(entry.interval)
+    entry.interval = null
+  }
+  entry.startedAt = Date.now() - Math.round(s.elapsed_s * 1000)
+  entry.polling[1](true)
+  entry.status[1]({ stage: s.stage, detail: s.detail, elapsed_s: s.elapsed_s, done: s.done })
+  if (!s.done) {
+    entry.interval = setInterval(() => {
+      const current = entry.status[0]()
+      if (!current || current.done) return
+      entry.status[1]({
+        ...current,
+        elapsed_s: Math.round((Date.now() - entry.startedAt) / 1000),
+      })
+    }, 1000)
+  }
+}
+
 export function useTurnStatus(turnId?: () => string | undefined) {
   const currentTurnId = createMemo(() => turnId?.())
   const entry = createMemo(() => {

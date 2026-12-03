@@ -222,7 +222,9 @@ export async function api<T>(
         ? String((data as { detail: unknown }).detail)
         : 'Unknown error'
     console.error('[api] Error:', detail)
-    throw new Error(detail)
+    const err = new Error(detail)
+    ;(err as Error & { status?: number }).status = response.status
+    throw err
   }
 
   debug('[api] Response data:', data)
@@ -557,6 +559,20 @@ export async function getAssistantName(): Promise<{ name: string }> {
 export async function getSettings(): Promise<z.infer<typeof SettingsSchema>> {
   const data = await api<unknown>('/settings')
   return validate(SettingsSchema, data)
+}
+
+export interface TurnStatusResponse {
+  stage: string
+  detail: string
+  elapsed_s: number
+  done: boolean
+}
+
+export async function getChatStatus(turn_id: string): Promise<TurnStatusResponse> {
+  // 404 is meaningful here (the turn is gone → interrupted), so let it throw
+  // with a status we can inspect rather than swallowing.
+  const data = await api<unknown>(`/chat/status/${encodeURIComponent(turn_id)}`)
+  return data as TurnStatusResponse
 }
 
 /**

@@ -4,16 +4,17 @@ import InputBar from './InputBar'
 import StatusIndicator from './StatusIndicator'
 import TracePanel from './TracePanel'
 import { Modal } from '../ui/Modal'
-import { messages, sessionId, isTurnActive, useConversationTurnId, addMessageToConversation, isStreaming } from '../../state/chat'
+import { messages, sessionId, isTurnActive, useConversationTurnId, addMessageToConversation, isStreaming, loadConversationMessages, restoreConversationTurn, clearConversationTurn, setCurrentTurnId } from '../../state/chat'
 import { getQueue, getQueueLength, dequeue, enqueue, isProcessing, setActiveConversation, isDrainBlocked } from '../../state/messageQueue'
 import { triggerDrain, drainQueueIfReady, onSearchConsentRequired } from '../../services/queueDrainer'
-import { postFileUpload } from '../../services/api'
+import { postFileUpload, getChatStatus } from '../../services/api'
 import type { Session } from '../../state/session'
-import { useTurnStatus } from '../../services/status'
+import { useTurnStatus, applyRestoredStatus, clearTurnStatus, endTurnStatus } from '../../services/status'
 import { useVoiceRecording } from '../../hooks/useVoiceRecording'
 import { useConversationVoiceRecording } from '../../hooks/useConversationVoiceRecording'
 import { speakReplacing, startDictation, endDictation, isVoiceModeActive, voice } from '../../state/voice'
 import { settings, updateSetting } from '../../state/settings'
+import { user } from '../../state/user'
 import { refreshFileList } from '../../state/files'
 import { initQueue } from '../../state/messageQueue'
 import { readMaxMode, writeMaxMode } from '../../state/maxMode'
@@ -42,6 +43,20 @@ export default function ChatPage(props: {
     attachedFiles: AttachedFile[] | undefined
     searchInfo: SearchInfo
   } | null>(null)
+
+  const [interruptedTurn, setInterruptedTurn] = createSignal(false)
+  // A restored turn can finish before the user signal is ready (a failed
+  // `GET /users` at startup). Hold the tail reload until it is, rather than
+  // silently skipping the answer (reviewer r-02).
+  const [pendingTailReload, setPendingTailReload] = createSignal<string | null>(null)
+  createEffect(() => {
+    const sid = pendingTailReload()
+    const u = user()
+    if (sid && u) {
+      setPendingTailReload(null)
+      void loadConversationMessages(sid, u.id)
+    }
+  })
 
   const isSending = isTurnActive
 
@@ -103,6 +118,94 @@ export default function ChatPage(props: {
     const onFilesChanged = () => void refreshFileList()
     window.addEventListener('files-changed', onFilesChanged)
     onCleanup(() => window.removeEventListener('files-changed', onFilesChanged))
+  })
+
+  // Restore an in-flight turn that survived a refresh: the active turn id was
+  // persisted per conversation, so poll its status and keep the indicator up
+  // until it finishes (or report it interrupted on a 404).
+  let restoreInterval: ReturnType<typeof setInterval> | null = null
+  let restoring = false
+  let restoringTurnId: string | null = null
+  const stopRestore = () => {
+    if (restoreInterval) {
+      clearInterval(restoreInterval)
+      restoreInterval = null
+    }
+    restoring = false
+    restoringTurnId = null
+  }
+  const finishRestore = async (turnId: string, sid: string, done: boolean) => {
+    stopRestore()
+    localStorage.removeItem(`active_turn_${sid}`)
+    clearConversationTurn(sid)
+    if (done) {
+      endTurnStatus(turnId)
+      clearTurnStatus(turnId)
+      setCurrentTurnId(null)
+      const u = user()
+      if (u) await loadConversationMessages(sid, u.id)
+      else setPendingTailReload(sid)
+    } else {
+      clearTurnStatus(turnId)
+      setCurrentTurnId(null)
+      setInterruptedTurn(true)
+    }
+  }
+  createEffect(() => {
+    const sid = sessionId()
+    stopRestore()
+    setInterruptedTurn(false)
+    if (!sid) return
+    const stored =
+      typeof localStorage !== 'undefined' ? localStorage.getItem(`active_turn_${sid}`) : null
+    if (!stored) return
+    restoreConversationTurn(sid, stored)
+    restoringTurnId = stored
+    let failures = 0
+    const handle = async (turnId: string, st: Awaited<ReturnType<typeof getChatStatus>>) => {
+      if (restoringTurnId !== turnId) return
+      applyRestoredStatus(turnId, st)
+      if (st.done) await finishRestore(turnId, sid, true)
+    }
+    const handleErr = async (turnId: string, e: unknown) => {
+      if (restoringTurnId !== turnId) return
+      const status = (e as { status?: number })?.status
+      if (status === 404) await finishRestore(turnId, sid, false)
+      else {
+        failures += 1
+        if (failures >= 3) stopRestore()
+      }
+    }
+    const run = async () => {
+      if (restoring) return
+      restoring = true
+      try {
+        const st = await getChatStatus(stored)
+        await handle(stored, st)
+      } catch (e) {
+        await handleErr(stored, e)
+      } finally {
+        restoring = false
+      }
+    }
+    void run()
+    restoreInterval = setInterval(async () => {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(`active_turn_${sid}`) !== stored) {
+        stopRestore()
+        return
+      }
+      if (restoring) return
+      restoring = true
+      try {
+        const st = await getChatStatus(stored)
+        await handle(stored, st)
+      } catch (e) {
+        await handleErr(stored, e)
+      } finally {
+        restoring = false
+      }
+    }, 1000)
+    onCleanup(() => stopRestore())
   })
 
   // Read file and convert to AttachedFile format
@@ -379,6 +482,12 @@ export default function ChatPage(props: {
                 <MessageList messages={messages} />
 
                 <StatusWrapper turnId={currentConvTurnId} />
+
+                <Show when={interruptedTurn()}>
+                  <div class="turn-interrupted" role="status">
+                    The previous turn was interrupted.
+                  </div>
+                </Show>
 
                 {/* Queue Panel - shows queued messages during processing */}
                 <Show when={getQueueLength() > 0}>

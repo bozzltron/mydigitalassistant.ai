@@ -173,6 +173,9 @@ export async function postChatMessageStream(
       next.set(session_id, turnId)
       return next
     })
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`active_turn_${session_id}`, turnId)
+    }
   }
 
   beginTurnStatus(turnId)
@@ -277,6 +280,14 @@ export async function postChatMessageStream(
     // event did not; deduped by the local flag.
     signalNameChangeIfNeeded(result.extraction_summary)
 
+    // The turn really finished, so there is nothing left to restore. This is
+    // deliberately not in `finally`: a page refresh aborts the fetch and lands
+    // in the catch, and clearing the key there is what made a refresh mid-turn
+    // lose the very turn it was meant to restore.
+    if (session_id && typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`active_turn_${session_id}`)
+    }
+
     return {
       response: accumulatedResponse,
       task_type: result.task_type,
@@ -378,6 +389,34 @@ export function useConversationTurnId(sessionIdParam: () => string | null | unde
     if (!sid) return undefined
     return chatState.conversationTurnIds.get(sid)
   })
+}
+
+export function restoreConversationTurn(sessionIdParam: string, turnId: string): void {
+  setChatState('conversationTurnActive', (prev: Map<string, boolean>) => {
+    const next = new Map(prev)
+    next.set(sessionIdParam, true)
+    return next
+  })
+  setChatState('conversationTurnIds', (prev: Map<string, string>) => {
+    const next = new Map(prev)
+    next.set(sessionIdParam, turnId)
+    return next
+  })
+  setCurrentTurnId(turnId)
+}
+
+export function clearConversationTurn(sessionIdParam: string): void {
+  setChatState('conversationTurnActive', (prev: Map<string, boolean>) => {
+    const next = new Map(prev)
+    next.delete(sessionIdParam)
+    return next
+  })
+  setChatState('conversationTurnIds', (prev: Map<string, string>) => {
+    const next = new Map(prev)
+    next.delete(sessionIdParam)
+    return next
+  })
+  setCurrentTurnId(null)
 }
 
 export function enqueueMessage(message: string, sessionIdParam?: string): void {

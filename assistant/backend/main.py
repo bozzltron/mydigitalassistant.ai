@@ -672,6 +672,9 @@ async def search_frames(
 # Keyed by client-supplied turn_id; small, pruned, best-effort only.
 _turn_progress: dict[str, dict] = {}
 _TURN_PROGRESS_MAX = 200
+# Strong references to in-flight turns, so a detached turn is not garbage
+# collected while its client is gone (a page refresh).
+_background_turns: set[asyncio.Task] = set()
 
 
 def _prune_turn_progress() -> None:
@@ -939,28 +942,55 @@ async def chat_stream(
             file_info["frame_name"] = uploaded_files[i]["frame_name"]
         orch_attached_files.append(file_info)
 
-    async def event_generator():
+    # Run the turn in a background task that is NOT cancelled when the client
+    # disconnects: a page refresh drops the SSE connection, but the turn keeps
+    # running to completion and persists its answer, so a refresh can restore
+    # status via /chat/status/{turn_id} and reload the finished tail (T3).
+    # Only the streaming *to this connection* stops on disconnect.
+    primary_queue: asyncio.Queue = asyncio.Queue()
+
+    async def run_turn() -> None:
         try:
-            async for event in merge_sse(
-                orch.chat_stream(
-                    ChatRequest(
-                        user_id=request.user_id,
-                        message=enhanced_message,
-                        session_id=request.session_id,
-                        turn_id=request.turn_id,
-                        attached_files=orch_attached_files,
-                        search_consent=request.search_consent,
-                        max_intelligence=request.max_intelligence,
-                    ),
-                    progress=progress,
+            async for event in orch.chat_stream(
+                ChatRequest(
+                    user_id=request.user_id,
+                    message=enhanced_message,
+                    session_id=request.session_id,
+                    turn_id=request.turn_id,
+                    attached_files=orch_attached_files,
+                    search_consent=request.search_consent,
+                    max_intelligence=request.max_intelligence,
                 ),
-                stage_queue,
+                progress=progress,
             ):
-                yield event
+                await primary_queue.put(event)
+        except Exception as exc:  # surface stream failures to a (possibly gone) client
+            await primary_queue.put(exc)
         finally:
+            await primary_queue.put(None)  # sentinel: turn finished
             entry = _turn_progress.get(turn_id)
             if entry is not None:
                 entry["done"] = True
+
+    turn_task = asyncio.create_task(run_turn())
+    _background_turns.add(turn_task)
+    turn_task.add_done_callback(_background_turns.discard)
+
+    async def primary_events():
+        while True:
+            item = await primary_queue.get()
+            if item is None:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    async def event_generator():
+        # `merge_sse` interleaves stage events with the primary stream and, on
+        # disconnect, cancels only its own drain task — not `run_turn`, which
+        # keeps the turn alive and persists the answer.
+        async for event in merge_sse(primary_events(), stage_queue):
+            yield event
 
     return StreamingResponse(
         event_generator(),
@@ -969,8 +999,9 @@ async def chat_stream(
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",  # Disable nginx buffering
-        }
+        },
     )
+
 
 
 @app.get("/chat/status/{turn_id}")
