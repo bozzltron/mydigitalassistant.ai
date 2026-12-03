@@ -675,6 +675,9 @@ _TURN_PROGRESS_MAX = 200
 # Strong references to in-flight turns, so a detached turn is not garbage
 # collected while its client is gone (a page refresh).
 _background_turns: set[asyncio.Task] = set()
+# turn_id -> the task running it, so `POST /chat/cancel/{turn_id}` can cancel
+# the work itself (the blocking LLM call and tool loop), not just the UI.
+_turn_tasks: dict[str, asyncio.Task] = {}
 
 
 def _prune_turn_progress() -> None:
@@ -963,18 +966,31 @@ async def chat_stream(
                 ),
                 progress=progress,
             ):
-                await primary_queue.put(event)
+                primary_queue.put_nowait(event)
+        except asyncio.CancelledError:
+            # The user pressed stop. Tell the connected client why the stream is
+            # ending, then let the cancellation finish; nothing below the
+            # cancellation point (finalize, extraction) runs.
+            primary_queue.put_nowait(
+                serialize_event(
+                    StageEvent(stage="stopped", detail="stopped before an answer was produced")
+                )
+            )
+            raise
         except Exception as exc:  # surface stream failures to a (possibly gone) client
-            await primary_queue.put(exc)
+            primary_queue.put_nowait(exc)
         finally:
-            await primary_queue.put(None)  # sentinel: turn finished
+            primary_queue.put_nowait(None)  # sentinel: turn finished
             entry = _turn_progress.get(turn_id)
             if entry is not None:
                 entry["done"] = True
 
     turn_task = asyncio.create_task(run_turn())
     _background_turns.add(turn_task)
+    if turn_id:
+        _turn_tasks[turn_id] = turn_task
     turn_task.add_done_callback(_background_turns.discard)
+    turn_task.add_done_callback(lambda _t: _turn_tasks.pop(turn_id, None) if turn_id else None)
 
     async def primary_events():
         while True:
@@ -1015,7 +1031,26 @@ async def chat_status(turn_id: str):
         "detail": entry["detail"],
         "elapsed_s": round(time.time() - entry["started_at"], 1),
         "done": entry["done"],
+        "stopped": entry.get("stopped", False),
     }
+
+
+@app.post("/chat/cancel/{turn_id}")
+async def cancel_turn(turn_id: str):
+    """Stop an in-flight turn: cancel its task, so the blocking LLM call and the
+    tool loop really end and no answer is finalized or extracted."""
+    task = _turn_tasks.get(turn_id)
+    if task is None or task.done():
+        raise HTTPException(status_code=404, detail="Unknown turn_id")
+    logger.info("turn cancelled: %s", turn_id)
+    task.cancel()
+    entry = _turn_progress.get(turn_id)
+    if entry is not None:
+        # Recorded before the task's own finally so a status poll that races the
+        # cancellation still reports the honest outcome.
+        entry["stopped"] = True
+        entry["done"] = True
+    return {"status": "stopped", "turn_id": turn_id}
 
 
 # Voice transcription

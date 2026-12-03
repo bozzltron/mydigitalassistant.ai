@@ -554,11 +554,19 @@ def test_chat_status_roundtrip(client, stub_llm):
     s = client.get(f"/chat/status/{tid}")
     assert s.status_code == 200
     body = s.json()
-    assert set(body) == {"stage", "detail", "elapsed_s", "done"}
+    assert set(body) == {"stage", "detail", "elapsed_s", "done", "stopped"}
     assert body["done"] is True
+    # T4: a turn that ran to completion was not stopped.
+    assert body["stopped"] is False
 
     missing = client.get("/chat/status/never-seen")
     assert missing.status_code == 404
+
+
+def test_cancelling_an_unknown_turn_is_404(client):
+    """T4: stop is only valid for a turn this process is actually running."""
+    r = client.post("/chat/cancel/never-seen")
+    assert r.status_code == 404
 
 
 def test_session_messages_restore(client):

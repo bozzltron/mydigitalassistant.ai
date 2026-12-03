@@ -157,6 +157,7 @@ export async function postChatMessageStream(
   search_extraction_summary?: ExtractionSummary
   search_info?: SearchInfo
   session_id?: string
+  stopped?: boolean
 }> {
   const turnId = createTurnId()
   setCurrentTurnId(turnId)
@@ -195,6 +196,7 @@ export async function postChatMessageStream(
   }
 
   let accumulatedResponse = ''
+  let stopped = false
   let nameChangeSignaled = false
   const signalNameChangeIfNeeded = (summary?: ExtractionSummary) => {
     if (nameChangeSignaled || !reportsIdentityRename(summary)) return
@@ -220,7 +222,10 @@ export async function postChatMessageStream(
             setStreamingMessageContent(session_id, assistantMessageId, accumulatedResponse)
           }
         } else if (event.type === 'stage' && event.stage) {
-          // Live pipeline progress rides the SSE stream itself.
+          // Live pipeline progress rides the SSE stream itself. A `stopped`
+          // stage is the backend confirming the cancel landed, so the empty
+          // answer is replaced with an honest message instead of silence.
+          if (event.stage === 'stopped') stopped = true
           setStreamStage(turnId, event.stage, event.detail)
         } else if (event.type === 'meta') {
           // Final stream metadata (task type, extraction/search summaries, search
@@ -286,6 +291,22 @@ export async function postChatMessageStream(
     // lose the very turn it was meant to restore.
     if (session_id && typeof localStorage !== 'undefined') {
       localStorage.removeItem(`active_turn_${session_id}`)
+    }
+
+    if (stopped) {
+      if (session_id) {
+        setStreamingMessageContent(
+          session_id,
+          assistantMessageId,
+          'Stopped before an answer was produced.',
+          false
+        )
+      }
+      return {
+        response: '',
+        session_id: result.session_id,
+        stopped: true,
+      }
     }
 
     return {

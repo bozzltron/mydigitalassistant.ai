@@ -575,6 +575,13 @@ export async function getChatStatus(turn_id: string): Promise<TurnStatusResponse
   return data as TurnStatusResponse
 }
 
+export async function cancelTurn(turn_id: string): Promise<{ status: string; turn_id: string }> {
+  return api<{ status: string; turn_id: string }>(
+    `/chat/cancel/${encodeURIComponent(turn_id)}`,
+    { method: 'POST' }
+  )
+}
+
 /**
  * The map files the page can open — the `.geojson` files in the sandbox root.
  *

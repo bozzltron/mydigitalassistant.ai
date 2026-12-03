@@ -4,6 +4,8 @@ import { getStageLabel } from '../../services/status'
 interface StatusIndicatorProps {
   turnStatus: () => import('../../services/status').TurnStatus | null
   isPolling: () => boolean
+  onStop?: () => void
+  stopping?: boolean
 }
 
 export default function StatusIndicator(props: StatusIndicatorProps) {
@@ -37,6 +39,15 @@ export default function StatusIndicator(props: StatusIndicatorProps) {
         <span class={dotClass()} aria-hidden="true" />
         <span class="status-label">{label()}</span>
         <span class="status-elapsed">{elapsed()}</span>
+        <Show when={props.onStop}>
+          <button
+            class="stop-turn"
+            onClick={props.onStop}
+            disabled={props.stopping}
+          >
+            {props.stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        </Show>
       </div>
     </Show>
   )

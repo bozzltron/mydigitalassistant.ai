@@ -23,10 +23,14 @@ vi.mock('../../services/api', () => ({
   getUsers: vi.fn(),
   postFileUpload: vi.fn(),
   getChatStatus: vi.fn(),
+  cancelTurn: vi.fn(),
 }))
 
 vi.mock('../../services/status', () => ({
-  useTurnStatus: () => ({ turnStatus: () => null, isPolling: () => false }),
+  useTurnStatus: () => ({
+    turnStatus: () => ({ stage: 'queued', detail: 'getting started', elapsed_s: 0, done: false }),
+    isPolling: () => true,
+  }),
   beginTurnStatus: vi.fn(),
   endTurnStatus: vi.fn(),
   setStreamStage: vi.fn(),
@@ -245,6 +249,39 @@ describe('ChatPage chat wiring', () => {
     const [message, , attached] = vi.mocked(api.postChatStream).mock.calls[0]
     expect(message).toBe('read this please')
     expect(attached).toEqual([])
+  })
+
+  it('stops an in-flight turn and shows the stopped message', async () => {
+    let onEvent: ((e: api.StreamEvent) => void) | undefined
+    let resolveStream: ((v: api.ChatResponse) => void) | undefined
+    vi.mocked(api.cancelTurn).mockResolvedValue({ status: 'stopped', turn_id: 'test-turn-id-123' })
+    vi.mocked(api.postChatStream).mockImplementation(
+      async (_message, _session, _files, _turn, _consent, _maxness, callback) => {
+        onEvent = callback
+        return new Promise((resolve) => {
+          resolveStream = resolve
+        })
+      }
+    )
+
+    render(() => <ChatPage conversation={null} />)
+
+    const textarea = screen.getByPlaceholderText('Type a message...')
+    fireEvent.input(textarea, { target: { value: 'a long question' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
+
+    const stop = await screen.findByRole('button', { name: 'Stop' })
+    fireEvent.click(stop)
+    await vi.waitFor(() =>
+      expect(api.cancelTurn).toHaveBeenCalledWith('test-turn-id-123')
+    )
+
+    // The backend confirms the cancel, then the stream ends without a finalize.
+    onEvent!({ type: 'stage', stage: 'stopped', detail: 'stopped' })
+    resolveStream!({ response: '', task_type: 'functional', session_id: 'session-cp-1' })
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('Stopped before an answer was produced.')
+    )
   })
 
   it('shows Max as pressed when it was already on', () => {

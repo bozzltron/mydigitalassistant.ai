@@ -2056,3 +2056,46 @@ async def test_canary_in_the_latest_user_turn_and_tool_arguments_stays_out(
     ]
     _assert_no_content_leaked(lines[0], _NO_USER_QUERY_CANARY)
     assert _NO_USER_QUERY_CANARY not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_consumer_cancels_the_blocking_llm_call():
+    """T4: stop must reach the blocking model call, not just the spinner.
+
+    The turn runs in a task; cancelling it cancels the `await llm_client.chat`
+    inside the tool loop. If this ever regresses to "stop the UI only", the
+    fake client's sleep would run to completion and `cancelled` would stay
+    unset — the honest fallback the ticket forbids shipping in place of a real
+    stop for an in-flight generation.
+    """
+    from assistant.backend.pipeline.streaming import stream_tool_loop
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class FakeLLM:
+        tools_model = "fake-model"
+
+        def context_window(self, model):
+            return 8192
+
+        async def chat(self, **kwargs):
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    async def consume():
+        async for _ in stream_tool_loop(
+            FakeLLM(), [{"role": "user", "content": "hi"}], [], max_turns=1
+        ):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert cancelled.is_set(), "the blocking model call was not cancelled"

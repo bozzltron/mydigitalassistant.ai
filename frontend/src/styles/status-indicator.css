@@ -125,6 +125,31 @@
   margin-left: 0;
 }
 
+/* Stop control for the in-flight turn, inline with the status row. Deliberately
+   quiet: it is an escape hatch, not the primary action. */
+.status-indicator .stop-turn {
+  margin-left: 0.25rem;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.status-indicator .stop-turn:hover:not(:disabled) {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+.status-indicator .stop-turn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* Trace panel */
 .trace-header {
   padding: 0.6rem 0.8rem;

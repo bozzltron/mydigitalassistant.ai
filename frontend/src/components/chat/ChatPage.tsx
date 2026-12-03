@@ -7,7 +7,7 @@ import { Modal } from '../ui/Modal'
 import { messages, sessionId, isTurnActive, useConversationTurnId, addMessageToConversation, isStreaming, loadConversationMessages, restoreConversationTurn, clearConversationTurn, setCurrentTurnId } from '../../state/chat'
 import { getQueue, getQueueLength, dequeue, enqueue, isProcessing, setActiveConversation, isDrainBlocked } from '../../state/messageQueue'
 import { triggerDrain, drainQueueIfReady, onSearchConsentRequired } from '../../services/queueDrainer'
-import { postFileUpload, getChatStatus } from '../../services/api'
+import { postFileUpload, getChatStatus, cancelTurn } from '../../services/api'
 import type { Session } from '../../state/session'
 import { useTurnStatus, applyRestoredStatus, clearTurnStatus, endTurnStatus } from '../../services/status'
 import { useVoiceRecording } from '../../hooks/useVoiceRecording'
@@ -24,12 +24,23 @@ import type {
 } from '../../types'
 
 // Wrapper component that calls useTurnStatus with a dynamic turnId
-function StatusWrapper(props: { turnId: () => string | undefined }) {
+function StatusWrapper(props: {
+  turnId: () => string | undefined
+  onStop?: () => void
+  stopping?: boolean
+}) {
   // Pass a thunk that defers the prop read rather than props.turnId itself.
   // useTurnStatus wraps whatever it gets in a createMemo, so handing it the
   // prop reference meant that memo tracked a value snapshotted at setup.
   const { turnStatus, isPolling } = useTurnStatus(() => props.turnId())
-  return <StatusIndicator turnStatus={turnStatus} isPolling={isPolling} />
+  return (
+    <StatusIndicator
+      turnStatus={turnStatus}
+      isPolling={isPolling}
+      onStop={props.onStop}
+      stopping={props.stopping}
+    />
+  )
 }
 
 export default function ChatPage(props: {
@@ -45,6 +56,7 @@ export default function ChatPage(props: {
   } | null>(null)
 
   const [interruptedTurn, setInterruptedTurn] = createSignal(false)
+  const [stopping, setStopping] = createSignal(false)
   // A restored turn can finish before the user signal is ready (a failed
   // `GET /users` at startup). Hold the tail reload until it is, rather than
   // silently skipping the answer (reviewer r-02).
@@ -62,6 +74,20 @@ export default function ChatPage(props: {
 
   // Get the current conversation's turnId
   const currentConvTurnId = useConversationTurnId(sessionId)
+
+  const stopTurn = async () => {
+    const turnId = currentConvTurnId()
+    if (!turnId || stopping()) return
+    setStopping(true)
+    try {
+      await cancelTurn(turnId)
+    } catch (e) {
+      console.error('Failed to stop the turn:', e)
+    } finally {
+      setStopping(false)
+    }
+  }
+
 
   // The trace panel reflects the most recent assistant turn's transparency data.
   // The live meta event carries task_type / memory_context / citations /
@@ -481,7 +507,11 @@ export default function ChatPage(props: {
               <div class="chat-transcript">
                 <MessageList messages={messages} />
 
-                <StatusWrapper turnId={currentConvTurnId} />
+                <StatusWrapper
+                  turnId={currentConvTurnId}
+                  onStop={stopTurn}
+                  stopping={stopping()}
+                />
 
                 <Show when={interruptedTurn()}>
                   <div class="turn-interrupted" role="status">
