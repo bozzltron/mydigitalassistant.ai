@@ -134,6 +134,25 @@ describe('BrainPage', () => {
     })
   })
 
+  it('keeps the page menu at the right edge of the header', async () => {
+    // Regression: the menu was a direct sibling of the title, so the header's
+    // space-between put it in the middle, between the title and the controls. On
+    // every other page it is the last thing on the right.
+    render(() => <BrainPage />)
+
+    const header = await waitFor(() => {
+      const h = document.querySelector('.brain-header')
+      expect(h).not.toBeNull()
+      return h!
+    })
+    const title = header.querySelector('h1')!
+    const right = title.nextElementSibling as HTMLElement | null
+    expect(right?.classList.contains('header-right')).toBe(true)
+    // The menu is the last item in that right-hand group, not between the title
+    // and the controls.
+    expect(right!.lastElementChild?.querySelector('[aria-label="Pages"]')).not.toBeNull()
+  })
+
   it('respects the saved 2D view mode without loading the WebGL 3D view', async () => {
     render(() => <BrainPage />)
 

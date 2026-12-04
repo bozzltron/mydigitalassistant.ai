@@ -236,56 +236,58 @@ export default function BrainPage() {
     <div class="brain-page">
       <header class="brain-header">
         <h1 id="agent-name">{agentName()}</h1>
-        <PageMenu />
-        <div class="header-controls">
-          <div class="legend">
-            <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.person }} />person</div>
-            <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.concept }} />concept</div>
-            <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.event }} />event</div>
-            <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.household }} />household</div>
-            <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.entity }} />entity</div>
-          </div>
-          <Show when={dbSize() !== null}>
-            <div class="status db-size" title="Main database file size">
-              DB {formatBytes(dbSize()!)}
+        <div class="header-right">
+          <div class="header-controls">
+            <div class="legend">
+              <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.person }} />person</div>
+              <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.concept }} />concept</div>
+              <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.event }} />event</div>
+              <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.household }} />household</div>
+              <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.entity }} />entity</div>
             </div>
-          </Show>
-          <div class="status" id="status">{isLoading() ? 'Loading...' : 'Live'}</div>
-          <div class="topic-search">
-            <form onSubmit={handleSearch}>
-              <input
-                type="text"
-                value={searchQuery()}
-                onInput={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search memory by topic..."
-                autocomplete="off"
-                class="search-input"
-              />
-              <button type="submit" class="refresh-btn" disabled={isSearching()}>
-                {isSearching() ? 'Searching...' : 'Search'}
-              </button>
-            </form>
-          </div>
-          <button class="refresh-btn" onClick={loadBrainData} disabled={isLoading()}>
-            {isLoading() ? 'Loading...' : 'Refresh'}
-          </button>
-          <button
-            class="refresh-btn"
-            title="Toggle 2D / 3D view"
-            onClick={() => handleModeChange(mode() === '3d' ? '2d' : '3d')}
-          >
-            {mode() === '3d' ? '2D' : '3D'}
-          </button>
-          <Show when={mode() === '3d'}>
+            <Show when={dbSize() !== null}>
+              <div class="status db-size" title="Main database file size">
+                DB {formatBytes(dbSize()!)}
+              </div>
+            </Show>
+            <div class="status" id="status">{isLoading() ? 'Loading...' : 'Live'}</div>
+            <div class="topic-search">
+              <form onSubmit={handleSearch}>
+                <input
+                  type="text"
+                  value={searchQuery()}
+                  onInput={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search memory by topic..."
+                  autocomplete="off"
+                  class="search-input"
+                />
+                <button type="submit" class="refresh-btn" disabled={isSearching()}>
+                  {isSearching() ? 'Searching...' : 'Search'}
+                </button>
+              </form>
+            </div>
+            <button class="refresh-btn" onClick={loadBrainData} disabled={isLoading()}>
+              {isLoading() ? 'Loading...' : 'Refresh'}
+            </button>
             <button
               class="refresh-btn"
-              id="tour-btn"
-              title="Auto-orbit tour"
-              onClick={toggleTour}
+              title="Toggle 2D / 3D view"
+              onClick={() => handleModeChange(mode() === '3d' ? '2d' : '3d')}
             >
-              {touring() ? 'Stop Tour' : 'Tour'}
+              {mode() === '3d' ? '2D' : '3D'}
             </button>
-          </Show>
+            <Show when={mode() === '3d'}>
+              <button
+                class="refresh-btn"
+                id="tour-btn"
+                title="Auto-orbit tour"
+                onClick={toggleTour}
+              >
+                {touring() ? 'Stop Tour' : 'Tour'}
+              </button>
+            </Show>
+          </div>
+          <PageMenu />
         </div>
       </header>
 

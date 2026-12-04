@@ -28,6 +28,18 @@
   color: var(--accent);
 }
 
+/* The header's controls and the page menu share the right edge, as on every
+   other page: the menu is the last item, never sandwiched between the title and
+   the controls. */
+.brain-header .header-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  flex: 1;
+  min-width: 0;
+}
+
 .header-controls {
   display: flex;
   align-items: center;
