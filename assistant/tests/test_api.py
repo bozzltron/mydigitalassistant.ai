@@ -781,3 +781,16 @@ async def test_session_summary_endpoint_is_read_only(client, store):
     )
     assert empty.status_code == 200
     assert empty.json()["summary"] is None
+
+
+def test_db_size_reports_the_main_database_file(client):
+    """T5: the Brain header reports the main DB file, not a WAL or a total."""
+    from pathlib import Path
+
+    r = client.get("/db/size")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"path", "bytes"}
+    main = Path(settings.database_path)
+    assert body["path"] == str(main)
+    assert body["bytes"] == main.stat().st_size

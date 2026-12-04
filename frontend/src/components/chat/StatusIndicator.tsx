@@ -42,7 +42,7 @@ export default function StatusIndicator(props: StatusIndicatorProps) {
         <Show when={props.onStop}>
           <button
             class="stop-turn"
-            onClick={props.onStop}
+            onClick={() => props.onStop?.()}
             disabled={props.stopping}
           >
             {props.stopping ? 'Stopping…' : 'Stop'}

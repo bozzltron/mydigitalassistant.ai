@@ -98,6 +98,7 @@ beforeEach(() => {
     if (url === '/memory/associations') return Promise.resolve(jsonResponse(ASSOCIATIONS))
     if (url === '/memory/conflicts') return Promise.resolve(jsonResponse(CONFLICTS))
     if (url === '/assistant/name') return Promise.resolve(jsonResponse({ name: 'Echo' }))
+    if (url === '/db/size') return Promise.resolve(jsonResponse({ path: '/tmp/brain.db', bytes: 1536 }))
     return Promise.resolve(jsonResponse([]))
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -121,6 +122,16 @@ describe('BrainPage', () => {
     expect(fetchMock).toHaveBeenCalledWith('/memory/frames?user_id=1', expect.any(Object))
     expect(fetchMock).toHaveBeenCalledWith('/memory/associations')
     expect(fetchMock).toHaveBeenCalledWith('/memory/conflicts')
+  })
+
+  it('shows the main database file size in the header', async () => {
+    // T5: the header reports the main DB file's on-disk size, human-readable.
+    render(() => <BrainPage />)
+
+    await waitFor(() => {
+      const size = document.querySelector('.db-size')
+      expect(size?.textContent).toContain('DB 1.5 KB')
+    })
   })
 
   it('respects the saved 2D view mode without loading the WebGL 3D view', async () => {

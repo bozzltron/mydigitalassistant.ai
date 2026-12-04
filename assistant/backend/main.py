@@ -1053,6 +1053,22 @@ async def cancel_turn(turn_id: str):
     return {"status": "stopped", "turn_id": turn_id}
 
 
+@app.get("/db/size")
+async def db_size():
+    """On-disk size of the main database file.
+
+    Only the main file, not the WAL/SHM sidecars and not the backup directory:
+    the user asked "how much disk is the brain using", and a sum over files would
+    answer a different question. Read-only, additive.
+    """
+    path = Path(settings.database_path)
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Database file not found") from None
+    return {"path": str(path), "bytes": size}
+
+
 # Voice transcription
 @app.post("/transcribe")
 async def transcribe(file: UploadFile = None):

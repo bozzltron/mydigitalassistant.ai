@@ -52,6 +52,26 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`
 }
 
+/**
+ * Human-readable size for the Brain header.
+ *
+ * Binary units (1024) because this is a file size, and one decimal below 10 so
+ * "1.4 MB" is readable without "1.4000000001" noise. The value is a count of
+ * bytes; the caller never gets a rounded unit it cannot recompute.
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let i = 0
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024
+    i += 1
+  }
+  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`
+}
+
 /** Escape a string for safe interpolation into an HTML string. */
 export function esc(value: string | null | undefined): string {
   return String(value ?? '')

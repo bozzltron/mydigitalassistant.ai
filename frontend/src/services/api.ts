@@ -582,6 +582,10 @@ export async function cancelTurn(turn_id: string): Promise<{ status: string; tur
   )
 }
 
+export async function getDbSize(): Promise<{ path: string; bytes: number }> {
+  return api<{ path: string; bytes: number }>('/db/size')
+}
+
 /**
  * The map files the page can open — the `.geojson` files in the sandbox root.
  *

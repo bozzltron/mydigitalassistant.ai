@@ -10,8 +10,8 @@ import type {
   GraphLink,
   GraphNode,
 } from '../../types'
-import { TYPE_COLORS } from './brainLib'
-import { getFrames } from '../../services/api'
+import { TYPE_COLORS, formatBytes } from './brainLib'
+import { getFrames, getDbSize } from '../../services/api'
 import { actingUser } from '../../services/actingUser'
 import PageMenu from '../ui/PageMenu'
 
@@ -45,6 +45,7 @@ export default function BrainPage() {
   // flash the Sigma/WebGL view)
   const [mode, setMode] = createSignal<'2d' | '3d'>(initialViewMode())
   const [touring, setTouring] = createSignal(false)
+  const [dbSize, setDbSize] = createSignal<number | null>(null)
 
   const updateDimensions = () => {
     const container = document.getElementById('brain-graph-container')
@@ -63,7 +64,18 @@ export default function BrainPage() {
     window.removeEventListener('resize', updateDimensions)
   })
 
+  const loadDbSize = async () => {
+    try {
+      const data = await getDbSize()
+      setDbSize(data.bytes)
+    } catch {
+      // A convenience read: the header simply omits the size if it fails.
+      setDbSize(null)
+    }
+  }
+
   const loadBrainData = async () => {
+    void loadDbSize()
     setIsLoading(true)
     setError(null)
     try {
@@ -233,6 +245,11 @@ export default function BrainPage() {
             <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.household }} />household</div>
             <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.entity }} />entity</div>
           </div>
+          <Show when={dbSize() !== null}>
+            <div class="status db-size" title="Main database file size">
+              DB {formatBytes(dbSize()!)}
+            </div>
+          </Show>
           <div class="status" id="status">{isLoading() ? 'Loading...' : 'Live'}</div>
           <div class="topic-search">
             <form onSubmit={handleSearch}>

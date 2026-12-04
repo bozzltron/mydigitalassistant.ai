@@ -7,6 +7,7 @@ import {
   hexToRgba,
   esc,
   tooltipHtml,
+  formatBytes,
 } from './brainLib'
 import type { BrainConflict, GraphNode } from '../../types'
 
@@ -155,5 +156,21 @@ describe('tooltipHtml', () => {
     expect(html).toContain(`data-conflict-id="12"`)
     expect(html).toContain('data-conflict-value="&lt;old&gt;"')
     expect(html).toContain('data-conflict-value="Al&#39;ice"')
+  })
+})
+
+describe('formatBytes', () => {
+  it('formats a known byte count into a human-readable unit', () => {
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(999)).toBe('999 B')
+    expect(formatBytes(1536)).toBe('1.5 KB')
+    expect(formatBytes(1048576)).toBe('1.0 MB')
+    expect(formatBytes(15 * 1024 * 1024)).toBe('15 MB')
+    expect(formatBytes(3 * 1024 * 1024 * 1024)).toBe('3.0 GB')
+  })
+
+  it('does not invent a size for a negative or non-finite value', () => {
+    expect(formatBytes(-1)).toBe('—')
+    expect(formatBytes(Number.NaN)).toBe('—')
   })
 })
