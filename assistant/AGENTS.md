@@ -288,8 +288,11 @@ results. A new feature added to the loop reaches every path by construction; do
 not add a second loop.
 
 `MetaEvent` carries the full `ChatResponse` shape — including `citations` and
-`memory_context` — so the adapter loses no field. Every terminal branch (normal,
-scheduled, correction, consent, generation-failure) emits exactly one `meta`.
+`memory_context` — so the adapter loses no field. Every terminal branch that reaches an
+answer (normal, scheduled, correction, consent, generation-failure) emits exactly one
+`meta`. A **stopped** turn is the exception: `POST /chat/cancel/{turn_id}` cancels the
+running task before finalize, so the stream ends with a `stage: stopped` event and no
+`meta`, no answer episode and no answer extraction is produced.
 
 **The trace panel reads the live turn's `meta`, not the prompt.** The chat trace
 panel (`frontend/src/components/chat/TracePanel.tsx`) shows the most recent

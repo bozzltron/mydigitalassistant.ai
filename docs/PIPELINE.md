@@ -25,6 +25,11 @@ The `stage` events on `/chat/stream` are the user-visible names of these steps.
 | `computing` | the `compute` tool — the model writes Python, the backend executes it | `MATH_MODEL` |
 | `responding` | the tool loop: tool calls, then the final answer | `TOOLS_MODEL` (= chat) |
 
+A turn can also end **`stopped`**, which is not a pipeline step: `POST /chat/cancel/{turn_id}`
+cancels the task running the turn, the stream emits one `stage: stopped` event, and nothing
+after the cancellation point runs — no finalize, no answer episode, no answer extraction.
+`GET /chat/status/{turn_id}` reports `stopped: true` for it.
+
 Two LLM groups run **concurrently**, so each costs its slowest member, not its sum:
 **routing ‖ recall ‖ the action judgement**, then **plan ‖ extraction**. They are
 sequential *with respect to each other*, so a new blocking call added to either group
