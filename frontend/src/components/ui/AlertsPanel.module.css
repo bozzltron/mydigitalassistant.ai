@@ -13,8 +13,8 @@
  * half built, so those declarations were invalid at computed-value time. They
  * are remapped to real tokens below: --color-primary -> --accent (what
  * .btn-primary uses), --color-text-secondary -> --text-dim, and the read badge
- * to --accent over a translucent accent background, matching the
- * rgba(20, 184, 166, ...) values already used in files.css and messages.css.
+ * to --accent over a translucent accent background (`color-mix`, so a custom
+ * accent from the appearance settings follows instead of a fixed teal tint).
  */
 
 /* The trigger itself now uses the shared `.topbar-btn` style (components.css);
@@ -200,7 +200,7 @@
 
 .readBadge {
   padding: 6px 12px;
-  background: rgba(20, 184, 166, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
   border-radius: 6px;
   font-size: 0.875rem;
