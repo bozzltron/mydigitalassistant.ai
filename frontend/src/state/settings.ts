@@ -4,6 +4,11 @@ import { createStore } from 'solid-js/store'
 export interface Settings {
   /** 'system' follows the OS and is the default; light/dark are overrides. */
   theme: 'system' | 'light' | 'dark'
+  /** P2 appearance tokens. `null`/defaults mean "use the shipped palette". */
+  accentColor: string | null
+  fontChoice: 'system' | 'serif' | 'mono'
+  /** Base (--radius-md) in px; the other radii are derived from it. */
+  radius: number
   ttsEnabled: boolean
   voiceUri: string
   voiceMode: boolean
@@ -19,6 +24,9 @@ export interface Settings {
 // Create store for settings
 const [settings, setSettings] = createStore<Settings>({
   theme: 'system',
+  accentColor: null,
+  fontChoice: 'system',
+  radius: 10,
   ttsEnabled: true,
   voiceUri: '',
   voiceMode: false,

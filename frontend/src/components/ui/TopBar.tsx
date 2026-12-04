@@ -2,6 +2,7 @@ import { createSignal, createEffect, For, onMount, onCleanup, Show, createMemo }
 import type { Session } from '../../state/session'
 import { settings, updateSetting } from '../../state/settings'
 import { setTheme, type ThemeChoice } from '../../state/theme'
+import { setAccentColor, setFontChoice, setRadius, resetAppearance, type FontChoice } from '../../state/appearance'
 import { actingUser } from '../../services/actingUser'
 import { enterVoiceMode, exitVoiceMode, voice, isListening, isProcessing, isIdle, isTtsSpeaking, stopRecording, cancelSpeech } from '../../state/voice'
 import { getSettings, updateConversationTitle, deleteConversation } from '../../services/api'
@@ -429,6 +430,47 @@ export default function TopBar(props: TopBarProps) {
             <option value="light">Light</option>
             <option value="dark">Dark</option>
           </select>
+
+          <div class="toggle-row">
+            <span class="toggle-label">Accent colour</span>
+            <input
+              type="color"
+              id="accent-color"
+              value={settings.accentColor ?? '#14b8a6'}
+              onInput={(e) => setAccentColor(e.currentTarget.value)}
+            />
+          </div>
+
+          <div class="settings-section">
+            <label for="font-select">Font</label>
+            <select
+              id="font-select"
+              value={settings.fontChoice}
+              onChange={(e) => setFontChoice(e.currentTarget.value as FontChoice)}
+            >
+              <option value="system">System</option>
+              <option value="serif">Serif</option>
+              <option value="mono">Mono</option>
+            </select>
+          </div>
+
+          <div class="settings-section">
+            <label for="radius-range">Corner radius</label>
+            <input
+              type="range"
+              id="radius-range"
+              min="0"
+              max="20"
+              step="1"
+              value={settings.radius}
+              onInput={(e) => setRadius(parseInt(e.currentTarget.value, 10))}
+            />
+            <span id="radius-value">{settings.radius}px</span>
+          </div>
+
+          <button class="refresh-btn" id="appearance-reset" onClick={resetAppearance}>
+            Reset appearance
+          </button>
         </div>
 
         <div class="settings-section">

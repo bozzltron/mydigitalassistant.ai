@@ -8,6 +8,7 @@ import { fetchUser } from './state/user'
 import ExternalLinkGuard from './components/ui/ExternalLinkGuard'
 import './styles/index.css'
 import { startThemeWatcher } from './state/theme'
+import { applyAppearance } from './state/appearance'
 
 // Resolve the account **before any route renders**.
 //
@@ -21,6 +22,9 @@ import { startThemeWatcher } from './state/theme'
 // The inline script in index.html applied the theme before first paint; this
 // adds the live OS listener for `system` and re-applies the saved choice.
 startThemeWatcher()
+// The saved appearance tokens (accent / font / radius) are values on the root;
+// applying them here keeps a reload identical to the live state.
+applyAppearance()
 
 const [ready, setReady] = createSignal(false)
 void fetchUser().finally(() => setReady(true))
