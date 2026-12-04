@@ -52,6 +52,12 @@
   background: var(--color-background-hover);
 }
 
+/* The page you are on: marked, not removed, so the list has a stable shape. */
+.pageMenuItem[aria-current='page'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
 /* A menu item that is a toggle, not a destination — Trace is on or off. */
 .pageMenuItem.is-active {
   color: var(--accent);

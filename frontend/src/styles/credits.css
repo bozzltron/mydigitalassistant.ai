@@ -1,0 +1,111 @@
+/* Credits page — a generated inventory of the projects the app is built on. */
+
+.credits-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.credits-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.credits-header h1 {
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.credits-content {
+  flex: 1;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 3rem;
+}
+
+.credits-intro {
+  margin: 0 0 2rem;
+  color: var(--text-dim);
+  line-height: 1.6;
+  max-width: 46rem;
+}
+
+.credits-section {
+  margin-bottom: 2rem;
+}
+
+.credits-section h2 {
+  margin: 0 0 0.75rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.credits-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.credits-entry {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) 9rem 12rem;
+  gap: 1rem;
+  align-items: baseline;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  font-size: 0.85rem;
+}
+
+.credits-entry:last-child {
+  border-bottom: none;
+}
+
+.credits-name {
+  color: var(--accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.credits-name:hover {
+  text-decoration: underline;
+}
+
+.credits-version {
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.credits-license {
+  color: var(--text-dim);
+}
+
+@media (max-width: 640px) {
+  .credits-entry {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+
+  .credits-version,
+  .credits-license {
+    font-size: 0.75rem;
+  }
+}

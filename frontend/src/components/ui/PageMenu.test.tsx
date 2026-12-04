@@ -29,13 +29,30 @@ describe('PageMenu', () => {
     expect(items()).toContain('Tasks')
   })
 
-  it('omits Chat on the chat page — you are already there', () => {
+  it('marks the current page instead of removing it', () => {
+    // The list used to drop the page you were on, so it changed shape as you
+    // moved through the app. It now always lists every destination and marks
+    // the current one.
     at('/')
     render(() => <PageMenu />)
     openMenu()
 
-    expect(screen.queryByRole('menuitem', { name: /^chat$/i })).not.toBeInTheDocument()
-    expect(items()[0]).toBe('Tasks')
+    const chat = screen.getByRole('menuitem', { name: /^chat$/i })
+    expect(chat).toHaveAttribute('aria-current', 'page')
+    expect(items()[0]).toBe('Chat')
+  })
+
+  it('keeps the same items on every page', () => {
+    at('/tasks')
+    const first = render(() => <PageMenu />)
+    openMenu()
+    const onTasks = items()
+    first.unmount()
+
+    at('/credits')
+    render(() => <PageMenu />)
+    openMenu()
+    expect(items()).toEqual(onTasks)
   })
 
   it('leaves the chat-only controls out when not asked for', () => {

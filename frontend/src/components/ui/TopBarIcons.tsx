@@ -96,3 +96,12 @@ export const ChatIcon = (props: { class?: string }) => (
     <path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-5.6A8 8 0 0 1 3 12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z" />
   </Icon>
 )
+
+/** Credits: the projects this app is built on. */
+export const InfoIcon = (props: { class?: string }) => (
+  <Icon class={props.class}>
+    <circle cx="12" cy="12" r="9" />
+    <line x1="12" y1="11" x2="12" y2="16" />
+    <circle cx="12" cy="8" r="0.6" fill="currentColor" stroke="none" />
+  </Icon>
+)

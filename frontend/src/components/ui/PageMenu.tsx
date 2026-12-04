@@ -12,6 +12,7 @@ import {
   TaskIcon,
   TraceIcon,
   TrashIcon,
+  InfoIcon,
 } from './TopBarIcons'
 
 interface PageLink {
@@ -43,6 +44,7 @@ export default function PageMenu(props: {
   // Read here rather than passed in: this component is on every page, and only the chat
   // page has the TopBar's settings read to hand.
   const [mapsEnabled, setMapsEnabled] = createSignal(false)
+  const here = typeof window !== 'undefined' ? window.location.pathname : '/'
   let ref: HTMLDivElement
 
   onMount(() => {
@@ -69,23 +71,22 @@ export default function PageMenu(props: {
   const pageLinks = (): PageLink[] => {
     const links: PageLink[] = []
 
-    // Chat first, and only where it is somewhere to *go*: this component is the chat
-    // page's own menu too, and offering "Chat" while you are in the chat is noise.
+    // Every destination, on every page. The list used to drop the current page
+    // ("already here") and that made it change shape as you moved through the
+    // app — the current page is marked with `aria-current` instead.
     //
     // Read from `window.location` rather than the router's `useLocation()` on purpose:
     // every page renders this, and requiring a Router context would mean wrapping every
     // page test in one. The read is safe because a route change remounts the page —
     // and therefore this component — so it is never stale.
-    if (window.location.pathname !== '/') {
-      links.push({ id: 'chat', label: 'Chat', href: '/', icon: ChatIcon })
-    }
-
+    links.push({ id: 'chat', label: 'Chat', href: '/', icon: ChatIcon })
     links.push({ id: 'tasks', label: 'Tasks', href: '/tasks', icon: TaskIcon })
     links.push({ id: 'files', label: 'Files', href: '/files', icon: FolderIcon })
     if (mapsEnabled()) {
       links.push({ id: 'maps', label: 'Maps', href: '/maps', icon: MapIcon })
     }
     links.push({ id: 'brain', label: 'Brain', href: '/brain', icon: BrainIcon })
+    links.push({ id: 'credits', label: 'Credits', href: '/credits', icon: InfoIcon })
     return links
   }
 
@@ -110,6 +111,7 @@ export default function PageMenu(props: {
                 class={styles.pageMenuItem}
                 role="menuitem"
                 href={link.href}
+                aria-current={link.href === here ? 'page' : undefined}
                 onClick={() => setOpen(false)}
               >
                 {link.icon({})}
