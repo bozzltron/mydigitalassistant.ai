@@ -67,7 +67,7 @@
 .upload-zone:hover .drop-area,
 .drop-area.dragging {
   border-color: var(--accent);
-  background: rgba(20, 184, 166, 0.05);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 .drop-area {
@@ -129,17 +129,17 @@
 }
 
 .uploaded-files .file-status.uploading {
-  background: rgba(240, 185, 124, 0.15);
+  background: color-mix(in srgb, var(--warning) 15%, transparent);
   color: var(--warning);
 }
 
 .uploaded-files .file-status.completed {
-  background: rgba(20, 184, 166, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
 }
 
 .uploaded-files .file-status.error {
-  background: rgba(244, 112, 112, 0.15);
+  background: color-mix(in srgb, var(--error) 15%, transparent);
   color: var(--error);
 }
 
@@ -493,7 +493,7 @@
   min-height: 400px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
 }
 
 /* Rendered markdown preview for .md files. */

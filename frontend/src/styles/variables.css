@@ -1,20 +1,32 @@
 /* CSS Custom Properties - Theme variables */
-:root {
-  /* Base colors */
-  --bg: #0f1117;
-  --surface: #1a1d27;
-  --surface2: #242836;
-  --border: #2e3347;
-  --user-msg: #13151b;
+/* Dark is the shipped default. `:root[data-theme="dark"]` repeats it so the
+   light override below is a pure addition: with no data-theme (a stale client)
+   the app still renders the palette it always had. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Base colors: neutral dark grey, not the blue-tinted slate this used to be. */
+  --bg: #121212;
+  --surface: #1c1c1c;
+  --surface2: #262626;
+  --border: #383838;
+  --user-msg: #171717;
   --user-msg-border: #0d8a7c;
-  --assistant-msg: #1a1d27;
-  --assistant-msg-hover: #1f232d;
-  --text: #e8e9ed;
-  --text-dim: #8b8fa3;
+  --assistant-msg: #1c1c1c;
+  --assistant-msg-hover: #242424;
+  --text: #ececec;
+  --text-dim: #9a9a9a;
   --accent: #14b8a6;
   --accent2: #4ec9a0;
   --error: #f47070;
   --warning: #f0b97c;
+
+  /* Code blocks keep a dark surface in both themes so one syntax palette stays
+     legible; only the inline-code wash follows the theme. */
+  --code-bg: rgba(0, 0, 0, 0.35);
+  --code-text: var(--text);
+  --code-inline-bg: rgba(255, 255, 255, 0.08);
 
   /* Typography */
   --font: system-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Text',
@@ -72,6 +84,34 @@
   --z-toast: 300;
   --z-overlay: 400;
 }
+/* Light theme: the same token names, so every component that reads a variable
+   switches with no component change. Accent and status colours are darkened
+   for contrast on white; code blocks stay dark (see --code-* above). */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface2: #eef0f4;
+  --border: #d7dbe4;
+  --user-msg: #eaf5f2;
+  --user-msg-border: #0d8a7c;
+  --assistant-msg: #ffffff;
+  --assistant-msg-hover: #f7f9fb;
+  --text: #1a1d27;
+  --text-dim: #5b6273;
+  /* Teal-700/800 rather than the dark theme's teal-500: the lighter accent fails
+     contrast on white at normal text sizes. */
+  --accent: #0f766e;
+  --accent2: #115e59;
+  --error: #b91c1c;
+  --warning: #9a5b00;
+
+  --code-bg: #1a1d27;
+  --code-text: #e8e9ed;
+  --code-inline-bg: rgba(13, 17, 23, 0.07);
+}
+
 /* Frame-type palette (semantic tokens for the Brain Observatory).
    Mirrored in brainLib.TYPE_COLORS for canvas/SVG rendering, which cannot
    read CSS custom properties. */

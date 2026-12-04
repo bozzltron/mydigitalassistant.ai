@@ -1,6 +1,7 @@
 import { createSignal, createEffect, For, onMount, onCleanup, Show, createMemo } from 'solid-js'
 import type { Session } from '../../state/session'
 import { settings, updateSetting } from '../../state/settings'
+import { setTheme, type ThemeChoice } from '../../state/theme'
 import { actingUser } from '../../services/actingUser'
 import { enterVoiceMode, exitVoiceMode, voice, isListening, isProcessing, isIdle, isTtsSpeaking, stopRecording, cancelSpeech } from '../../state/voice'
 import { getSettings, updateConversationTitle, deleteConversation } from '../../services/api'
@@ -415,6 +416,19 @@ export default function TopBar(props: TopBarProps) {
         <div class="settings-title">
           Settings
           <button class="settings-close" onClick={() => setShowSettings(false)}>&times;</button>
+        </div>
+
+        <div class="settings-section">
+          <label for="theme-select">Appearance</label>
+          <select
+            id="theme-select"
+            value={settings.theme}
+            onChange={(e) => setTheme(e.currentTarget.value as ThemeChoice)}
+          >
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
         </div>
 
         <div class="settings-section">

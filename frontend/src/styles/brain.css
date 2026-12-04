@@ -118,7 +118,7 @@
 .brain-sidebar {
   width: min(430px, 92vw);
   border-left: 1px solid var(--border);
-  background: rgba(13, 17, 23, 0.97);
+  background: var(--surface);
   z-index: 15;
   display: flex;
   flex-direction: column;
@@ -309,7 +309,7 @@
 
 .search-error {
   color: var(--error);
-  background-color: rgba(244, 112, 112, 0.1);
+  background-color: color-mix(in srgb, var(--error) 10%, transparent);
   padding: 0.5rem;
   border-radius: 4px;
   margin: 0.5rem 0;
@@ -440,7 +440,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  background: rgba(26, 29, 39, 0.85);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.6rem 0.8rem;
@@ -667,7 +667,7 @@
 }
 
 .essential-badge {
-  background-color: rgba(210, 153, 22, 0.1) !important;
+  background-color: color-mix(in srgb, var(--warning) 10%, transparent) !important;
   border: 1px solid var(--warning);
 }
 
@@ -807,7 +807,7 @@
 
 .legend-dot,
 .topic-card-dot {
-  background: var(--dot-color, #8b8fa3);
+  background: var(--dot-color, var(--text-dim));
 }
 
 .conf-bar > div {

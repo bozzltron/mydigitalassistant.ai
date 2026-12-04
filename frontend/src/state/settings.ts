@@ -2,7 +2,8 @@ import { createStore } from 'solid-js/store'
 
 // Settings type definition matching original chat.html
 export interface Settings {
-  theme: 'light' | 'dark'
+  /** 'system' follows the OS and is the default; light/dark are overrides. */
+  theme: 'system' | 'light' | 'dark'
   ttsEnabled: boolean
   voiceUri: string
   voiceMode: boolean
@@ -17,7 +18,7 @@ export interface Settings {
 
 // Create store for settings
 const [settings, setSettings] = createStore<Settings>({
-  theme: 'dark',
+  theme: 'system',
   ttsEnabled: true,
   voiceUri: '',
   voiceMode: false,

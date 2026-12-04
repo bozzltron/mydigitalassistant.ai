@@ -579,12 +579,12 @@ select {
 }
 
 .restore-btn:hover:not(:disabled) {
-  background: rgba(20, 184, 166, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
 }
 
 .permanent-delete-btn:hover:not(:disabled) {
-  background: rgba(244, 112, 112, 0.15);
+  background: color-mix(in srgb, var(--error) 15%, transparent);
   color: var(--error);
 }
 

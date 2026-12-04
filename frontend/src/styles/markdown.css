@@ -75,7 +75,7 @@
 }
 
 .msg-assistant .content code {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--code-inline-bg);
   padding: 0.12em 0.4em;
   border-radius: var(--radius-sm);
   font-size: 0.88em;
@@ -84,7 +84,7 @@
 }
 
 .msg-assistant .content pre {
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--code-bg);
   padding: var(--space-md);
   border-radius: var(--radius-md);
   overflow-x: auto;
@@ -97,7 +97,7 @@
   background: none;
   padding: 0;
   font-size: 0.85rem;
-  color: var(--text);
+  color: var(--code-text);
   border-radius: 0;
 }
 
@@ -136,7 +136,7 @@
   margin: var(--space-md) 0;
   padding: var(--space-sm) var(--space-md);
   border-left: 3px solid var(--accent);
-  background: rgba(20, 184, 166, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   font-style: italic;
   color: var(--text-dim);
@@ -255,7 +255,7 @@
 }
 
 .msg-assistant .content mark {
-  background: rgba(240, 185, 124, 0.3);
+  background: color-mix(in srgb, var(--warning) 30%, transparent);
   padding: 0.1em 0.2em;
   border-radius: var(--radius-sm);
   color: var(--warning);

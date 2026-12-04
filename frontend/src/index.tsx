@@ -7,6 +7,7 @@ import { routes } from './routes'
 import { fetchUser } from './state/user'
 import ExternalLinkGuard from './components/ui/ExternalLinkGuard'
 import './styles/index.css'
+import { startThemeWatcher } from './state/theme'
 
 // Resolve the account **before any route renders**.
 //
@@ -17,6 +18,10 @@ import './styles/index.css'
 //
 // `App`'s `useAppInit` awaited this too, but `App` is only the `/` route, so a refresh
 // on any other route never ran it at all. One gate, at the entry, covers every route.
+// The inline script in index.html applied the theme before first paint; this
+// adds the live OS listener for `system` and re-applies the saved choice.
+startThemeWatcher()
+
 const [ready, setReady] = createSignal(false)
 void fetchUser().finally(() => setReady(true))
 

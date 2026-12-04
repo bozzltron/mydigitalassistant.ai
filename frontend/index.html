@@ -5,6 +5,27 @@
     <title>MyDigitalAssistant.ai</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <script>
+      // Resolve the theme before first paint. The module entry cannot do this
+      // without a flash: it runs after the document is parsed, so the shipped
+      // (dark) palette would paint first and then flip. Kept in sync with
+      // `state/theme.ts` — `theme` is 'system' | 'light' | 'dark', stored in
+      // `assistant_settings`.
+      (function () {
+        try {
+          var saved = JSON.parse(localStorage.getItem('assistant_settings') || '{}')
+          var choice = saved.theme || 'system'
+          var dark =
+            choice === 'dark' ||
+            (choice === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        } catch (e) {
+          document.documentElement.dataset.theme = 'dark'
+        }
+      })()
+    </script>
 </head>
 <body>
     <div id="root"></div>
