@@ -431,7 +431,7 @@ export default function TopBar(props: TopBarProps) {
             <option value="dark">Dark</option>
           </select>
 
-          <div class="toggle-row">
+          <div class="toggle-row appearance-accent">
             <span class="toggle-label">Accent colour</span>
             <input
               type="color"

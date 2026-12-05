@@ -382,6 +382,13 @@ select {
   font-size: 0.85rem;
 }
 
+/* A little air between the theme select and the accent swatch: they are two
+   controls in one section, and without it the swatch read as part of the
+   select's row. */
+.toggle-row.appearance-accent {
+  margin-top: 0.75rem;
+}
+
 /* Voice status bar (hidden by default, shows when .active) */
 .voice-status-bar {
   display: none;
