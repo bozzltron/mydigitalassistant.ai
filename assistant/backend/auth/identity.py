@@ -118,7 +118,9 @@ class IdentityStore:
     def _open(self):
         import sqlcipher3
 
-        conn = sqlcipher3.connect(str(self.db_path))
+        # The store is used from the event loop and, under TestClient, from a
+        # worker thread; one connection at a time, so cross-thread use is safe.
+        conn = sqlcipher3.connect(str(self.db_path), check_same_thread=False)
         conn.execute(f"PRAGMA key = '{self._key}'")
         conn.executescript(SCHEMA)
         return conn

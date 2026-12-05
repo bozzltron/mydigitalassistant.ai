@@ -815,3 +815,91 @@ def test_improve_task_prompt_rejects_an_empty_prompt(client):
     """No prompt, no model call: 422, so an empty request cannot spend a turn."""
     r = client.post("/tasks/improve-prompt", json={"prompt": "   "})
     assert r.status_code == 422
+
+
+# --- P4 auth routes ---------------------------------------------------------
+
+
+@pytest.fixture
+def identity(tmp_path, monkeypatch):
+    """A throwaway identity DB and a clean server-side session cache."""
+    from assistant.backend import main as main_mod
+    from assistant.backend.auth.identity import IdentityStore
+
+    store = IdentityStore(tmp_path / "identity.db", "test-identity-key")
+    monkeypatch.setattr(main_mod, "_identity_store", store)
+    monkeypatch.setattr(main_mod, "_session_keys", {})
+    monkeypatch.setattr(main_mod, "_login_attempts", {})
+    return store
+
+
+def test_auth_me_says_auth_is_off_by_default(client, monkeypatch):
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    r = client.get("/auth/me")
+    assert r.status_code == 200
+    assert r.json() == {"auth_enabled": False, "user": None}
+
+
+def test_login_session_and_logout(client, identity, monkeypatch):
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    identity.create_account("michael", "secret")
+
+    wrong = client.post("/auth/login", json={"name": "michael", "password": "nope"})
+    assert wrong.status_code == 401
+
+    login = client.post(
+        "/auth/login", json={"name": "michael", "password": "secret", "remember": True}
+    )
+    assert login.status_code == 200
+    assert login.json()["user"]["name"] == "michael"
+    assert "session" in login.cookies or "session" in client.cookies
+
+    me = client.get("/auth/me")
+    assert me.json()["auth_enabled"] is True
+    assert me.json()["user"]["name"] == "michael"
+
+    assert client.post("/auth/logout").status_code == 200
+    assert client.get("/auth/me").json()["user"] is None
+
+
+def test_login_is_rate_limited(client, identity, monkeypatch):
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    identity.create_account("michael", "secret")
+    for _ in range(5):
+        assert (
+            client.post("/auth/login", json={"name": "michael", "password": "wrong"})
+            .status_code
+            == 401
+        )
+    limited = client.post("/auth/login", json={"name": "michael", "password": "wrong"})
+    assert limited.status_code == 429
+
+
+def test_a_recovery_key_resets_the_password_over_the_api(client, identity):
+    _, _, recovery = identity.create_account("michael", "old")
+    r = client.post(
+        "/auth/recover",
+        json={"name": "michael", "recovery_key": recovery, "new_password": "new"},
+    )
+    assert r.status_code == 200
+    assert client.post(
+        "/auth/login", json={"name": "michael", "password": "old"}
+    ).status_code == 401
+    assert client.post(
+        "/auth/login", json={"name": "michael", "password": "new"}
+    ).status_code == 200
+
+
+def test_a_bad_recovery_key_is_a_400(client, identity):
+    identity.create_account("michael", "old")
+    r = client.post(
+        "/auth/recover",
+        json={"name": "michael", "recovery_key": "00" * 32, "new_password": "new"},
+    )
+    assert r.status_code == 400

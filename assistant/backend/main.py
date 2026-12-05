@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Body, FastAPI, File, HTTPException, Query, Response, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi import Depends as _Depends
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -416,6 +416,150 @@ async def healthz():
     A hung event loop still fails this probe (the request is never served), which
     is the case a restart does fix.
     """
+    return {"status": "ok"}
+
+# --- P4 auth ---------------------------------------------------------------
+# The identity DB is lazy so a first run, a test, or a break-glass can point it
+# somewhere else. AUTH_ENABLED defaults false: the app runs as before, and the
+# gate is turned on only after an admin exists.
+
+_identity_store = None
+# Unwrapped per-user data keys, held server-side for the life of a session.
+# Never sent to the client; dropped on logout/expiry.
+_session_keys: dict[str, str] = {}
+_login_attempts: dict[str, list[float]] = {}
+
+
+def get_identity_store():
+    global _identity_store
+    if _identity_store is None:
+        from assistant.backend.auth.identity import IdentityStore
+
+        _identity_store = IdentityStore(settings.identity_db_path, settings.identity_key)
+    return _identity_store
+
+
+def set_identity_store(store) -> None:
+    """Point the app at an identity DB (first run, tests)."""
+    global _identity_store
+    _identity_store = store
+
+
+def _token_hash(token: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _session_token(request: Request) -> str | None:
+    return request.cookies.get("session")
+
+
+def session_data_key(token: str | None) -> str | None:
+    """The unwrapped brain data key for a session, if one is live."""
+    return _session_keys.get(_token_hash(token)) if token else None
+
+
+def _rate_limited(name: str) -> bool:
+    now = time.time()
+    attempts = [t for t in _login_attempts.get(name, []) if now - t < 300]
+    _login_attempts[name] = attempts
+    return len(attempts) >= 5
+
+
+def _record_attempt(name: str) -> None:
+    _login_attempts.setdefault(name, []).append(time.time())
+
+
+class LoginRequest(BaseModel):
+    name: str
+    password: str
+    remember: bool = False
+
+
+class RecoverRequest(BaseModel):
+    name: str
+    recovery_key: str
+    new_password: str
+
+
+def _account_dict(account) -> dict:
+    return {
+        "id": account.id,
+        "name": account.name,
+        "display_name": account.display_name,
+        "role": account.role,
+    }
+
+
+def current_account(request: Request):
+    """The authenticated account, or None when auth is off (the open rollout)."""
+    if not settings.auth_enabled:
+        return None
+    token = _session_token(request)
+    account = get_identity_store().resolve_session(token) if token else None
+    if account is None:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    return account
+
+
+@app.post("/auth/login")
+async def auth_login(body: LoginRequest, request: Request, response: Response):
+    if _rate_limited(body.name.strip()):
+        raise HTTPException(
+            status_code=429, detail="Too many attempts. Wait a few minutes."
+        )
+    auth = get_identity_store().authenticate(body.name, body.password)
+    if auth is None:
+        _record_attempt(body.name.strip())
+        raise HTTPException(status_code=401, detail="Wrong name or password.")
+    account, data_key = auth
+    token, max_age = get_identity_store().create_session(
+        account.id, remember=body.remember
+    )
+    _session_keys[_token_hash(token)] = data_key
+    response.set_cookie(
+        "session",
+        token,
+        max_age=max_age,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+    return {"user": _account_dict(account)}
+
+
+@app.get("/auth/me")
+async def auth_me(request: Request):
+    if not settings.auth_enabled:
+        return {"auth_enabled": False, "user": None}
+    token = _session_token(request)
+    account = get_identity_store().resolve_session(token) if token else None
+    return {
+        "auth_enabled": True,
+        "user": _account_dict(account) if account else None,
+    }
+
+
+@app.post("/auth/logout")
+async def auth_logout(request: Request, response: Response):
+    token = _session_token(request)
+    if token:
+        get_identity_store().revoke_session(token)
+        _session_keys.pop(_token_hash(token), None)
+    response.delete_cookie("session", path="/")
+    return {"status": "ok"}
+
+
+@app.post("/auth/recover")
+async def auth_recover(body: RecoverRequest):
+    try:
+        get_identity_store().reset_with_recovery(
+            body.name, body.recovery_key, body.new_password
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "ok"}
 
 
