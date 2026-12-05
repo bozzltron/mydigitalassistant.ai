@@ -104,3 +104,48 @@ def test_a_recovery_reset_does_not_leak_the_old_hash(tmp_path):
         "SELECT password_hash FROM users WHERE name = 'michael'"
     ).fetchone()[0]
     assert before != after
+
+
+def test_a_session_resolves_to_its_account_and_revokes(tmp_path):
+    store = _store(tmp_path)
+    account, _, _ = store.create_account("michael", "one")
+
+    token, max_age = store.create_session(account.id)
+    assert max_age == 3600, "a normal session is one hour"
+
+    assert store.resolve_session(token) == account
+    store.revoke_session(token)
+    assert store.resolve_session(token) is None
+
+
+def test_remember_me_is_thirty_days(tmp_path):
+    store = _store(tmp_path)
+    account, _, _ = store.create_account("michael", "one")
+    token, max_age = store.create_session(account.id, remember=True)
+    assert max_age == 30 * 24 * 3600
+    assert store.resolve_session(token) == account
+
+
+def test_an_idle_session_expires(tmp_path):
+    store = _store(tmp_path)
+    account, _, _ = store.create_account("michael", "one")
+    token, _ = store.create_session(account.id)
+    # No real sleeping: an idle cap of zero makes "idle" true immediately.
+    store.IDLE_SECONDS = 0
+    assert store.resolve_session(token) is None
+
+
+def test_a_password_change_revokes_existing_sessions(tmp_path):
+    store = _store(tmp_path)
+    account, _, _ = store.create_account("michael", "old")
+    token, _ = store.create_session(account.id)
+    store.change_password("michael", "old", "new")
+    assert store.resolve_session(token) is None
+
+
+def test_a_recovery_reset_revokes_existing_sessions(tmp_path):
+    store = _store(tmp_path)
+    account, _, recovery = store.create_account("michael", "old")
+    token, _ = store.create_session(account.id)
+    store.reset_with_recovery("michael", recovery, "new")
+    assert store.resolve_session(token) is None

@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # server key that opens it before any user key exists.
     identity_db_path: str = "./identity.db"
     identity_key: str = ""
+    # P4: when false (the default) the app runs exactly as before and no route
+    # requires a session. Turn it on only after an admin exists; the CLI
+    # (`scripts/auth_admin.py`) is the break-glass if a login breaks.
+    auth_enabled: bool = False
 
     # Web search settings (always enabled - core requirement)
     search_base_url: str = "http://127.0.0.1:8080"    # SearXNG default

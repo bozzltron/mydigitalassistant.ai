@@ -43,6 +43,19 @@ CREATE TABLE IF NOT EXISTS users (
     recovery_nonce TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Server-side sessions. The token is stored hashed; the raw value lives only in
+-- the client's HttpOnly cookie. `remember` sets the absolute cap to 30 days;
+-- otherwise the session expires after an hour idle (sliding `last_seen`).
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    remember INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 """
 
 # Argon2id parameters for the key-encryption key. The password hash carries its
@@ -233,6 +246,93 @@ class IdentityStore:
         account = Account(row[0], row[1], row[2], row[3])
         return self._rewrap(account, data_key.hex(), new_password)
 
+    # -- sessions ---------------------------------------------------------
+
+    IDLE_SECONDS = 3600
+    REMEMBER_SECONDS = 30 * 24 * 3600
+
+    def create_session(self, user_id: int, remember: bool = False) -> tuple[str, int]:
+        """Create a session. Returns (raw_token, max_age_seconds).
+
+        The raw token is never stored; only its SHA-256. `remember` caps the
+        session at 30 days; otherwise it is idle-expired after an hour.
+        """
+        import hashlib
+        import secrets
+        from datetime import UTC, datetime, timedelta
+
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(UTC)
+        expires = now + timedelta(
+            seconds=self.REMEMBER_SECONDS if remember else self.IDLE_SECONDS
+        )
+        self._conn.execute(
+            "INSERT INTO auth_sessions (token_hash, user_id, created_at, last_seen, "
+            "expires_at, remember) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                hashlib.sha256(token.encode()).hexdigest(),
+                user_id,
+                now.isoformat(),
+                now.isoformat(),
+                expires.isoformat(),
+                1 if remember else 0,
+            ),
+        )
+        self._conn.commit()
+        return token, (self.REMEMBER_SECONDS if remember else self.IDLE_SECONDS)
+
+    def resolve_session(self, token: str) -> Account | None:
+        """Return the account for a live session, or None (and prune an expired one)."""
+        import hashlib
+        from datetime import UTC, datetime, timedelta
+
+        if not token:
+            return None
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        row = self._conn.execute(
+            "SELECT s.user_id, s.last_seen, s.expires_at, s.remember, u.id, u.name, "
+            "u.display_name, u.role FROM auth_sessions s JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if row is None:
+            return None
+        now = datetime.now(UTC)
+        last_seen = datetime.fromisoformat(row[1])
+        expires = datetime.fromisoformat(row[2])
+        idle_cap = timedelta(seconds=self.IDLE_SECONDS)
+        if (not row[3] and now - last_seen > idle_cap) or now > expires:
+            self._conn.execute(
+                "DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,)
+            )
+            self._conn.commit()
+            return None
+        self._conn.execute(
+            "UPDATE auth_sessions SET last_seen = ? WHERE token_hash = ?",
+            (now.isoformat(), token_hash),
+        )
+        self._conn.commit()
+        return Account(row[4], row[5], row[6], row[7])
+
+    def revoke_session(self, token: str) -> None:
+        import hashlib
+
+        self._conn.execute(
+            "DELETE FROM auth_sessions WHERE token_hash = ?",
+            (hashlib.sha256(token.encode()).hexdigest(),),
+        )
+        self._conn.commit()
+
+    def revoke_user_sessions(self, user_id: int) -> None:
+        self._conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+        self._conn.commit()
+
+    def list_accounts(self) -> list[Account]:
+        rows = self._conn.execute(
+            "SELECT id, name, display_name, role FROM users ORDER BY id"
+        ).fetchall()
+        return [Account(*row) for row in rows]
+
     def _rewrap(
         self, account: Account, data_key_hex: str, new_password: str
     ) -> tuple[Account, str]:
@@ -257,4 +357,6 @@ class IdentityStore:
             ),
         )
         self._conn.commit()
+        # A password change or recovery invalidates every other session.
+        self.revoke_user_sessions(account.id)
         return account, data_key.hex()
