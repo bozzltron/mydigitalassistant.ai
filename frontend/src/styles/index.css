@@ -37,3 +37,6 @@
 @import './tasks.css';
 /* 13. Credits page styles */
 @import './credits.css';
+
+/* 14. Login gate */
+@import './login.css';

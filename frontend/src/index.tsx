@@ -8,6 +8,8 @@ import { fetchUser } from './state/user'
 import ExternalLinkGuard from './components/ui/ExternalLinkGuard'
 import './styles/index.css'
 import { startThemeWatcher } from './state/theme'
+import { authChecked, authEnabled, authUser, checkAuth } from './state/auth'
+import LoginPage from './components/auth/LoginPage'
 import { applyAppearance } from './state/appearance'
 
 // Resolve the account **before any route renders**.
@@ -28,6 +30,9 @@ applyAppearance()
 
 const [ready, setReady] = createSignal(false)
 void fetchUser().finally(() => setReady(true))
+// Ask the server whether auth is on and who the session belongs to. This is
+// additive: with AUTH_ENABLED=false it reports off and the app renders as before.
+void checkAuth()
 
 render(() => (
   <MetaProvider>
@@ -41,10 +46,12 @@ render(() => (
       )}
     >
       <ExternalLinkGuard />
-      <Show when={ready()} fallback={<div class="app-loading">Loading…</div>}>
-        <Router base="/">
-          {routes}
-        </Router>
+      <Show when={ready() && authChecked()} fallback={<div class="app-loading">Loading…</div>}>
+        <Show when={!authEnabled() || authUser()} fallback={<LoginPage />}>
+          <Router base="/">
+            {routes}
+          </Router>
+        </Show>
       </Show>
     </ErrorBoundary>
   </MetaProvider>
