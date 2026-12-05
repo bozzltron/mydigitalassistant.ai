@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # Encryption key for SQLCipher. If empty, DB is stored unencrypted.
     # The key is passed to SQLCipher via "PRAGMA key" on each connection.
     db_key: str = ""
+    # P4: the identity DB (accounts, password hashes, key params) and the
+    # server key that opens it before any user key exists.
+    identity_db_path: str = "./identity.db"
+    identity_key: str = ""
 
     # Web search settings (always enabled - core requirement)
     search_base_url: str = "http://127.0.0.1:8080"    # SearXNG default

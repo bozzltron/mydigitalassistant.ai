@@ -51,6 +51,7 @@ RUN pip install --no-cache-dir --no-index --find-links /wheels \
         sqlite-vec \
         sqlcipher3 \
         cryptography \
+        argon2-cffi \
         faster-whisper \
         python-multipart \
         pypdf \
