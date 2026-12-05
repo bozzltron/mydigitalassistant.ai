@@ -74,6 +74,9 @@ RUN pip install --no-cache-dir --no-index --find-links /wheels \
 COPY --from=frontend-builder /app/assistant/backend/static /app/assistant/backend/static
 
 COPY --chown=assistant:assistant assistant/ /app/assistant/
+# Operational scripts (break-glass account admin, maintenance) ship with the app
+# so a locked-out household can recover without the dev tree.
+COPY --chown=assistant:assistant scripts/ /app/scripts/
 
 RUN mkdir -p /app/data /app/.cache/whisper /home/assistant && chown -R assistant:assistant /app
 
