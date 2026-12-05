@@ -22,6 +22,28 @@ const content = (over: Record<string, unknown>) => ({
 describe('FileViewer', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('previews a docx from the server-rendered HTML and prints it', async () => {
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    vi.mocked(api.api).mockResolvedValue(
+      content({
+        content: '<h1>Quarterly report</h1><p>Revenue grew.</p>',
+        content_format: 'html',
+        file_name: 'report.docx',
+        file_ext: 'docx',
+      }) as never,
+    )
+    render(() => <FileViewer fileId="9" />)
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.file-content-docx h1')?.textContent).toBe(
+        'Quarterly report',
+      ),
+    )
+    // The print path covers it like any other previewable document.
+    fireEvent.click(screen.getByRole('button', { name: 'Print' }))
+    expect(print).toHaveBeenCalled()
+  })
+
   it('renders markdown as HTML (not raw text)', async () => {
     vi.mocked(api.api).mockResolvedValue(
       content({ content: '# Title\n\nbody', file_name: 'notes.md', file_ext: 'md' }) as never,
@@ -177,6 +199,45 @@ describe('FileViewer', () => {
 
     await vi.waitFor(() =>
       expect(api.renameFile).toHaveBeenCalledWith('5', 'renamed.txt')
+    )
+  })
+})
+
+describe('FileViewer print', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    document.documentElement.classList.remove('printing-document')
+  })
+
+  it('prints the document and marks the print scope, then clears it', async () => {
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    vi.mocked(api.api).mockResolvedValue(
+      content({ content: 'hello world', file_name: 'notes.txt', file_ext: 'txt' }) as never,
+    )
+    render(() => <FileViewer fileId="1" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Print' }))
+
+    expect(print).toHaveBeenCalled()
+    expect(document.documentElement.classList.contains('printing-document')).toBe(true)
+
+    window.dispatchEvent(new Event('afterprint'))
+    expect(document.documentElement.classList.contains('printing-document')).toBe(false)
+  })
+
+  it('hands a PDF to the browser viewer, which owns its print dialog', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    vi.mocked(api.api).mockResolvedValue(
+      content({ content: '', file_name: 'report.pdf', file_ext: 'pdf' }) as never,
+    )
+    render(() => <FileViewer fileId="7" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Print' }))
+
+    expect(open).toHaveBeenCalledWith(
+      '/files/7/download?inline=true',
+      '_blank',
+      'noopener',
     )
   })
 })

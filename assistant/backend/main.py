@@ -2800,6 +2800,8 @@ class FileContentResponse(BaseModel):
     frame_id: int
     frame_name: str
     content: str
+    # `html` for a rendered .docx preview (P3 · T3b); text for everything else.
+    content_format: str = "text"
     file_name: str | None
     file_ext: str | None
     file_size: int | None
@@ -2998,6 +3000,7 @@ async def _file_response(store: MemoryStore, frame_id: int) -> "FileContentRespo
     file_safe_name = slots_dict.get("file_safe_name")
 
     content = ""
+    content_format = "text"
     if file_safe_name:
         from assistant.backend.pipeline.filesystem import PathTraversalError
 
@@ -3008,15 +3011,28 @@ async def _file_response(store: MemoryStore, frame_id: int) -> "FileContentRespo
             # Return metadata with empty content rather than leaking the path.
             file_path = None
         if file_path is not None and file_path.exists():
-            try:
-                content = file_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                content = ""
+            if (file_ext or "").lower() == "docx":
+                # A docx is a zip of XML; read as text it is garbage. Render it
+                # to escaped HTML so the viewer can preview and print it.
+                try:
+                    from assistant.backend.pipeline.files import docx_to_html
+
+                    content = docx_to_html(file_path.read_bytes())
+                    content_format = "html"
+                except OSError as exc:
+                    logger.warning("Could not read the docx for preview: %s", exc)
+                    content = ""
+            else:
+                try:
+                    content = file_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    content = ""
 
     return FileContentResponse(
         frame_id=frame.id,
         frame_name=frame.name,
         content=content,
+        content_format=content_format,
         file_name=file_name,
         file_ext=file_ext,
         file_size=_slot_int(file_size),

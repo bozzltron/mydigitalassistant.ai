@@ -1149,3 +1149,68 @@ async def rename_file(store, *, path: str, new_name: str) -> dict:
         "path": new_rel,
         "frame_moved": frame_moved,
     }
+
+
+def docx_to_html(content: bytes) -> str:
+    """Render a .docx as simple, safe HTML for preview and print.
+
+    Text is escaped; headings, paragraphs, bullet/number lists, bold/italic runs
+    and tables are reproduced in document order. Word's pagination and layout are
+    not — the printed page is the app's, which is the honest limit of an in-browser
+    preview. Returns "" when the document cannot be read.
+    """
+    from html import escape
+    from io import BytesIO
+
+    from docx import Document
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    try:
+        doc = Document(BytesIO(content))
+    except Exception as exc:
+        logger.warning("DOCX preview failed: %s", exc)
+        return ""
+
+    def paragraph_html(p: Paragraph) -> str:
+        text = "".join(
+            f"<strong>{escape(run.text)}</strong>"
+            if run.bold
+            else f"<em>{escape(run.text)}</em>"
+            if run.italic
+            else escape(run.text)
+            for run in p.runs
+            if run.text
+        )
+        if not text.strip():
+            return ""
+        style = (p.style.name or "").lower() if p.style is not None else ""
+        if style.startswith("heading"):
+            level = style.replace("heading", "").strip()
+            try:
+                n = max(1, min(6, int(level)))
+            except ValueError:
+                n = 2
+            return f"<h{n}>{text}</h{n}>"
+        if "list bullet" in style:
+            return f"<ul><li>{text}</li></ul>"
+        if "list number" in style:
+            return f"<ol><li>{text}</li></ol>"
+        return f"<p>{text}</p>"
+
+    def table_html(table: Table) -> str:
+        rows = []
+        for row in table.rows:
+            cells = "".join(f"<td>{escape(cell.text)}</td>" for cell in row.cells)
+            rows.append(f"<tr>{cells}</tr>")
+        return "<table>" + "".join(rows) + "</table>"
+
+    parts: list[str] = []
+    for child in doc.element.body.iterchildren():
+        if child.tag.endswith("}p"):
+            html = paragraph_html(Paragraph(child, doc))
+            if html:
+                parts.append(html)
+        elif child.tag.endswith("}tbl"):
+            parts.append(table_html(Table(child, doc)))
+    return "\n".join(parts)

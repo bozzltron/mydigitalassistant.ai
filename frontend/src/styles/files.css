@@ -496,6 +496,44 @@
   background: var(--surface);
 }
 
+/* A .docx rendered by the server (headings, paragraphs, lists, tables). */
+.file-content-docx {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.file-content-docx h1,
+.file-content-docx h2,
+.file-content-docx h3,
+.file-content-docx h4 {
+  margin: 1rem 0 0.5rem;
+}
+
+.file-content-docx p {
+  margin: 0 0 0.75rem;
+}
+
+.file-content-docx ul,
+.file-content-docx ol {
+  margin: 0 0 0.75rem 1.25rem;
+}
+
+.file-content-docx table {
+  border-collapse: collapse;
+  margin: 0 0 1rem;
+}
+
+.file-content-docx td {
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.5rem;
+  vertical-align: top;
+}
+
 /* Rendered markdown preview for .md files. */
 .file-content-markdown {
   flex: 1;
@@ -644,5 +682,84 @@
   
   .file-actions {
     margin-top: 0.5rem;
+  }
+}
+/* Print: the document in view, not the app. Scoped by `printing-document` so the
+   browser's own print (Ctrl+P) still prints the page as it is; only the Print
+   button adds the class, and `afterprint` removes it. */
+@media print {
+  html.printing-document .files-header,
+  html.printing-document .files-main,
+  html.printing-document .file-header,
+  html.printing-document .file-viewer-actions,
+  html.printing-document .file-edit-actions,
+  html.printing-document .file-no-preview {
+    display: none !important;
+  }
+
+  html.printing-document .files-page {
+    height: auto;
+    background: #fff;
+  }
+
+  html.printing-document .files-content {
+    display: block;
+    height: auto;
+    padding: 0;
+  }
+
+  html.printing-document .file-viewer-panel {
+    width: 100%;
+    height: auto;
+    border: none;
+    padding: 0;
+  }
+
+  html.printing-document .file-viewer,
+  html.printing-document .file-content {
+    height: auto;
+    border: none;
+    padding: 0;
+    box-shadow: none;
+  }
+
+  html.printing-document .file-content-markdown,
+  html.printing-document .file-content-text,
+  html.printing-document .file-content-docx {
+    color: #000;
+    background: #fff;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    /* `overflow: auto` on screen clips a long document to one printed page. */
+    overflow: visible;
+    font-size: 11pt;
+    line-height: 1.5;
+  }
+
+  /* Raw text (json, csv, source) prints as raw text: no box, no tint. */
+  html.printing-document .file-content-text {
+    font-family: var(--mono);
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+
+  html.printing-document .file-content-text {
+    white-space: pre-wrap;
+  }
+
+  html.printing-document .file-content-markdown a {
+    color: #000;
+    text-decoration: underline;
+  }
+
+  html.printing-document .file-content-docx td {
+    border-color: #999;
+  }
+
+  html.printing-document .file-content-html {
+    width: 100%;
+    height: 100vh;
+    border: none;
   }
 }

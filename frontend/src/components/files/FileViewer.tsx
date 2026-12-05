@@ -1,5 +1,6 @@
 import { createSignal, Show, createMemo, createEffect } from 'solid-js';
 import { api, renameFile, saveFileContent } from '../../services/api';
+import DOMPurify from 'dompurify';
 import { renderMarkdown } from '../../utils/markdown';
 import { sandboxedHtml } from '../../utils/htmlPreview';
 import { Toast } from '../ui/Toast';
@@ -10,6 +11,7 @@ interface FileContentResponse {
   frame_id: number;
   frame_name: string;
   content: string;
+  content_format?: string;
   file_name: string | null;
   file_ext: string | null;
   file_size: number | null;
@@ -73,6 +75,10 @@ export const FileViewer = (props: { fileId?: string | null }) => {
   const isMarkdown = createMemo(() => MARKDOWN_EXTS.has(ext()));
   const isHtml = createMemo(() => HTML_EXTS.has(ext()));
   const isText = createMemo(() => TEXT_EXTS.has(ext()) && !isHtml());
+  const isDocx = createMemo(() => ext() === 'docx');
+  // The server renders a .docx to escaped HTML (content_format === 'html');
+  // sanitize before it reaches innerHTML as a second line of defence.
+  const docxHtml = createMemo(() => DOMPurify.sanitize(fileData()?.content || ''));
   // The browser renders PDFs natively, so a PDF opens in a tab instead of
   // showing "no preview".
   const isPdf = createMemo(() => ext() === 'pdf');
@@ -135,6 +141,28 @@ export const FileViewer = (props: { fileId?: string | null }) => {
     } catch {
       showToast('Could not copy the file name', 'error');
     }
+  };
+
+  /**
+   * Print the document in view, not the app.
+   *
+   * Text/markdown/HTML go through the `@media print` rules scoped by the
+   * `printing-document` class. A PDF is handed to the browser's own viewer,
+   * which owns the print dialog for it.
+   */
+  const printDocument = () => {
+    if (isPdf()) {
+      window.open(`/files/${props.fileId}/download?inline=true`, '_blank', 'noopener');
+      return;
+    }
+    const root = document.documentElement;
+    root.classList.add('printing-document');
+    const cleanup = () => {
+      root.classList.remove('printing-document');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
   };
 
   const openRename = () => {
@@ -200,6 +228,9 @@ export const FileViewer = (props: { fileId?: string | null }) => {
               <Show when={canEdit() && !isEditing()}>
                 <button class="btn-secondary" onClick={startEdit}>Edit</button>
               </Show>
+              <Show when={isMarkdown() || isText() || isHtml() || isDocx() || isPdf()}>
+                <button class="btn-secondary" onClick={printDocument}>Print</button>
+              </Show>
               <button class="btn-secondary" onClick={copyName}>Copy name</button>
               <button class="btn-secondary" onClick={openRename}>Rename</button>
               <a
@@ -256,7 +287,11 @@ export const FileViewer = (props: { fileId?: string | null }) => {
               <Show when={!isMarkdown() && isText()}>
                 <pre class="file-content-text">{fileData()?.content || '(empty file)'}</pre>
               </Show>
-              <Show when={!isMarkdown() && !isText()}>
+              <Show when={isDocx() && fileData()?.content_format === 'html'}>
+                {/* eslint-disable-next-line solid/no-innerhtml -- server-generated and DOMPurify-sanitized */}
+                <div class="file-content-docx" innerHTML={docxHtml()} />
+              </Show>
+              <Show when={!isMarkdown() && !isText() && (!isDocx() || fileData()?.content_format !== 'html')}>
                 <Show
                   when={isPdf()}
                   fallback={
