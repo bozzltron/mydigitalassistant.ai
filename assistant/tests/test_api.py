@@ -794,3 +794,24 @@ def test_db_size_reports_the_main_database_file(client):
     main = Path(settings.database_path)
     assert body["path"] == str(main)
     assert body["bytes"] == main.stat().st_size
+
+
+def test_improve_task_prompt_returns_a_critique_and_suggestion(client, stub_llm):
+    """P3 · T1: the model's answer is parsed into the two fields the UI shows."""
+    r = client.post("/tasks/improve-prompt", json={"prompt": "check the news"})
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"critique", "suggestion"}
+    assert body["critique"].strip()
+    assert body["suggestion"].strip()
+    # The utility model was asked, with the critic's system prompt.
+    assert any(
+        "improve a standing daily task prompt" in prompt.lower()
+        for prompt in stub_llm.system_prompts
+    )
+
+
+def test_improve_task_prompt_rejects_an_empty_prompt(client):
+    """No prompt, no model call: 422, so an empty request cannot spend a turn."""
+    r = client.post("/tasks/improve-prompt", json={"prompt": "   "})
+    assert r.status_code == 422

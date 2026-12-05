@@ -2188,6 +2188,14 @@ class ScheduledTaskCreate(BaseModel):
     prompt: str
 
 
+class ImprovePromptRequest(BaseModel):
+    """A standing task prompt to critique and rewrite (P3 · T1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str
+
+
 class ScheduledTaskPatch(BaseModel):
     """What the page may change: the prompt (an edit), `enabled` (a state action)
     and `use_max` (which model the run uses).
@@ -2268,6 +2276,31 @@ async def create_task(
     if created is None:  # pragma: no cover — the upsert just wrote it
         raise HTTPException(status_code=500, detail="task missing after write")
     return _task_response(created)
+
+
+@app.post("/tasks/improve-prompt")
+async def improve_prompt(
+    body: "ImprovePromptRequest",
+    orch: Orchestrator = _Depends(get_orchestrator),
+):
+    """Critique and rewrite a standing task prompt (P3 · T1).
+
+    The utility model, off the chat hot path. A malformed model answer is a 502
+    the UI can show, never an empty suggestion that looks like a real one.
+    """
+    if not body.prompt.strip():
+        raise HTTPException(status_code=422, detail="A prompt is required.")
+    from assistant.backend.pipeline.prompt_critic import improve_task_prompt
+
+    try:
+        result = await improve_task_prompt(orch.llm_client, body.prompt)
+    except Exception as exc:
+        logger.warning("Could not improve task prompt: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Could not suggest an improvement. Try again.",
+        ) from exc
+    return result
 
 
 @app.patch("/tasks/{task_id}", response_model=ScheduledTaskResponse)

@@ -205,6 +205,17 @@ class StubLLMClient(OllamaClient):
         system_lower = system.lower()
         user_lower = user.lower()
 
+        if "improve a standing daily task prompt" in system_lower:
+            # P3 · T1: a deterministic critique so the endpoint and the UI can be
+            # tested without a model.
+            return ChatResponse(
+                content='{"critique": "No time window or source is given.", '
+                '"suggestion": "Each morning at 08:00, check the BBC and Reuters '
+                'front pages and summarise anything that changed since yesterday."}',
+                model=self.utility_model,
+                done=True,
+            )
+
         if "classify" in system_lower:
             # Check if this is the sensitivity classification prompt
             if "privacy sensitivity" in system_lower or "sensitivity" in system_lower:

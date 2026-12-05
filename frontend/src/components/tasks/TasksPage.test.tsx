@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createTask, deleteTask, getTasks, runTaskNow, updateTask } from '../../services/api'
+import { createTask, deleteTask, getTasks, improveTaskPrompt, runTaskNow, updateTask } from '../../services/api'
 import type { Task, TaskRunResult } from '../../types/task'
 import TasksPage from './TasksPage'
 
@@ -11,6 +11,7 @@ vi.mock('../../services/api', () => ({
   updateTask: vi.fn(),
   deleteTask: vi.fn(),
   runTaskNow: vi.fn(),
+  improveTaskPrompt: vi.fn(),
   // The page menu reads settings to decide whether the Maps entry belongs in the list.
   getSettings: vi.fn(async () => ({ maps_enabled: false })),
 }))
@@ -100,6 +101,69 @@ describe('TasksPage', () => {
     const button = await screen.findByRole('button', { name: 'Max' })
     expect(button).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Model')).toBeInTheDocument()
+  })
+
+  it('suggests a rewrite and applies it only when accepted', async () => {
+    vi.mocked(improveTaskPrompt).mockResolvedValue({
+      critique: 'No time window or source is given.',
+      suggestion: 'Each morning at 08:00, check the BBC and summarise what changed.',
+    })
+    render(() => <TasksPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /New task/i }))
+    const prompt = screen.getByLabelText('Task prompt') as HTMLTextAreaElement
+    fireEvent.input(prompt, { target: { value: 'check the news' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Improve prompt' }))
+    expect(await screen.findByText('No time window or source is given.')).toBeInTheDocument()
+    // The suggestion is shown, not applied: the original is still in the field.
+    expect(prompt.value).toBe('check the news')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(prompt.value).toBe(
+      'Each morning at 08:00, check the BBC and summarise what changed.'
+    )
+  })
+
+  it('leaves the original prompt alone when the suggestion is discarded', async () => {
+    vi.mocked(improveTaskPrompt).mockResolvedValue({
+      critique: 'Too vague.',
+      suggestion: 'A much clearer standing instruction.',
+    })
+    render(() => <TasksPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /New task/i }))
+    const prompt = screen.getByLabelText('Task prompt') as HTMLTextAreaElement
+    fireEvent.input(prompt, { target: { value: 'original instruction' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Improve prompt' }))
+    expect(await screen.findByText('Too vague.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+
+    expect(prompt.value).toBe('original instruction')
+    expect(screen.queryByText('A much clearer standing instruction.')).toBeNull()
+  })
+
+  it('lets the user edit the suggestion before accepting it', async () => {
+    vi.mocked(improveTaskPrompt).mockResolvedValue({
+      critique: 'Too vague.',
+      suggestion: 'Model suggestion.',
+    })
+    render(() => <TasksPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /New task/i }))
+    const prompt = screen.getByLabelText('Task prompt') as HTMLTextAreaElement
+    fireEvent.input(prompt, { target: { value: 'original' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Improve prompt' }))
+    await screen.findByText('Too vague.')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+
+    const draft = screen.getByLabelText('Suggested prompt') as HTMLTextAreaElement
+    fireEvent.input(draft, { target: { value: 'My edited version.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+
+    expect(prompt.value).toBe('My edited version.')
   })
 
   it('creates a task and shows it without a reload', async () => {

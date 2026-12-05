@@ -346,3 +346,57 @@
     max-height: 50vh;
   }
 }
+
+/* "Improve prompt" — a critique and a suggested rewrite that is never applied
+   on its own. */
+.prompt-improver {
+  margin-top: 0.5rem;
+}
+
+.prompt-improver-error {
+  margin: 0.5rem 0 0;
+  color: var(--error);
+  font-size: 0.85rem;
+}
+
+.prompt-improver-panel {
+  margin-top: 0.6rem;
+  padding: 0.75rem;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.prompt-improver-critique {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.prompt-improver-suggestion {
+  margin: 0 0 0.75rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+}
+
+.prompt-improver-draft {
+  width: 100%;
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.prompt-improver-actions {
+  display: flex;
+  gap: 0.5rem;
+}

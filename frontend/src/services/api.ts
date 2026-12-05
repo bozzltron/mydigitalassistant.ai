@@ -643,6 +643,15 @@ export async function createTask(name: string, prompt: string): Promise<Task> {
   })
 }
 
+export async function improveTaskPrompt(
+  prompt: string
+): Promise<{ critique: string; suggestion: string }> {
+  return api<{ critique: string; suggestion: string }>('/tasks/improve-prompt', {
+    method: 'POST',
+    body: JSON.stringify({ prompt }),
+  })
+}
+
 /**
  * Change a task's prompt, pause/resume it, or pick its model tier.
  *

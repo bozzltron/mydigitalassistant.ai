@@ -5,6 +5,7 @@ import type { Task } from '../../types/task'
 import { taskNextRunLabel, taskStateLabel, taskSubtitle } from '../../utils/taskLib'
 import PageMenu from '../ui/PageMenu'
 import { TaskForm } from './TaskForm'
+import { PromptImprover } from './PromptImprover'
 
 /**
  * `/tasks` — the daily tasks, as memory.
@@ -191,6 +192,11 @@ export default function TasksPage() {
                 aria-label="Task prompt"
                 value={newPrompt()}
                 onInput={(e) => setNewPrompt(e.currentTarget.value)}
+              />
+              <PromptImprover
+                prompt={newPrompt}
+                onAccept={setNewPrompt}
+                disabled={busy()}
               />
               <button
                 class="topbar-btn"

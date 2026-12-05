@@ -2,6 +2,7 @@ import { createEffect, createSignal, on, onCleanup, Show, untrack } from 'solid-
 import type { Task } from '../../types/task'
 import { renderMarkdown } from '../../utils/markdown'
 import { formatStamp } from '../../utils/taskLib'
+import { PromptImprover } from './PromptImprover'
 
 /**
  * One task's detail: its identity read-only, its prompt editable, and its state
@@ -97,6 +98,12 @@ export function TaskForm(props: {
         rows="9"
         value={text()}
         onInput={(e) => setText(e.currentTarget.value)}
+      />
+
+      <PromptImprover
+        prompt={text}
+        onAccept={setText}
+        disabled={props.busy || props.running}
       />
 
       <div class="task-actions">
