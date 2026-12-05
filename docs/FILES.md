@@ -4,19 +4,25 @@ How uploaded files, tool-created files, and their memory frames work — and the
 sharp edges discovered while building it. Read this before touching file
 handling code.
 
-## Two paths, one memory shape
+## Three paths, one memory shape
 
-A file enters memory two ways, and they must produce the **same** data state:
+A file enters memory three ways, and they must produce the **same** data state:
 
 1. **Upload** — `/files/upload`, or a chat attachment (`upload_file_to_memory`).
 2. **Agent-authored** — the `write_file` tool.
+3. **Downloaded** — the `download_file` tool fetches a document from a URL
+   (allowlisted types, SSRF and robots checks, size cap, sandbox quota) and calls
+   the same memory step.
 
-Both funnel through `apply_file_to_memory` (`pipeline/files.py`), which owns the
-frame, the `file_*` slots, the `entity_*` slots, and CSV row frames. Before this
-shared step existed the two diverged: upload extracted entities and row frames,
-the tool wrote neither, so identical bytes produced two different memories
-(measured in `assistant/experiments/file_write_parity/`). **Do not add a third
-file writer that builds its own frame** — call `apply_file_to_memory`.
+All three funnel through `apply_file_to_memory` (`pipeline/files.py`), which owns
+the frame, the `file_*` slots, the `entity_*` slots, and CSV row frames. Before
+this shared step existed upload and the tool diverged: upload extracted entities
+and row frames, the tool wrote neither, so identical bytes produced two different
+memories (measured in `assistant/experiments/file_write_parity/`). **Do not add a
+separate file writer that builds its own frame** — call `apply_file_to_memory`.
+A download is all-or-nothing: if the memory step fails, the written file is
+removed and the tool reports the failure, so a success means the file is on disk
+*and* in memory.
 
 ## Supported formats
 
@@ -369,8 +375,8 @@ only place a value appears, and it is a count, not the file.
 - The brain — the SQLite DB, its `backups/`, and `.assistant-brain` bundles — lives
   in a **separate volume mounted at `/app/brain`**, not in the sandbox. So
   `list_sandbox_files("**/*")` sees only user files, and `list_files` still
-  enriches from frames (only `file_upload` / `file_create` frames with metadata
-  are reported).
+  enriches from frames (only `file_upload` / `file_create` / `download` frames
+  with metadata are reported — the shared `FILE_FRAME_SOURCE_TYPES` set).
 
 ## Host-visible sandbox
 
@@ -435,7 +441,8 @@ old index frames like `uploaded_files` can carry stale references (see below).
   without confirming the vector dimension matches the store (`sqlite-vec`
   searches dimension-sensitively).
 - **`fetch_url` / sandbox files.** Tool-created files (`write_file`) get
-  `file_create` frames; they resolve the same way as uploads.
+  `file_create` frames and downloaded files (`download_file`) get `download`
+  frames; both resolve the same way as uploads.
 
 ## Regression tests
 
