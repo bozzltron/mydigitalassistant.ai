@@ -123,3 +123,10 @@ async def test_a_duplicate_name_gets_a_suffix(tmp_path, monkeypatch):
     assert second["path"] == "downloads/report-1.pdf"
     assert (tmp_path / "downloads" / "report.pdf").read_bytes() == b"one"
     assert (tmp_path / "downloads" / "report-1.pdf").read_bytes() == b"one"
+
+
+def test_a_downloaded_file_is_visible_as_a_file_frame():
+    """A downloaded file must appear where an upload does, or the download is invisible."""
+    from assistant.backend.memory.store import FILE_FRAME_SOURCE_TYPES
+
+    assert "download" in FILE_FRAME_SOURCE_TYPES

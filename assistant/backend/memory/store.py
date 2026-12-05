@@ -59,7 +59,7 @@ FILE_CONTENT_HINT_SLOTS: tuple[str, ...] = ("file_content", "file_content_previe
 # rather than in slots: user uploads and tool-created sandbox files. The read
 # path (`retrieval`) and the file tooling (`tool_executor`) both branch on this
 # set, so it has one home here rather than a copy each that can drift.
-FILE_FRAME_SOURCE_TYPES: tuple[str, ...] = ("file_upload", "file_create")
+FILE_FRAME_SOURCE_TYPES: tuple[str, ...] = ("file_upload", "file_create", "download")
 
 
 class FileContentInMemoryError(ValueError):
