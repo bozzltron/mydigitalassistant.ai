@@ -34,8 +34,12 @@
 }
 
 .status-indicator .voice-dot.processing {
-  background: var(--warning);
-  box-shadow: 0 0 8px var(--warning);
+  /* Active, not a warning: the dot follows the accent like `listening`. The
+     stage label carries what the turn is doing; amber made ordinary progress
+     read as an alert, and it ignored a custom accent. `--warning` stays for
+     actual warnings (toasts, conflict stripes). */
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
 }
 
 /* The component computes a `speaking` state, but only `listening` and
