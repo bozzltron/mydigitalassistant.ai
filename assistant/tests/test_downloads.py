@@ -59,6 +59,7 @@ async def test_downloaded_document_is_written_with_provenance(tmp_path, monkeypa
     assert result["path"] == "downloads/q3.pdf"
     assert (tmp_path / "downloads" / "q3.pdf").read_bytes() == b"%PDF-1.4 test"
     assert result["frame_id"] == 42
+    assert result["frame_name"] == "file_q3.pdf"
     assert captured["source_type"] == "download"
     assert captured["source_url"] == "https://example.com/reports/q3.pdf"
     assert captured["safe_filename"] == "downloads/q3.pdf"
@@ -116,8 +117,19 @@ async def test_the_sandbox_quota_is_checked_before_writing(tmp_path, monkeypatch
 @pytest.mark.asyncio
 async def test_a_duplicate_name_gets_a_suffix(tmp_path, monkeypatch):
     _wire(monkeypatch, tmp_path, FakeResponse(b"one", "application/pdf"))
-    first = await downloads.download_to_sandbox("https://example.com/report.pdf")
-    second = await downloads.download_to_sandbox("https://example.com/report.pdf")
+
+    async def fake_apply(store, **kwargs):
+        return {"frame_id": 1}
+
+    monkeypatch.setattr(
+        "assistant.backend.pipeline.files.apply_file_to_memory", fake_apply
+    )
+    first = await downloads.download_to_sandbox(
+        "https://example.com/report.pdf", store=object()
+    )
+    second = await downloads.download_to_sandbox(
+        "https://example.com/report.pdf", store=object()
+    )
 
     assert first["path"] == "downloads/report.pdf"
     assert second["path"] == "downloads/report-1.pdf"
@@ -130,3 +142,30 @@ def test_a_downloaded_file_is_visible_as_a_file_frame():
     from assistant.backend.memory.store import FILE_FRAME_SOURCE_TYPES
 
     assert "download" in FILE_FRAME_SOURCE_TYPES
+
+
+@pytest.mark.asyncio
+async def test_a_failed_memory_update_rolls_back_the_file(tmp_path, monkeypatch):
+    """A successful download must mean the file is in memory too — not just on disk."""
+    _wire(monkeypatch, tmp_path, FakeResponse(b"data", "application/pdf"))
+
+    async def broken_apply(store, **kwargs):
+        raise RuntimeError("store is down")
+
+    monkeypatch.setattr(
+        "assistant.backend.pipeline.files.apply_file_to_memory", broken_apply
+    )
+
+    with pytest.raises(downloads.DownloadError, match="memory"):
+        await downloads.download_to_sandbox(
+            "https://example.com/report.pdf", store=object()
+        )
+    assert not (tmp_path / "downloads" / "report.pdf").exists()
+
+
+@pytest.mark.asyncio
+async def test_no_store_means_no_orphan_file(tmp_path, monkeypatch):
+    _wire(monkeypatch, tmp_path, FakeResponse(b"data", "application/pdf"))
+    with pytest.raises(downloads.DownloadError, match="memory"):
+        await downloads.download_to_sandbox("https://example.com/report.pdf")
+    assert not (tmp_path / "downloads").exists()

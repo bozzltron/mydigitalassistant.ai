@@ -170,19 +170,25 @@ async def download_to_sandbox(
             f"the sandbox is at its {MAX_SANDBOX_BYTES} byte quota; delete files first"
         )
 
+    if store is None:
+        # A file on disk that memory does not know about is the failure this tool
+        # exists to avoid: the user cannot find it, and a later turn cannot recall
+        # it. Refuse instead of writing an orphan.
+        raise DownloadError("memory is not available, so the file was not saved")
+
     relative = _free_name(_target_path(url, path, ext))
     from assistant.backend.pipeline.filesystem import get_sandbox_root, write_sandbox_bytes
 
     written = write_sandbox_bytes(relative, data, overwrite=False)
     sandbox_relative = str(written.relative_to(get_sandbox_root()))
+    frame_name = f"file_{written.name}"
 
-    frame_id = None
-    if store is not None:
+    try:
         from assistant.backend.pipeline.files import apply_file_to_memory
 
         summary = await apply_file_to_memory(
             store,
-            frame_name=f"file_{written.name}",
+            frame_name=frame_name,
             safe_filename=sandbox_relative,
             ext=ext,
             content_bytes=data,
@@ -192,12 +198,18 @@ async def download_to_sandbox(
             display_name=written.name,
             source_url=url,
         )
-        frame_id = summary.get("frame_id")
+    except Exception as exc:
+        # Roll back: a successful tool result must mean "downloaded AND in memory".
+        written.unlink(missing_ok=True)
+        raise DownloadError(
+            f"the file was not saved because memory could not be updated: {exc}"
+        ) from exc
 
     logger.info("download_file: %s -> %s (%d bytes)", url, written, len(data))
     return {
         "path": sandbox_relative,
         "size": len(data),
-        "frame_id": frame_id,
+        "frame_id": summary.get("frame_id"),
+        "frame_name": frame_name,
         "source_url": url,
     }

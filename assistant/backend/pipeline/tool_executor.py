@@ -677,6 +677,11 @@ async def execute_download_file(
     url = (args.get("url") or "").strip()
     if not url:
         return ToolResult(success=False, error="url is required")
+    if _store is None:
+        return ToolResult(
+            success=False,
+            error="memory is not available, so the file was not saved",
+        )
 
     try:
         result = await download_to_sandbox(
