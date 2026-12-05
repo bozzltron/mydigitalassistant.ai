@@ -158,6 +158,7 @@ _MUTATING_TOOLS = frozenset(
         "write_file",
         "edit_file",
         "append_file",
+        "download_file",
         "delete_file",
         "rename_file",
         "upsert_slot",

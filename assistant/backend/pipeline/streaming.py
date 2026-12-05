@@ -49,6 +49,7 @@ DROPPED_TOOL_RESULT = (
 _STATE_CHANGING_TOOLS = frozenset({
     "write_file",
     "append_file",
+    "download_file",
     "edit_file",
     "delete_file",
     "rename_file",

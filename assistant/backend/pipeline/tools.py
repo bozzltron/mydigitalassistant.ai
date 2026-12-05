@@ -534,6 +534,17 @@ class FetchUrlArgs(BaseModel):
     )
 
 
+class DownloadFileArgs(BaseModel):
+    url: str = Field(..., description="http/https URL of a document to download")
+    path: str | None = Field(
+        None,
+        description=(
+            "Optional sandbox-relative destination including the extension "
+            "(e.g. 'reports/q3.pdf'). Defaults to 'downloads/<name from the URL>'."
+        ),
+    )
+
+
 class ReadFileArgs(BaseModel):
     path: str | None = Field(
         None,
@@ -945,6 +956,18 @@ def builtin_tools(
             "Fetch and extract text from a URL. Auto-extracts facts into memory. "
             "Set follow_links to read further into the same site.",
             FetchUrlArgs,
+        ),
+        _make_def(
+            "download_file",
+            (
+                "Download a document from a URL into the sandbox so it can be read "
+                "or printed later. Allowed: pdf, docx, xlsx, pptx, txt, csv, md, "
+                "html, json. SSRF and robots.txt checks apply; the file is capped "
+                "and counted against the sandbox quota. Use this when the user "
+                "wants the file saved, not when they just want its text read "
+                "(use fetch_url for that)."
+            ),
+            DownloadFileArgs,
         ),
         _make_def(
             "run_scheduled_task",

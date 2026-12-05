@@ -900,6 +900,7 @@ async def apply_file_to_memory(
     source_type: str,
     source_reliability: float,
     display_name: str | None = None,
+    source_url: str | None = None,
 ) -> dict:
     """Record a file's identity in memory. THE single path for upload and write.
 
@@ -930,6 +931,7 @@ async def apply_file_to_memory(
             frame_name,
             "entity",
             source_type=source_type,
+            source_url=source_url,
             owner_user_id=user_id,
             source_reliability=source_reliability,
         )

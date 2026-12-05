@@ -97,6 +97,7 @@ def _register_builtin_tools() -> None:
         AppendFileArgs,
         ComputeArgs,
         DeleteFileArgs,
+        DownloadFileArgs,
         EditFileArgs,
         FetchUrlArgs,
         FinalizeArgs,
@@ -137,6 +138,7 @@ def _register_builtin_tools() -> None:
     register_tool("search_episodes", SearchEpisodesArgs, execute_search_episodes)
     register_tool("web_search", WebSearchArgs, execute_web_search)
     register_tool("fetch_url", FetchUrlArgs, execute_fetch_url)
+    register_tool("download_file", DownloadFileArgs, execute_download_file)
     register_tool("run_scheduled_task", RunScheduledTaskArgs, execute_run_scheduled_task)
     register_tool("compute", ComputeArgs, execute_compute)
     register_tool("plan", PlanArgs, execute_plan)
@@ -185,6 +187,7 @@ def format_tool_result(result: ToolResult) -> str:
 TOOL_TIMEOUTS: dict[str, float] = {
     "web_search": 30.0,
     "fetch_url": 30.0,
+    "download_file": 60.0,
     "read_file": 10.0,
     "write_file": 10.0,
     "append_file": 10.0,
@@ -663,6 +666,31 @@ async def execute_web_search(args: dict, user_id: str, session_id: str = "") -> 
     except Exception as e:
         logger.error(f"web_search failed: {e}", exc_info=True)
         return ToolResult(success=False, error=str(e))
+
+
+async def execute_download_file(
+    args: dict, user_id: str, session_id: str = ""
+) -> ToolResult:
+    """Download a document from a URL into the sandbox (P3 · T2)."""
+    from assistant.backend.pipeline.downloads import DownloadError, download_to_sandbox
+
+    url = (args.get("url") or "").strip()
+    if not url:
+        return ToolResult(success=False, error="url is required")
+
+    try:
+        result = await download_to_sandbox(
+            url,
+            args.get("path"),
+            _store,
+            _owner_user_id(user_id) if _store is not None else None,
+        )
+    except DownloadError as exc:
+        return ToolResult(success=False, error=str(exc))
+    except Exception as exc:  # an unexpected failure must not look like a success
+        logger.error("download_file failed: %s", exc, exc_info=True)
+        return ToolResult(success=False, error=f"download failed: {exc}")
+    return ToolResult(success=True, data=result)
 
 
 async def execute_fetch_url(args: dict, user_id: str, session_id: str = "") -> ToolResult:
