@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS users (
     password_nonce TEXT NOT NULL,
     wrapped_key_recovery TEXT NOT NULL,
     recovery_nonce TEXT NOT NULL,
+    -- Host-held scheduler escrow: lets the 09:00 run open the brain without a
+    -- login. A DB file stolen without this key file stays unreadable.
+    wrapped_key_scheduler TEXT,
+    scheduler_nonce TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -107,13 +111,17 @@ class IdentityStore:
     data keys.
     """
 
-    def __init__(self, db_path: str | Path, key: str) -> None:
+    def __init__(
+        self, db_path: str | Path, key: str, scheduler_key: bytes | None = None
+    ) -> None:
         if not key:
             raise RuntimeError("IDENTITY_KEY is not set; the identity DB cannot open")
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._key = key
+        self._scheduler_key = scheduler_key
         self._conn = self._open()
+        self._migrate()
 
     def _open(self):
         import sqlcipher3
@@ -124,6 +132,14 @@ class IdentityStore:
         conn.execute(f"PRAGMA key = '{self._key}'")
         conn.executescript(SCHEMA)
         return conn
+
+    def _migrate(self) -> None:
+        """Add the scheduler-escrow columns to an identity DB created before them."""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(users)")}
+        for column in ("wrapped_key_scheduler", "scheduler_nonce"):
+            if column not in columns:
+                self._conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
+        self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
@@ -163,12 +179,17 @@ class IdentityStore:
         recovery_key = os.urandom(32)
         wrapped_recovery, recovery_nonce = _wrap(recovery_key, data_key)
 
+        wrapped_scheduler = scheduler_nonce = None
+        if self._scheduler_key is not None:
+            wrapped_scheduler, scheduler_nonce = _wrap(self._scheduler_key, data_key)
+
         try:
             cur = self._conn.execute(
                 "INSERT INTO users (name, display_name, password_hash, role, "
                 "password_salt, password_params, wrapped_key_password, "
-                "password_nonce, wrapped_key_recovery, recovery_nonce) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "password_nonce, wrapped_key_recovery, recovery_nonce, "
+                "wrapped_key_scheduler, scheduler_nonce) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     name,
                     display_name or name,
@@ -180,6 +201,8 @@ class IdentityStore:
                     password_nonce,
                     wrapped_recovery,
                     recovery_nonce,
+                    wrapped_scheduler,
+                    scheduler_nonce,
                 ),
             )
         except Exception as exc:  # sqlcipher raises its own IntegrityError class
@@ -204,8 +227,8 @@ class IdentityStore:
         """Verify the password and return (account, data_key_hex), or None."""
         row = self._conn.execute(
             "SELECT id, name, display_name, role, password_hash, password_salt, "
-            "password_params, wrapped_key_password, password_nonce "
-            "FROM users WHERE name = ?",
+            "password_params, wrapped_key_password, password_nonce, "
+            "wrapped_key_scheduler FROM users WHERE name = ?",
             (name.strip(),),
         ).fetchone()
         if row is None:
@@ -219,7 +242,32 @@ class IdentityStore:
             data_key = _unwrap(kek, row[7], row[8])
         except Exception:
             return None
+        # Lazy escrow: an account created before the scheduler key existed gets
+        # its data key wrapped now, while the password has unwrapped it.
+        if self._scheduler_key is not None and not row[9]:
+            wrapped, nonce = _wrap(self._scheduler_key, data_key)
+            self._conn.execute(
+                "UPDATE users SET wrapped_key_scheduler = ?, scheduler_nonce = ? "
+                "WHERE id = ?",
+                (wrapped, nonce, row[0]),
+            )
+            self._conn.commit()
         return Account(row[0], row[1], row[2], row[3]), data_key.hex()
+
+    def data_key_for_scheduler(self, name: str) -> str | None:
+        """Unwrap a user's data key with the host scheduler key (unattended runs)."""
+        if self._scheduler_key is None:
+            return None
+        row = self._conn.execute(
+            "SELECT wrapped_key_scheduler, scheduler_nonce FROM users WHERE name = ?",
+            (name.strip(),),
+        ).fetchone()
+        if row is None or not row[0] or not row[1]:
+            return None
+        try:
+            return _unwrap(self._scheduler_key, row[0], row[1]).hex()
+        except Exception:
+            return None
 
     def change_password(self, name: str, old: str, new: str) -> tuple[Account, str]:
         """Re-wrap the data key with a new password KEK (no DB rekey)."""
@@ -362,3 +410,23 @@ class IdentityStore:
         # A password change or recovery invalidates every other session.
         self.revoke_user_sessions(account.id)
         return account, data_key.hex()
+
+
+def load_or_create_scheduler_key(path: str | Path) -> bytes:
+    """The host-held escrow key: read it, or generate a 0600 file on first use.
+
+    It lives on the brain volume, separate from the identity DB. A stolen DB file
+    without this file stays unreadable; a stolen whole volume is not protected —
+    that is the escrow's stated limit.
+    """
+    key_path = Path(path)
+    if key_path.exists():
+        data = bytes.fromhex(key_path.read_text(encoding="utf-8").strip())
+        if len(data) != 32:
+            raise ValueError(f"scheduler key at {key_path} is not 32 bytes")
+        return data
+    key = os.urandom(32)
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    key_path.write_text(key.hex(), encoding="utf-8")
+    key_path.chmod(0o600)
+    return key

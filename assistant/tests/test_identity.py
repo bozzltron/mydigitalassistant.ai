@@ -7,10 +7,11 @@ import pytest
 from assistant.backend.auth.identity import IdentityStore
 
 KEY = "test-identity-server-key"
+SCHED_KEY = b"\x07" * 32
 
 
-def _store(tmp_path) -> IdentityStore:
-    return IdentityStore(tmp_path / "identity.db", KEY)
+def _store(tmp_path, scheduler_key: bytes | None = SCHED_KEY) -> IdentityStore:
+    return IdentityStore(tmp_path / "identity.db", KEY, scheduler_key=scheduler_key)
 
 
 def test_create_and_authenticate_returns_the_same_data_key(tmp_path):
@@ -149,3 +150,42 @@ def test_a_recovery_reset_revokes_existing_sessions(tmp_path):
     token, _ = store.create_session(account.id)
     store.reset_with_recovery("michael", recovery, "new")
     assert store.resolve_session(token) is None
+
+
+def test_the_scheduler_key_unwraps_the_same_data_key(tmp_path):
+    store = _store(tmp_path)
+    _, data_key, _ = store.create_account("michael", "one")
+    assert store.data_key_for_scheduler("michael") == data_key
+
+
+def test_an_account_without_escrow_is_wrapped_on_next_login(tmp_path):
+    # An identity DB created before the scheduler key existed.
+    old = IdentityStore(tmp_path / "identity.db", KEY, scheduler_key=None)
+    _, data_key, _ = old.create_account("michael", "one")
+    old.close()
+
+    store = _store(tmp_path)
+    auth = store.authenticate("michael", "one")
+    assert auth is not None and auth[1] == data_key
+    assert store.data_key_for_scheduler("michael") == data_key, "lazy escrow did not run"
+
+
+def test_a_wrong_scheduler_key_cannot_unwrap(tmp_path):
+    store = _store(tmp_path)
+    store.create_account("michael", "one")
+    store.close()
+
+    other = IdentityStore(
+        tmp_path / "identity.db", KEY, scheduler_key=b"\x08" * 32
+    )
+    assert other.data_key_for_scheduler("michael") is None
+
+
+def test_the_scheduler_key_file_is_created_0600_and_reused(tmp_path):
+    from assistant.backend.auth.identity import load_or_create_scheduler_key
+
+    path = tmp_path / "brain" / "scheduler.key"
+    first = load_or_create_scheduler_key(path)
+    assert len(first) == 32
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert load_or_create_scheduler_key(path) == first

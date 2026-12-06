@@ -20,7 +20,7 @@ import argparse
 import getpass
 import sys
 
-from assistant.backend.auth.identity import IdentityStore
+from assistant.backend.auth.identity import IdentityStore, load_or_create_scheduler_key
 from assistant.backend.config import settings
 
 
@@ -28,7 +28,11 @@ def _store() -> IdentityStore:
     if not settings.identity_key:
         print("IDENTITY_KEY is not set; add it to .env first.", file=sys.stderr)
         raise SystemExit(2)
-    return IdentityStore(settings.identity_db_path, settings.identity_key)
+    return IdentityStore(
+        settings.identity_db_path,
+        settings.identity_key,
+        scheduler_key=load_or_create_scheduler_key(settings.scheduler_key_file),
+    )
 
 
 def _password() -> str:

@@ -433,9 +433,16 @@ _login_attempts: dict[str, list[float]] = {}
 def get_identity_store():
     global _identity_store
     if _identity_store is None:
-        from assistant.backend.auth.identity import IdentityStore
+        from assistant.backend.auth.identity import (
+            IdentityStore,
+            load_or_create_scheduler_key,
+        )
 
-        _identity_store = IdentityStore(settings.identity_db_path, settings.identity_key)
+        _identity_store = IdentityStore(
+            settings.identity_db_path,
+            settings.identity_key,
+            scheduler_key=load_or_create_scheduler_key(settings.scheduler_key_file),
+        )
     return _identity_store
 
 

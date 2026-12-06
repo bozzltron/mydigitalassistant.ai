@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     # server key that opens it before any user key exists.
     identity_db_path: str = "./identity.db"
     identity_key: str = ""
+    # Host-held escrow for unattended runs. Generated (0600) on first use.
+    scheduler_key_file: str = "/app/brain/scheduler.key"
     # P4: when false (the default) the app runs exactly as before and no route
     # requires a session. Turn it on only after an admin exists; the CLI
     # (`scripts/auth_admin.py`) is the break-glass if a login breaks.
