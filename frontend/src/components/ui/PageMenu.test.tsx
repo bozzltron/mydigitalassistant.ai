@@ -1,10 +1,16 @@
 import { render, screen, fireEvent } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PageMenu from './PageMenu'
+import { logout } from '../../state/auth'
 
 vi.mock('../../services/api', () => ({
   // The menu reads settings to decide whether the Maps entry belongs in the list.
   getSettings: vi.fn(async () => ({ maps_enabled: false })),
+}))
+
+vi.mock('../../state/auth', () => ({
+  authUser: () => ({ id: 1, name: 'michael', display_name: 'Michael', role: 'admin' }),
+  logout: vi.fn(async () => {}),
 }))
 
 /** jsdom's URL is `/` by default, and the menu decides Chat's presence from it. */
@@ -64,5 +70,16 @@ describe('PageMenu', () => {
 
     expect(screen.queryByRole('menuitem', { name: /settings/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /open trash can/i })).not.toBeInTheDocument()
+  })
+})
+
+
+describe('PageMenu sign out', () => {
+  it('offers sign out when signed in and calls it', () => {
+    at('/tasks')
+    render(() => <PageMenu />)
+    openMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+    return Promise.resolve().then(() => expect(logout).toHaveBeenCalled())
   })
 })

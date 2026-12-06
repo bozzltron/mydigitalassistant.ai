@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { JSX } from 'solid-js'
 import { getSettings } from '../../services/api'
+import { authUser, logout } from '../../state/auth'
 import styles from './PageMenu.module.css'
 import {
   BrainIcon,
@@ -168,6 +169,20 @@ export default function PageMenu(props: {
             >
               <TrashIcon />
               Trash
+            </button>
+          </Show>
+          <Show when={authUser()}>
+            {/* Sign out lives with the destinations: the menu is on every page,
+                and a login with no visible way out is a trap. */}
+            <button
+              class={styles.pageMenuItem}
+              role="menuitem"
+              onClick={async () => {
+                await logout()
+                setOpen(false)
+              }}
+            >
+              Sign out
             </button>
           </Show>
         </div>
