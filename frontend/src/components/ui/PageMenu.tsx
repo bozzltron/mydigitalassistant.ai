@@ -14,6 +14,7 @@ import {
   TraceIcon,
   TrashIcon,
   InfoIcon,
+  LogoutIcon,
 } from './TopBarIcons'
 
 interface PageLink {
@@ -121,6 +122,22 @@ export default function PageMenu(props: {
             )}
           </For>
 
+          <Show when={authUser()}>
+            {/* Above the chat-only controls: the panel scrolls at 300px, and a
+                sign-out pushed below the fold is a sign-out nobody finds. */}
+            <button
+              class={styles.pageMenuItem}
+              role="menuitem"
+              onClick={async () => {
+                await logout()
+                setOpen(false)
+              }}
+            >
+              <LogoutIcon />
+              Sign out
+            </button>
+          </Show>
+
           <Show when={props.chatControls}>
             {/* Destinations are links and these three are buttons — that is the
                 distinction, not drift: an `<a>` with no `href` is not focusable, cannot
@@ -169,20 +186,6 @@ export default function PageMenu(props: {
             >
               <TrashIcon />
               Trash
-            </button>
-          </Show>
-          <Show when={authUser()}>
-            {/* Sign out lives with the destinations: the menu is on every page,
-                and a login with no visible way out is a trap. */}
-            <button
-              class={styles.pageMenuItem}
-              role="menuitem"
-              onClick={async () => {
-                await logout()
-                setOpen(false)
-              }}
-            >
-              Sign out
             </button>
           </Show>
         </div>
