@@ -27,9 +27,9 @@ async def test_db_backup_copies_off_the_event_loop(store: MemoryStore, monkeypat
     seen: dict[str, threading.Thread] = {}
     real_connect = main.connect
 
-    def recording_connect(path: str):
+    def recording_connect(path: str, **kwargs):
         seen["thread"] = threading.current_thread()
-        return real_connect(path)
+        return real_connect(path, **kwargs)
 
     monkeypatch.setattr(main, "connect", recording_connect)
 

@@ -78,7 +78,7 @@ async def test_consolidation_skips_the_backup_when_there_is_nothing_to_merge(
     """
     backups_taken: list[str] = []
 
-    async def fake_backup(db_path, label):
+    async def fake_backup(db_path, label, key=None):
         backups_taken.append(label)
         raise AssertionError("backup must not be taken when there is no work")
 
@@ -106,7 +106,7 @@ async def test_consolidation_merges_ad_hoc_without_a_backup_when_one_is_fresh(
     backups_taken: list[str] = []
     applied: list[bool] = []
 
-    async def fake_backup(db_path, label):
+    async def fake_backup(db_path, label, key=None):
         backups_taken.append(label)
 
     monkeypatch.setattr(runner, "_backup_db", fake_backup)
@@ -130,7 +130,7 @@ async def test_consolidation_takes_a_backup_before_merging_if_none_is_fresh(
     """A merge must never run unprotected: no fresh snapshot -> take one first."""
     backups_taken: list[str] = []
 
-    async def fake_backup(db_path, label):
+    async def fake_backup(db_path, label, key=None):
         backups_taken.append(label)
 
     monkeypatch.setattr(runner, "_backup_db", fake_backup)
@@ -156,7 +156,7 @@ def _fake_consolidation(merges, applied=None):
         def summary(self) -> str:
             return f"{len(self.planned_merges)} merges"
 
-    async def _run(db_path, dry_run=True, embed_fn=None, max_merges=None):
+    async def _run(db_path, dry_run=True, embed_fn=None, max_merges=None, db_key=None):
         if not dry_run and applied is not None:
             applied.append(True)
         return _Plan()

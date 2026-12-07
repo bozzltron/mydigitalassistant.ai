@@ -9,6 +9,7 @@ import random
 import re
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -73,17 +74,49 @@ _search_tool: WebSearchTool | None = None
 # would be circular.
 _orchestrator: Orchestrator | None = None
 
+# Per-request / per-account brain. The backend serves one household member's
+# brain at a time, and tools must read and write that brain — never a
+# module-level default that another account happens to have opened last.
+# A context variable is scoped to the asyncio task, so two accounts in flight
+# at once cannot see each other's store. The plain globals above remain the
+# fallback for the CLI, tests and a single-user rollout (AUTH_ENABLED=false).
+_current_store_var: ContextVar[MemoryStore | None] = ContextVar(
+    "tool_executor_store", default=None
+)
+_current_orchestrator_var: ContextVar[Orchestrator | None] = ContextVar(
+    "tool_executor_orchestrator", default=None
+)
+
+
+def activate_brain(store: MemoryStore | None, orchestrator: Orchestrator | None = None) -> None:
+    """Point the tools at the current account's brain for this task."""
+    _current_store_var.set(store)
+    _current_orchestrator_var.set(orchestrator)
+
+
+def _current_store() -> MemoryStore | None:
+    return _current_store_var.get() or _store
+
+
+def _current_orchestrator() -> Orchestrator | None:
+    return _current_orchestrator_var.get() or _orchestrator
+
 
 def init_store(
-    db_path: str,
+    db_path: str | None,
     embed_fn: Callable | None = None,
     embedding_model: str | None = None,
     search_tool: WebSearchTool | None = None,
     orchestrator: Orchestrator | None = None,
 ) -> None:
-    """Initialize the global MemoryStore instance, embed function, and search tool."""
+    """Initialize the default store, embed function, and search tool.
+
+    `db_path=None` leaves no default store: the per-account rollout binds a
+    brain with `activate_brain` before a tool runs, and a tool that runs
+    without one must fail rather than fall back to the shared brain.
+    """
     global _store, _embed_fn, _embedding_model, _search_tool, _orchestrator
-    _store = MemoryStore(db_path)
+    _store = MemoryStore(db_path) if db_path else None
     _embed_fn = embed_fn
     _embedding_model = embedding_model or settings.embedding_model
     _search_tool = search_tool
@@ -269,7 +302,7 @@ def validate_args(tool_name: str, raw_args: dict) -> dict | None:
 
 async def execute_upsert_slot(args: dict, user_id: str, session_id: str) -> ToolResult:
     """Store or update a fact in memory. Creates frame if missing."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
 
     try:
@@ -296,11 +329,11 @@ async def execute_upsert_slot(args: dict, user_id: str, session_id: str) -> Tool
             )
 
         # Convert frame_name to frame_id via get_frame_by_name
-        frame = await _store.get_frame_by_name(frame_name)
+        frame = await _current_store().get_frame_by_name(frame_name)
         if frame is None:
             # Create new frame with user_id as owner
             user_id_int = _owner_user_id(user_id)
-            frame = await _store.create_frame(
+            frame = await _current_store().create_frame(
                 frame_name,
                 "entity",
                 owner_user_id=user_id_int,
@@ -329,7 +362,7 @@ async def execute_upsert_slot(args: dict, user_id: str, session_id: str) -> Tool
                     "Ignoring non-integer source_episode_id %r", source_episode_id
                 )
 
-        result = await _store.upsert_slot(
+        result = await _current_store().upsert_slot(
             frame_id=frame_id,
             key=slot_key,
             value=slot_value,
@@ -361,7 +394,7 @@ async def execute_upsert_slot(args: dict, user_id: str, session_id: str) -> Tool
 
 async def execute_upsert_association(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Create or strengthen a typed relation between two frames."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
 
     try:
@@ -385,12 +418,12 @@ async def execute_upsert_association(args: dict, user_id: str, session_id: str =
         # ToolResult the model was told the tool had a transient failure and
         # would retry. Verified: name-based raises, id-based succeeds.
 
-        source = await _store.get_frame_by_name(source_name)
+        source = await _current_store().get_frame_by_name(source_name)
         if source is None:
             return ToolResult(
                 success=False, error=f"no frame named {source_name!r}"
             )
-        target = await _store.get_frame_by_name(target_name)
+        target = await _current_store().get_frame_by_name(target_name)
         if target is None:
             return ToolResult(
                 success=False, error=f"no frame named {target_name!r}"
@@ -401,7 +434,7 @@ async def execute_upsert_association(args: dict, user_id: str, session_id: str =
                 error="source_frame and target_frame are the same frame",
             )
 
-        await _store.create_association(
+        await _current_store().create_association(
             from_frame_id=source.id,
             to_frame_id=target.id,
             relation_type=relation_type,
@@ -409,7 +442,7 @@ async def execute_upsert_association(args: dict, user_id: str, session_id: str =
         )
 
         if bidirectional:
-            await _store.create_association(
+            await _current_store().create_association(
                 from_frame_id=target.id,
                 to_frame_id=source.id,
                 relation_type=relation_type,
@@ -432,14 +465,14 @@ async def execute_upsert_association(args: dict, user_id: str, session_id: str =
 
 async def execute_mark_essential(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Protect a frame/slot from garbage collection."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
 
     try:
         frame_name = args.get("frame_name", "")
         essential = args.get("essential", True)
 
-        await _store.set_frame_priority(frame_name, priority=10 if essential else 0)
+        await _current_store().set_frame_priority(frame_name, priority=10 if essential else 0)
 
         return ToolResult(success=True, data={"frame_name": frame_name, "essential": essential})
     except Exception as e:
@@ -453,7 +486,7 @@ async def execute_mark_essential(args: dict, user_id: str, session_id: str = "")
 
 async def execute_recall(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Semantic memory lookup via embedding + graph walk."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
     if _embed_fn is None:
         # Gracefully handle missing embed function (e.g., in tests)
@@ -477,7 +510,7 @@ async def execute_recall(args: dict, user_id: str, session_id: str = "") -> Tool
             embedding = embedding_resp
 
         # Search frames via sqlite-vec
-        results = await _store.search_similar_frames(
+        results = await _current_store().search_similar_frames(
             embedding=embedding,
             user_id=int(user_id),
             limit=max_results,
@@ -495,7 +528,7 @@ async def execute_recall(args: dict, user_id: str, session_id: str = "") -> Tool
 
             assoc_data = []
             if include_associations:
-                associations = await _store.get_all_associations_for_frame(frame.id)
+                associations = await _current_store().get_all_associations_for_frame(frame.id)
                 for assoc in associations:
                     assoc_data.append({
                         "source": assoc.from_frame_id,
@@ -522,19 +555,19 @@ async def execute_recall(args: dict, user_id: str, session_id: str = "") -> Tool
 
 async def execute_get_frame(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Retrieve full frame with all slots and associations."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
 
     try:
         frame_name = args.get("frame_name", "")
-        frame = await _store.get_frame_by_name(frame_name)
+        frame = await _current_store().get_frame_by_name(frame_name)
 
         if frame is None:
             return ToolResult(success=False, error=f"Frame '{frame_name}' not found")
 
         # Load slots and associations from store
-        slots = await _store.get_slots_for_frame(frame.id)
-        associations = await _store.get_all_associations_for_frame(frame.id)
+        slots = await _current_store().get_slots_for_frame(frame.id)
+        associations = await _current_store().get_all_associations_for_frame(frame.id)
 
         # Convert to dict
         slots_dict = {
@@ -570,15 +603,15 @@ async def execute_get_frame(args: dict, user_id: str, session_id: str = "") -> T
 
 async def execute_get_slot_history(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Audit trail for a slot."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
 
     try:
         slot_key = args.get("slot_key", "")
 
         history = (
-            await _store.get_slot_history(slot_key)
-            if hasattr(_store, "get_slot_history")
+            await _current_store().get_slot_history(slot_key)
+            if hasattr(_current_store(), "get_slot_history")
             else []
         )
 
@@ -590,7 +623,7 @@ async def execute_get_slot_history(args: dict, user_id: str, session_id: str = "
 
 async def execute_search_episodes(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Search past conversation turns semantically."""
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(success=False, error="MemoryStore not initialized")
 
     try:
@@ -619,7 +652,7 @@ async def execute_search_episodes(args: dict, user_id: str, session_id: str = ""
         if requested_session:
             exclude.append(requested_session)
 
-        matches = await _store.search_similar_episodes(
+        matches = await _current_store().search_similar_episodes(
             embedding=embedding,
             user_id=int(user_id) if user_id else None,
             embedding_model=_embedding_model,
@@ -677,7 +710,7 @@ async def execute_download_file(
     url = (args.get("url") or "").strip()
     if not url:
         return ToolResult(success=False, error="url is required")
-    if _store is None:
+    if _current_store() is None:
         return ToolResult(
             success=False,
             error="memory is not available, so the file was not saved",
@@ -687,8 +720,8 @@ async def execute_download_file(
         result = await download_to_sandbox(
             url,
             args.get("path"),
-            _store,
-            _owner_user_id(user_id) if _store is not None else None,
+            _current_store(),
+            _owner_user_id(user_id) if _current_store() is not None else None,
         )
     except DownloadError as exc:
         return ToolResult(success=False, error=str(exc))
@@ -722,9 +755,10 @@ async def execute_fetch_url(args: dict, user_id: str, session_id: str = "") -> T
 
         from assistant.backend.pipeline.tools import _make_fetch_url_handler
 
-        llm_client = _orchestrator.llm_client if _orchestrator is not None else None
+        orch = _current_orchestrator()
+        llm_client = orch.llm_client if orch is not None else None
         handler = _make_fetch_url_handler(
-            store=_store if extract_facts else None,
+            store=_current_store() if extract_facts else None,
             llm_client=llm_client if extract_facts else None,
         )
         content = await handler(url, follow_links)
@@ -1169,13 +1203,13 @@ async def _read_by_path_strategies(
         resolved_path = path
 
     # 2. frame name given as path, e.g. "file_subscribers_active.csv"
-    if content is None and _store is not None:
+    if content is None and _current_store() is not None:
         base = Path(path).name
         candidate = path if base.startswith("file_") else f"file_{base}"
         try:
-            frame = await _store.get_frame_by_name(candidate)
+            frame = await _current_store().get_frame_by_name(candidate)
             if frame is not None:
-                safe = await _file_safe_name_for_frame(_store, frame)
+                safe = await _file_safe_name_for_frame(_current_store(), frame)
                 if safe:
                     text = await _try(safe)
                     if text is not None:
@@ -1195,11 +1229,11 @@ async def _read_by_path_strategies(
                 resolved_path = stripped
 
     # 4. stale/partial name -> unique fuzzy match against uploaded files
-    if content is None and _store is not None:
+    if content is None and _current_store() is not None:
         try:
-            frame = await _resolve_file_frame_fuzzy(_store, user_id, path)
+            frame = await _resolve_file_frame_fuzzy(_current_store(), user_id, path)
             if frame is not None:
-                safe = await _file_safe_name_for_frame(_store, frame)
+                safe = await _file_safe_name_for_frame(_current_store(), frame)
                 if safe:
                     text = await _try(safe)
                     if text is not None:
@@ -1237,21 +1271,21 @@ async def execute_read_file(args: dict, user_id: str, session_id: str) -> ToolRe
 
         # ---- Read an uploaded file by frame_id / frame_name ----------------
         if frame_id is not None or frame_name is not None:
-            if _store is None:
+            if _current_store() is None:
                 return ToolResult(success=False, error="MemoryStore not initialized")
 
             frame: Frame | None = None
             if frame_id is not None:
-                frame = await _store.get_frame(frame_id)
+                frame = await _current_store().get_frame(frame_id)
             elif frame_name:
-                frame = await _store.get_frame_by_name(frame_name)
+                frame = await _current_store().get_frame_by_name(frame_name)
 
             if frame is None:
                 # Stale name from an old conversation -> current frame.
-                frame = await _resolve_file_frame_fuzzy(_store, user_id, frame_name or "")
+                frame = await _resolve_file_frame_fuzzy(_current_store(), user_id, frame_name or "")
 
             if frame is None:
-                available = await _available_file_names(_store, user_id)
+                available = await _available_file_names(_current_store(), user_id)
                 return ToolResult(
                     success=False,
                     error=(
@@ -1273,7 +1307,7 @@ async def execute_read_file(args: dict, user_id: str, session_id: str) -> ToolRe
                     error="Access denied: file belongs to another user"
                 )
 
-            slots = await _store.get_slots_for_frame(frame.id)
+            slots = await _current_store().get_slots_for_frame(frame.id)
             slots_dict = {slot.key: slot.value for slot in slots}
 
             file_name = slots_dict.get("file_name", "unknown")
@@ -1359,9 +1393,9 @@ async def execute_read_file(args: dict, user_id: str, session_id: str) -> ToolRe
                     error=f"Could not read {unreadable}.",
                 )
             error = f"File not found: {requested!r}"
-            if _store is not None:
+            if _current_store() is not None:
                 try:
-                    available = await _available_file_names(_store, user_id)
+                    available = await _available_file_names(_current_store(), user_id)
                     error += (
                         f". Not a sandbox path and no unique uploaded-file match. "
                         f"Available files: {available}. "
@@ -1447,14 +1481,14 @@ async def execute_write_file(args: dict, user_id: str, session_id: str) -> ToolR
 
         written_path = write_sandbox_bytes(path, data, overwrite)
 
-        if _store is not None:
+        if _current_store() is not None:
             user_id_int = _owner_user_id(user_id)
             # The sandbox-relative path (not just the basename): a nested file
             # 'notes/x.txt' must resolve by its stored name. read_file maps frame
             # name -> this value.
             safe_name = str(written_path.relative_to(get_sandbox_root()))
             summary = await apply_file_to_memory(
-                _store,
+                _current_store(),
                 frame_name=f"file_{written_path.name}",
                 safe_filename=safe_name,
                 ext=ext,
@@ -1540,12 +1574,12 @@ async def execute_append_file(args: dict, user_id: str, session_id: str) -> Tool
 
         write_sandbox_file(path, new_content, overwrite=True)
 
-        if _store is not None:
+        if _current_store() is not None:
             user_id_int = _owner_user_id(user_id)
             # The same step upload and write_file use, so an appended-to file's
             # frame stays true to its content (row frames, entity slots, size).
             await apply_file_to_memory(
-                _store,
+                _current_store(),
                 frame_name=f"file_{resolved.name}",
                 safe_filename=str(resolved.relative_to(get_sandbox_root())),
                 ext=ext,
@@ -1576,16 +1610,16 @@ async def _resolve_frame_reference(
     Returns ``(safe_name, error)``. Ownership is checked so a frame belonging to
     another user is never opened.
     """
-    if _store is None:
+    if _current_store() is None:
         return "", "MemoryStore not initialized"
 
     frame: Frame | None = None
     if frame_id is not None:
-        frame = await _store.get_frame(frame_id)
+        frame = await _current_store().get_frame(frame_id)
     elif frame_name:
-        frame = await _store.get_frame_by_name(frame_name)
+        frame = await _current_store().get_frame_by_name(frame_name)
         if frame is None:
-            frame = await _resolve_file_frame_fuzzy(_store, user_id, frame_name)
+            frame = await _resolve_file_frame_fuzzy(_current_store(), user_id, frame_name)
 
     if frame is None:
         return "", f"Frame not found: {frame_id or frame_name}"
@@ -1598,7 +1632,7 @@ async def _resolve_frame_reference(
     ):
         return "", "Access denied: file belongs to another user"
 
-    safe = await _file_safe_name_for_frame(_store, frame)
+    safe = await _file_safe_name_for_frame(_current_store(), frame)
     if not safe:
         return "", f"Frame {frame.name} has no file on disk"
     return safe, None
@@ -2048,12 +2082,12 @@ async def execute_edit_file(args: dict, user_id: str, session_id: str) -> ToolRe
         #
         # Best-effort: the bytes are already written, so a memory failure must not
         # report the edit as failed — that would invite a retry that re-applies it.
-        if _store is not None:
+        if _current_store() is not None:
             user_id_int = _owner_user_id(user_id)
             try:
                 resolved = resolve_sandbox_path(path)
                 await apply_file_to_memory(
-                    _store,
+                    _current_store(),
                     frame_name=f"file_{resolved.name}",
                     safe_filename=str(resolved.relative_to(get_sandbox_root())),
                     ext=ext,
@@ -2103,11 +2137,11 @@ async def execute_delete_file(args: dict, user_id: str, session_id: str) -> Tool
         # Memory cleanup: deleting a file prunes its frame and any CSV row
         # frames permanently — soft-delete (forget_frame) leaves them visible
         # in the brain graph, dangling after the physical file is gone.
-        if _store is not None:
+        if _current_store() is not None:
             frame_name = f"file_{Path(path).name}"
-            frame = await _store.get_frame_by_name(frame_name)
+            frame = await _current_store().get_frame_by_name(frame_name)
             if frame:
-                await _store.prune_file_frame(frame.id)
+                await _current_store().prune_file_frame(frame.id)
 
         return ToolResult(success=True, data={"path": path})
     except PathTraversalError as e:
@@ -2133,7 +2167,7 @@ async def execute_rename_file(args: dict, user_id: str, session_id: str) -> Tool
 
     try:
         data = await rename_file(
-            _store, path=args.get("path", ""), new_name=args.get("new_name", "")
+            _current_store(), path=args.get("path", ""), new_name=args.get("new_name", "")
         )
         return ToolResult(success=True, data=data)
     except FileRenameError as e:
@@ -2182,8 +2216,8 @@ async def execute_list_files(args: dict, user_id: str, session_id: str) -> ToolR
         files = []
 
         # Also get memory frames for enrichment
-        if _store is not None:
-            frames = await _store.list_frames(owner_user_id=int(user_id))
+        if _current_store() is not None:
+            frames = await _current_store().list_frames(owner_user_id=int(user_id))
             file_frames = [
                 f
                 for f in frames
@@ -2191,7 +2225,7 @@ async def execute_list_files(args: dict, user_id: str, session_id: str) -> ToolR
             ]
 
             for frame in file_frames:
-                slots = await _store.get_slots_for_frame(frame.id)
+                slots = await _current_store().get_slots_for_frame(frame.id)
                 slots_dict = {slot.key: slot.value for slot in slots}
 
                 # Only process frames that have proper file metadata
@@ -2288,15 +2322,15 @@ async def execute_run_scheduled_task(args: dict, user_id: str, session_id: str =
         if not task_name:
             return ToolResult(success=False, error="task_name is required")
 
-        if _orchestrator is None:
+        if _current_orchestrator() is None:
             return ToolResult(
                 success=False,
                 error="orchestrator not initialized; cannot run scheduled tasks",
             )
-        if _store is None:
+        if _current_store() is None:
             return ToolResult(success=False, error="MemoryStore not initialized")
 
-        tasks = await _store.get_scheduled_tasks(
+        tasks = await _current_store().get_scheduled_tasks(
             owner_user_id=int(user_id) if user_id else None
         )
         match = next((t for t in tasks if t["name"] == task_name), None)
@@ -2310,7 +2344,7 @@ async def execute_run_scheduled_task(args: dict, user_id: str, session_id: str =
                 ),
             )
 
-        result = await _orchestrator.run_scheduled_task(
+        result = await _current_orchestrator().run_scheduled_task(
             match["prompt"],
             int(user_id),
             match["name"],
@@ -2322,7 +2356,7 @@ async def execute_run_scheduled_task(args: dict, user_id: str, session_id: str =
         # "what did my briefing find" drift out of sync with reality.
         from datetime import UTC, datetime
 
-        await _store.update_scheduled_task_run(
+        await _current_store().update_scheduled_task_run(
             frame_id=match["id"],
             last_run=datetime.now(UTC).isoformat(),
             last_result_summary=(result or "")[:2000],
@@ -2481,7 +2515,7 @@ async def execute_tool(
     logger.debug("execute_tool: tool=%s arg_keys=%s", tool_name, sorted(raw_args))
 
     # 1. Look up executor. The registry is seeded on demand rather than only by
-    # `init_store`, because it is module-level global state: a caller that runs a tool
+    # `init_store()`, because it is module-level global state: a caller that runs a tool
     # before any store is wired got "Unknown tool: write_file" for a tool that plainly
     # exists. That made the builtin set depend on whether some earlier caller happened
     # to initialise a store -- an ordering dependency between tests, and a latent

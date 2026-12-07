@@ -38,8 +38,11 @@ class WorkingMemory:
         db_path: str,
         max_size: int = DEFAULT_MAX_SIZE,
         boost: float = DEFAULT_BOOST,
+        key: str | None = None,
     ):
         self.db_path = db_path
+        # A per-user brain passes its data key; None uses the shared DB_KEY.
+        self.key = key
         self.max_size = max_size
         self.boost = boost
 
@@ -49,7 +52,7 @@ class WorkingMemory:
         # 1 on the first read, which can transiently fail under a concurrent WAL
         # checkpoint. aiosqlite_connect_checked retries that on a new connection
         # instead of letting "disk I/O error" surface mid-turn.
-        db = await aiosqlite_connect_checked(self.db_path)
+        db = await aiosqlite_connect_checked(self.db_path, key=self.key)
         try:
             yield db
         finally:

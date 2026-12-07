@@ -7,7 +7,7 @@ consolidation every few hours) is plain timer logic here — not tasks, no LLM
 calls beyond embeddings for maintenance.
 
 User tasks execute through the same Orchestrator instance as chat so results
-become memory normally. Started via `start_scheduler(store, orchestrator)`
+become memory normally. Started via `start_scheduler(provide_brains)`
 from the FastAPI lifespan.
 """
 
@@ -17,6 +17,8 @@ import asyncio
 import logging
 import shutil
 import sys
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -344,7 +346,7 @@ async def _run_heartbeat(store: MemoryStore) -> None:
         logger.warning("Heartbeat update failed: %s", exc)
 
 
-async def _backup_db(db_path: str, label: str) -> Path:
+async def _backup_db(db_path: str, label: str, key: str | None = None) -> Path:
     """Snapshot the brain before a mutation pass; keep a bounded ring.
 
     The DB runs in WAL mode, so a raw file copy can be stale or torn.
@@ -354,7 +356,7 @@ async def _backup_db(db_path: str, label: str) -> Path:
     import uuid
 
     src = Path(db_path)
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=key) as db:
         cursor = await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         row = await cursor.fetchone()
         # row = (busy, wal_pages, checkpointed_pages). busy != 0 means readers
@@ -443,6 +445,7 @@ async def _run_consolidation(
             dry_run=True,
             embed_fn=orchestrator.embed_fn(),
             max_merges=max_merges,
+            db_key=store.key,
         )
 
         if not plan.planned_merges:
@@ -461,7 +464,9 @@ async def _run_consolidation(
         # would just be re-copying the DB on every merge cycle.
         if not has_fresh_backup:
             try:
-                backup = await _backup_db(store.db_path, "consolidation")
+                backup = await _backup_db(
+                    store.db_path, "consolidation", store.key
+                )
                 logger.info("Consolidation backup written: %s", backup.name)
             except Exception as exc:
                 logger.warning("Consolidation aborted (backup failed): %s", exc)
@@ -472,6 +477,7 @@ async def _run_consolidation(
             dry_run=False,
             embed_fn=orchestrator.embed_fn(),
             max_merges=max_merges,
+            db_key=store.key,
         )
         logger.info("Memory consolidation completed: %s", report.summary())
     except Exception as exc:
@@ -486,7 +492,7 @@ async def _run_backup_snapshot(store: MemoryStore) -> bool:
     scheduler can tell the next merge pass that it is already protected.
     """
     try:
-        backup = await _backup_db(store.db_path, "scheduled")
+        backup = await _backup_db(store.db_path, "scheduled", store.key)
         logger.info("Scheduled backup written: %s", backup.name)
         return True
     except Exception as exc:
@@ -494,108 +500,133 @@ async def _run_backup_snapshot(store: MemoryStore) -> bool:
         return False
 
 
-async def _scheduler_loop(store: MemoryStore, orchestrator: Orchestrator) -> None:
-    """Main scheduler loop: poll for due tasks + housekeeping timers."""
+def _timer_due(
+    state: dict[str, datetime | None], key: str, now: datetime, interval_s: float
+) -> bool:
+    """Whether a housekeeping timer is due for one brain (first tick always is)."""
+    if not interval_s:
+        return False
+    last = state[key]
+    return last is None or (now - last).total_seconds() >= interval_s
+
+@dataclass
+class ScheduledBrain:
+    """One account's brain, as the scheduler needs it.
+
+    `activate` binds the brain to the current task's tools and file sandbox.
+    The legacy (auth-off) provider passes a no-op, because its single store is
+    already the module-level default.
+    """
+
+    label: str
+    store: MemoryStore
+    orchestrator: Orchestrator
+    activate: Callable[[], None] = field(default=lambda: None)
+
+
+async def _scheduler_loop(
+    provide_brains: Callable[[], Awaitable[list[ScheduledBrain]]],
+) -> None:
+    """Main scheduler loop: poll every account's due tasks + housekeeping timers.
+
+    The provider is called each cycle, not once at start-up: an account created
+    after the loop started gets its tasks on the next tick. Each brain is run in
+    turn, and activation scopes its tools/files so one member's task cannot write
+    into another's brain.
+    """
     global _LOOP_RUNNING
     _LOOP_RUNNING = True
     logger.info("Scheduler loop started (daily tick at %s %s)",
                 settings.daily_tasks_time, settings.daily_tasks_tz or "local")
 
-    await _run_heartbeat(store)
-    last_hb = datetime.now(UTC)
-    last_embedding_topup: datetime | None = None
-    last_summarization: datetime | None = None
-    last_backup: datetime | None = None
     embedding_topup_interval_s = max(0, settings.embedding_topup_interval_hours) * 3600
     consolidation_interval_s = max(0, settings.consolidation_interval_hours) * 3600
-    last_consolidation: datetime | None = None
     summarization_interval_s = settings.summarization_interval_hours * 3600
     backup_interval_s = max(0, settings.backup_interval_hours) * 3600
+
+    # Per-brain timer state, keyed by the provider's label (the account name).
+    timers: dict[str, dict[str, datetime | None]] = {}
 
     while not SHUTDOWN:
         try:
             now = datetime.now(UTC)
+            brains = await provide_brains()
 
-            if (now - last_hb).total_seconds() >= HEARTBEAT_INTERVAL_S:
-                await _run_heartbeat(store)
-                last_hb = now
-            # Snapshot the brain on its own predictable clock. Merges below do
-            # not take their own backups; this is what protects them, and tying
-            # it to a timer keeps snapshot count independent of merge frequency.
-            fresh_backup = False
-            if (
-                backup_interval_s
-                and (
-                    last_backup is None
-                    or (now - last_backup).total_seconds() >= backup_interval_s
+            for brain in brains:
+                if SHUTDOWN:
+                    break
+                brain.activate()
+                state = timers.setdefault(
+                    brain.label,
+                    {
+                        "heartbeat": None,
+                        "backup": None,
+                        "embedding": None,
+                        "consolidation": None,
+                        "summarization": None,
+                    },
                 )
-            ):
-                fresh_backup = await _run_backup_snapshot(store)
-                last_backup = datetime.now(UTC)
-            if (
-                embedding_topup_interval_s
-                and (
-                    last_embedding_topup is None
-                    or (now - last_embedding_topup).total_seconds()
-                    >= embedding_topup_interval_s
-                )
-            ):
-                await _run_embedding_topup(store, orchestrator)
-                last_embedding_topup = datetime.now(UTC)
-            if (
-                consolidation_interval_s
-                and (
-                    last_consolidation is None
-                    or (now - last_consolidation).total_seconds()
-                    >= consolidation_interval_s
-                )
-            ):
-                # Ad hoc: merges apply as soon as they are found. Only a merge
-                # cycle that coincides with a fresh snapshot is "protected"; one
-                # that does not gets its own backup first (see _run_consolidation).
-                await _run_consolidation(
-                    store, orchestrator, has_fresh_backup=fresh_backup
-                )
-                last_consolidation = datetime.now(UTC)
-            if (
-                summarization_interval_s
-                and settings.summarization_enabled
-                and (
-                    last_summarization is None
-                    or (now - last_summarization).total_seconds()
-                    >= summarization_interval_s
-                )
-            ):
-                await _run_summarization(store, orchestrator)
-                last_summarization = datetime.now(UTC)
+                store, orchestrator = brain.store, brain.orchestrator
 
-            due = await store.get_due_scheduled_tasks()
-            if due:
-                logger.info("Daily list firing: %d task(s)", len(due))
-                for task in due:
-                    if SHUTDOWN:
-                        break
-                    owner_user_id = task["owner_user_id"]
-                    if owner_user_id is None:
-                        # The run's episodes and frames belong to someone, so a task
-                        # with no owner cannot be attributed at all. Say so and skip
-                        # it rather than firing it as a stand-in account — this read
-                        # `or 1`, which ran one household member's task as another's.
-                        logger.warning(
-                            "scheduled task %r has no owner_user_id; skipping",
-                            task["name"],
-                        )
-                        continue
-                    # Catch-up guard: skip anything wildly overdue that was
-                    # already handled (e.g. clock jump), fire the rest.
-                    await _execute_task(
-                        store=store,
-                        orchestrator=orchestrator,
-                        task_frame_id=task["id"],
-                        task_name=task["name"],
-                        task_prompt=task["prompt"],
-                        owner_user_id=owner_user_id,
+                if _timer_due(state, "heartbeat", now, HEARTBEAT_INTERVAL_S):
+                    await _run_heartbeat(store)
+                    state["heartbeat"] = now
+                # Snapshot the brain on its own predictable clock. Merges below do
+                # not take their own backups; this is what protects them, and tying
+                # it to a timer keeps snapshot count independent of merge frequency.
+                fresh_backup = False
+                if _timer_due(state, "backup", now, backup_interval_s):
+                    fresh_backup = await _run_backup_snapshot(store)
+                    state["backup"] = datetime.now(UTC)
+                if _timer_due(state, "embedding", now, embedding_topup_interval_s):
+                    await _run_embedding_topup(store, orchestrator)
+                    state["embedding"] = datetime.now(UTC)
+                if _timer_due(state, "consolidation", now, consolidation_interval_s):
+                    # Ad hoc: merges apply as soon as they are found. Only a merge
+                    # cycle that coincides with a fresh snapshot is "protected"; one
+                    # that does not gets its own backup first (see _run_consolidation).
+                    await _run_consolidation(
+                        store, orchestrator, has_fresh_backup=fresh_backup
                     )
+                    state["consolidation"] = datetime.now(UTC)
+                if (
+                    settings.summarization_enabled
+                    and _timer_due(
+                        state, "summarization", now, summarization_interval_s
+                    )
+                ):
+                    await _run_summarization(store, orchestrator)
+                    state["summarization"] = datetime.now(UTC)
+
+                due = await store.get_due_scheduled_tasks()
+                if due:
+                    logger.info(
+                        "Daily list firing for %s: %d task(s)", brain.label, len(due)
+                    )
+                    for task in due:
+                        if SHUTDOWN:
+                            break
+                        owner_user_id = task["owner_user_id"]
+                        if owner_user_id is None:
+                            # The run's episodes and frames belong to someone, so a task
+                            # with no owner cannot be attributed at all. Say so and skip
+                            # it rather than firing it as a stand-in account — this read
+                            # `or 1`, which ran one household member's task as another's.
+                            logger.warning(
+                                "scheduled task %r has no owner_user_id; skipping",
+                                task["name"],
+                            )
+                            continue
+                        # Catch-up guard: skip anything wildly overdue that was
+                        # already handled (e.g. clock jump), fire the rest.
+                        await _execute_task(
+                            store=store,
+                            orchestrator=orchestrator,
+                            task_frame_id=task["id"],
+                            task_name=task["name"],
+                            task_prompt=task["prompt"],
+                            owner_user_id=owner_user_id,
+                        )
 
             await _wait_for_poll()
 
@@ -626,12 +657,16 @@ async def _wait_for_poll(seconds: float = POLL_SECONDS) -> None:
     _WAKE = False
 
 
-async def start_scheduler(store: MemoryStore, orchestrator: Orchestrator) -> None:
+async def start_scheduler(
+    provide_brains: Callable[[], Awaitable[list[ScheduledBrain]]],
+) -> None:
     """Start the scheduler loop. Called from FastAPI lifespan as a background task.
 
-    Signal handlers are set in the lifespan (main thread), not here.
+    `provide_brains` returns one entry per account (or one for the shared
+    brain when auth is off). Signal handlers are set in the lifespan (main
+    thread), not here.
     """
     try:
-        await _scheduler_loop(store, orchestrator)
+        await _scheduler_loop(provide_brains)
     finally:
         logger.info("Scheduler loop stopped")

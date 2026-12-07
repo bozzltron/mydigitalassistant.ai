@@ -64,7 +64,9 @@ from assistant.backend.pipeline.url_safety import (
 logger = logging.getLogger(__name__)
 
 
-async def _check_embedding_model_mismatch(db_path: str) -> None:
+async def _check_embedding_model_mismatch(
+    db_path: str, db_key: str | None = None
+) -> None:
     """Warn when the stored vectors were not produced by the configured model.
 
     Two independent questions, because either one alone is misleading:
@@ -78,10 +80,14 @@ async def _check_embedding_model_mismatch(db_path: str) -> None:
        vector the retriever could ever find. The metadata key is a claim; this is
        the measurement.
     """
-    stored_model = await get_metadata(db_path, METADATA_KEY_EMBEDDING_MODEL)
+    stored_model = await get_metadata(
+        db_path, METADATA_KEY_EMBEDDING_MODEL, db_key=db_key
+    )
     current_model = settings.embedding_model
     if stored_model is None:
-        await set_metadata(db_path, METADATA_KEY_EMBEDDING_MODEL, current_model)
+        await set_metadata(
+            db_path, METADATA_KEY_EMBEDDING_MODEL, current_model, db_key=db_key
+        )
         logger.info("Seeded metadata with embedding_model=%s", current_model)
     elif stored_model != current_model:
         logger.warning(
@@ -95,7 +101,7 @@ async def _check_embedding_model_mismatch(db_path: str) -> None:
     from assistant.backend.db.sqlcipher import open_checked_db
 
     try:
-        async with open_checked_db(db_path) as db:
+        async with open_checked_db(db_path, key=db_key) as db:
             frame_labels = await db.execute_fetchall(
                 "SELECT embedding_model, COUNT(*) FROM frame_embeddings "
                 "GROUP BY embedding_model ORDER BY 2 DESC"
@@ -182,19 +188,10 @@ async def lifespan(app: FastAPI):
     db_path = settings.database_path
     # Ensure parent dir exists
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    await init_db(db_path)
 
-    await _check_embedding_model_mismatch(db_path)
-
-    store = MemoryStore(db_path)
-    migrated = await store.migrate_scheduled_tasks_to_slots()
-    if migrated:
-        logger.info("Migrated %d scheduled tasks to slots", migrated)
-    working_memory = WorkingMemory(
-        db_path=db_path,
-        max_size=settings.working_memory_max_size,
-        boost=settings.working_memory_boost,
-    )
+    # Model and search are household-wide: no memory, no owner. They are built
+    # first because both rollouts need them (the legacy brain, and every
+    # per-account brain the registry opens).
     llm_client = OllamaClient(
         base_url=settings.ollama_url,
         chat_model=settings.chat_model,
@@ -216,48 +213,109 @@ async def lifespan(app: FastAPI):
         max_num_ctx=settings.max_num_ctx,
         max_keep_alive=settings.max_keep_alive,
     )
-    retriever = Retriever(
-        store=store,
-        llm_client=llm_client,
-        embedding_model=settings.embedding_model,
-        working_memory=working_memory,
-    )
     search_tool = WebSearchTool(
         base_url=settings.search_base_url,
         enabled=True,
     )
-    orchestrator = Orchestrator(
-        deps=_OrchestratorDeps(
-            store=store,
-            retriever=retriever,
-            llm_client=llm_client,
-            search_tool=search_tool,
-        )
-    )
-
-    _state["store"] = store
-    _state["working_memory"] = working_memory
     _state["llm_client"] = llm_client
-    _state["retriever"] = retriever
-    _state["orchestrator"] = orchestrator
     _state["search_tool"] = search_tool
 
-    # Initialize tool executor with store and embed function for recall tool
+    # With auth on, each request opens its own account's brain (T3). The legacy
+    # shared brain is not opened at all: an agent that still pointed tools at it
+    # would write one member's turn into the old file, which is the exact leak
+    # this ticket closes.
+    registry = None
+    legacy_store = None
+    legacy_orchestrator = None
+    if settings.auth_enabled:
+        from assistant.backend.auth.brains import BrainRegistry
+
+        registry = BrainRegistry(
+            llm_client, search_tool, audit=_check_embedding_model_mismatch
+        )
+        _state["brains"] = registry
+    else:
+        db_path = settings.database_path
+        await init_db(db_path)
+        await _check_embedding_model_mismatch(db_path)
+        store = MemoryStore(db_path)
+        migrated = await store.migrate_scheduled_tasks_to_slots()
+        if migrated:
+            logger.info("Migrated %d scheduled tasks to slots", migrated)
+        working_memory = WorkingMemory(
+            db_path=db_path,
+            max_size=settings.working_memory_max_size,
+            boost=settings.working_memory_boost,
+        )
+        retriever = Retriever(
+            store=store,
+            llm_client=llm_client,
+            embedding_model=settings.embedding_model,
+            working_memory=working_memory,
+        )
+        orchestrator = Orchestrator(
+            deps=_OrchestratorDeps(
+                store=store,
+                retriever=retriever,
+                llm_client=llm_client,
+                search_tool=search_tool,
+            )
+        )
+        _state["store"] = store
+        _state["working_memory"] = working_memory
+        _state["retriever"] = retriever
+        _state["orchestrator"] = orchestrator
+        legacy_store, legacy_orchestrator = store, orchestrator
+
+    scheduler_provider = None
+    if registry is not None:
+        # The scheduler needs a key for every account and no login, so it opens
+        # each brain with the host escrow. A broken escrow disables unattended
+        # runs with a loud log rather than taking the household's login down.
+        try:
+            from assistant.backend.auth.brains import scheduler_brains
+
+            scheduler_provider = scheduler_brains(registry, get_identity_store())
+        except Exception as exc:
+            logger.error(
+                "Per-account scheduler disabled: identity store unavailable: %s", exc
+            )
+    elif legacy_store is not None:
+        async def _legacy_brains():
+            from assistant.backend.scheduler.runner import ScheduledBrain
+
+            brain = ScheduledBrain(
+                label="household",
+                store=legacy_store,
+                orchestrator=legacy_orchestrator,
+                activate=lambda: None,
+            )
+            return [brain]
+
+        scheduler_provider = _legacy_brains
+
+    # Initialize the tool executor. With auth on there is deliberately no
+    # default store: every request binds its account's brain before a tool can
+    # run, and a missing binding must fail loudly rather than write to the old
+    # shared file.
     from assistant.backend.pipeline.tool_executor import init_store
     try:
         init_store(
-            db_path,
-            embed_fn=orchestrator.embed_fn(),
-            embedding_model=orchestrator.llm_client.embedding_model,
+            None if settings.auth_enabled else db_path,
+            embed_fn=llm_client.embed_one,
+            embedding_model=llm_client.embedding_model,
             search_tool=search_tool,
-            orchestrator=orchestrator,
+            orchestrator=legacy_orchestrator,
         )
-        logger.info("Tool executor initialized successfully")
+        logger.info(
+            "Tool executor initialized (%s)",
+            "per-account brains" if settings.auth_enabled else "the shared brain",
+        )
     except Exception as e:
         logger.error("Failed to initialize tool executor: %s", e, exc_info=True)
 
     scheduler_task = None
-    if settings.scheduler_enabled:
+    if settings.scheduler_enabled and scheduler_provider is not None:
         import signal
 
         from assistant.backend.scheduler.runner import _signal_handler
@@ -270,13 +328,14 @@ async def lifespan(app: FastAPI):
 
         from assistant.backend.scheduler.runner import start_scheduler
 
-        scheduler_task = asyncio.create_task(start_scheduler(store, orchestrator))
+        scheduler_task = asyncio.create_task(start_scheduler(scheduler_provider))
         logger.info("Scheduler background task started")
 
     logger.info(
-        "Assistant started. DB: %s, Ollama: %s, Search: enabled",
+        "Assistant started. DB: %s, Ollama: %s, Search: enabled, auth: %s",
         db_path,
         settings.ollama_url,
+        "on (per-account brains)" if settings.auth_enabled else "off (shared brain)",
     )
 
     yield
@@ -293,7 +352,10 @@ async def lifespan(app: FastAPI):
     await search_tool.close()
     # Before the loop that owns them goes away, or the pooled connections'
     # worker threads would hold up interpreter shutdown.
-    await store.close()
+    if registry is not None:
+        await registry.close_all()
+    elif legacy_store is not None:
+        await legacy_store.close()
     _state.clear()
 
 
@@ -338,12 +400,58 @@ def _spa_response() -> Response:
     )
 
 
-def get_store() -> MemoryStore:
-    return _state["store"]
+async def request_brain(request: Request):
+    """The signed-in account's brain, or None when auth is off (the open rollout).
+
+    The account comes from the session cookie, never from a query parameter, and
+    the brain is opened with that account's data key. Opening it also binds the
+    tool executor and the file sandbox to it for this request's task, so a tool
+    call in the same turn reads and writes the same brain the route did.
+    """
+    from assistant.backend.auth.brains import UserBrain
+
+    account = current_account(request)
+    if account is None:
+        return None
+    token = _session_token(request)
+    key = session_data_key(token)
+    if not key:
+        # The session row can outlive the process (remember-me), but the
+        # unwrapped data key is deliberately memory-only. A restart therefore
+        # asks for the password again rather than pretending the brain is open.
+        raise HTTPException(
+            status_code=401, detail="Your session expired. Sign in again."
+        )
+    registry = _state.get("brains")
+    if registry is None:
+        raise HTTPException(
+            status_code=503, detail="The per-account store is not ready yet."
+        )
+    brain: UserBrain = await registry.get(
+        account.id, key, account.display_name or account.name
+    )
+    brain.activate()
+    return brain
 
 
-def get_orchestrator() -> Orchestrator:
-    return _state["orchestrator"]
+async def get_store(request: Request) -> MemoryStore:
+    brain = await request_brain(request)
+    if brain is not None:
+        return brain.store
+    store = _state.get("store")
+    if store is None:
+        raise HTTPException(status_code=503, detail="No brain is available.")
+    return store
+
+
+async def get_orchestrator(request: Request) -> Orchestrator:
+    brain = await request_brain(request)
+    if brain is not None:
+        return brain.orchestrator
+    orchestrator = _state.get("orchestrator")
+    if orchestrator is None:
+        raise HTTPException(status_code=503, detail="No orchestrator is available.")
+    return orchestrator
 
 
 # Web UI
@@ -525,6 +633,30 @@ async def auth_login(body: LoginRequest, request: Request, response: Response):
         account.id, remember=body.remember
     )
     _session_keys[_token_hash(token)] = data_key
+
+    # Open the brain now, not on the first page load. A DB that cannot open
+    # (wrong key, a file replaced underneath it) is then a clear sign-in error
+    # instead of a logged-in UI whose every read fails. Opening also seeds a
+    # new account's owner row before the SPA asks `/users`.
+    registry = _state.get("brains")
+    if registry is not None:
+        try:
+            await registry.get(
+                account.id, data_key, account.display_name or account.name
+            )
+        except Exception as exc:
+            logger.exception("Could not open the brain for %s", account.name)
+            _session_keys.pop(_token_hash(token), None)
+            get_identity_store().revoke_session(token)
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Your brain could not be opened. The password was correct, so "
+                    "the data file may be damaged or was encrypted with another key. "
+                    "Use the recovery key, or inspect the file before retrying."
+                ),
+            ) from exc
+
     response.set_cookie(
         "session",
         token,
@@ -642,7 +774,7 @@ def _is_map_geojson(path: Path) -> bool:
 
 
 @app.get("/map/files")
-async def list_map_files() -> dict:
+async def list_map_files(_brain=_Depends(request_brain)) -> dict:
     """The sandbox's GeoJSON files — what the page's picker offers.
 
     Recursive, and decided by content: a map is a FeatureCollection wherever it sits and
@@ -671,7 +803,7 @@ async def list_map_files() -> dict:
 
 
 @app.get("/map")
-async def get_map(file: str | None = None) -> dict:
+async def get_map(file: str | None = None, _brain=_Depends(request_brain)) -> dict:
     """The named map as a FeatureCollection, or an empty one when the file is absent.
 
     The page is the only writer; the agent only reads. A file that will not parse is
@@ -829,6 +961,9 @@ _background_turns: set[asyncio.Task] = set()
 # turn_id -> the task running it, so `POST /chat/cancel/{turn_id}` can cancel
 # the work itself (the blocking LLM call and tool loop), not just the UI.
 _turn_tasks: dict[str, asyncio.Task] = {}
+# turn_id -> the account that started it. A signed-in member may poll or stop
+# only their own turn; turn ids are client-supplied, so possession is not proof.
+_turn_owners: dict[str, int] = {}
 
 
 def _prune_turn_progress() -> None:
@@ -841,6 +976,7 @@ def _prune_turn_progress() -> None:
         if v.get("done") or now - v.get("started_at", 0) > 600
     ]:
         _turn_progress.pop(tid, None)
+        _turn_owners.pop(tid, None)
 
 
 async def _process_attached_files(
@@ -982,6 +1118,7 @@ async def chat(
     request: ChatRequest,
     orch: Orchestrator = _Depends(get_orchestrator),
     store: MemoryStore = _Depends(get_store),
+    _account=_Depends(current_account),
 ):
     """Send a message to the assistant. Returns the response with trace info.
 
@@ -996,6 +1133,8 @@ async def chat(
             "started_at": time.time(),
             "done": False,
         }
+        if _account is not None:
+            _turn_owners[turn_id] = _account.id
 
     async def progress(stage: str, detail: str) -> None:
         entry = _turn_progress.get(turn_id)
@@ -1040,6 +1179,8 @@ async def chat(
         entry = _turn_progress.get(turn_id)
         if entry is not None:
             entry["done"] = True
+        if turn_id:
+            _turn_owners.pop(turn_id, None)
 
 
 @app.post("/chat/stream")
@@ -1047,6 +1188,7 @@ async def chat_stream(
     request: ChatRequest,
     orch: Orchestrator = _Depends(get_orchestrator),
     store: MemoryStore = _Depends(get_store),
+    _account=_Depends(current_account),
 ):
     """Send a message to the assistant with streaming response (SSE).
 
@@ -1063,6 +1205,8 @@ async def chat_stream(
             "started_at": time.time(),
             "done": False,
         }
+        if _account is not None:
+            _turn_owners[turn_id] = _account.id
 
     # Stage updates ride the same SSE stream (via merge_sse) so the UI gets
     # live pipeline progress without a separate status request. The queue is
@@ -1141,7 +1285,12 @@ async def chat_stream(
     if turn_id:
         _turn_tasks[turn_id] = turn_task
     turn_task.add_done_callback(_background_turns.discard)
-    turn_task.add_done_callback(lambda _t: _turn_tasks.pop(turn_id, None) if turn_id else None)
+    def _forget_turn(_t) -> None:
+        if turn_id:
+            _turn_tasks.pop(turn_id, None)
+            _turn_owners.pop(turn_id, None)
+
+    turn_task.add_done_callback(_forget_turn)
 
     async def primary_events():
         while True:
@@ -1172,8 +1321,11 @@ async def chat_stream(
 
 
 @app.get("/chat/status/{turn_id}")
-async def chat_status(turn_id: str):
+async def chat_status(turn_id: str, _account=_Depends(current_account)):
     """Live pipeline stage for an in-flight turn (polled by the chat UI)."""
+    if _account is not None and _turn_owners.get(turn_id, _account.id) != _account.id:
+        # Someone else's turn: indistinguishable from an unknown id.
+        raise HTTPException(status_code=404, detail="Unknown turn_id")
     entry = _turn_progress.get(turn_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Unknown turn_id")
@@ -1187,9 +1339,11 @@ async def chat_status(turn_id: str):
 
 
 @app.post("/chat/cancel/{turn_id}")
-async def cancel_turn(turn_id: str):
+async def cancel_turn(turn_id: str, _account=_Depends(current_account)):
     """Stop an in-flight turn: cancel its task, so the blocking LLM call and the
     tool loop really end and no answer is finalized or extracted."""
+    if _account is not None and _turn_owners.get(turn_id, _account.id) != _account.id:
+        raise HTTPException(status_code=404, detail="Unknown turn_id")
     task = _turn_tasks.get(turn_id)
     if task is None or task.done():
         raise HTTPException(status_code=404, detail="Unknown turn_id")
@@ -1205,14 +1359,14 @@ async def cancel_turn(turn_id: str):
 
 
 @app.get("/db/size")
-async def db_size():
+async def db_size(store: MemoryStore = _Depends(get_store)):
     """On-disk size of the main database file.
 
     Only the main file, not the WAL/SHM sidecars and not the backup directory:
     the user asked "how much disk is the brain using", and a sum over files would
     answer a different question. Read-only, additive.
     """
-    path = Path(settings.database_path)
+    path = Path(store.db_path)
     try:
         size = path.stat().st_size
     except FileNotFoundError:
@@ -1792,8 +1946,8 @@ async def db_backup(store: MemoryStore = _Depends(get_store)):
     backup_path = db_path.parent / backup_name
 
     def _copy() -> None:
-        src = connect(str(db_path))
-        dst = connect(str(backup_path))
+        src = connect(str(db_path), key=store.key)
+        dst = connect(str(backup_path), key=store.key)
         try:
             with dst:
                 src.backup(dst)
@@ -1843,8 +1997,8 @@ async def db_restore(backup_filename: str, store: MemoryStore = _Depends(get_sto
     # through SQLite also gets the locking and the encryption context right, and
     # leaves open connections seeing the restored contents immediately.
     def _restore() -> None:
-        src = connect(str(backup_path))
-        dst = connect(str(db_path))
+        src = connect(str(backup_path), key=store.key)
+        dst = connect(str(db_path), key=store.key)
         try:
             with dst:
                 src.backup(dst)

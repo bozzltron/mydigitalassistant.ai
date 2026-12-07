@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { actingUser } from './actingUser'
+import { setAuthUser } from '../state/auth'
 import { debug } from './logger'
 import type {
   AttachedFile,
@@ -216,6 +217,13 @@ export async function api<T>(
     }
   }
 
+  if (response.status === 401) {
+    // The session ended (expired, revoked, or the backend restarted and no
+    // longer holds the unwrapped key). Drop the gate back to sign-in rather
+    // than leaving pages that 401 on every read.
+    setAuthUser(null)
+  }
+
   if (!response.ok) {
     const detail =
       data && typeof data === 'object' && 'detail' in data
@@ -306,6 +314,10 @@ export async function postChatStream(
     credentials: 'include',
     body: JSON.stringify(requestBody),
   })
+
+  if (response.status === 401) {
+    setAuthUser(null)
+  }
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({ detail: 'Unknown error' }))

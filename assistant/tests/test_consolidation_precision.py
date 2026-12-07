@@ -49,6 +49,24 @@ def _names(report):
     return {(m.survivor_name, m.loser_name) for m in report.planned_merges}
 
 
+async def test_a_reserved_frame_sharing_a_url_is_skipped_not_a_crash(tmp_path):
+    """A reserved frame is not a candidate, even when a URL pairs it with one.
+
+    The URL query filters alerts and tombstones but not the reserved-name rule.
+    Indexing the candidate map with a reserved frame's id aborted the whole pass
+    on the live brain ("Memory consolidation failed: 7523"), so no merge ever
+    ran. A reserved frame must be skipped, not a crash.
+    """
+    db_path, store = await _brain(tmp_path)
+    await _frame(store, "user_identity", {"url": "https://example.com/me"})
+    await _frame(store, "some_blog", {"url": "https://example.com/me"})
+
+    report = await run_consolidation(db_path, dry_run=True, embed_fn=_embed)
+
+    assert report.planned_merges == [], _names(report)
+    await store.close()
+
+
 async def test_city_does_not_merge_into_sports_team(tmp_path):
     """`{los, angeles}` is a prefix of `{los, angeles, rams}` — Jaccard 2/3."""
     db_path, store = await _brain(tmp_path)

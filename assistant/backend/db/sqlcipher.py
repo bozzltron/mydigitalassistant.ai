@@ -208,11 +208,17 @@ def connect_plain(database: str | Path, **kwargs: Any) -> Any:
     return _sqlite3_connect(str(database), **kwargs)
 
 
-def connect_encrypted(database: str | Path, **kwargs: Any) -> Any:
-    """Open an encrypted SQLCipher connection using the configured DB_KEY."""
+def connect_encrypted(
+    database: str | Path, *, key: str | None = None, **kwargs: Any
+) -> Any:
+    """Open an encrypted SQLCipher connection.
+
+    `key` defaults to the configured DB_KEY (the shared brain); a per-user brain
+    passes its own data key.
+    """
     from assistant.backend.config import settings
 
-    key = settings.db_key
+    key = key or settings.db_key
     if not key:
         raise ValueError("DB_KEY is not set. Cannot open encrypted database.")
 
@@ -248,11 +254,13 @@ def aiosqlite_connect_plain(database: str | Path, **kwargs: Any) -> Any:
     return aiosqlite.Connection(connector, kwargs.pop("iter_chunk_size", 64))
 
 
-def aiosqlite_connect_encrypted(database: str | Path, **kwargs: Any) -> Any:
-    """Open an async encrypted SQLCipher connection using the configured DB_KEY."""
+def aiosqlite_connect_encrypted(
+    database: str | Path, *, key: str | None = None, **kwargs: Any
+) -> Any:
+    """Open an async encrypted SQLCipher connection (per-user `key` or DB_KEY)."""
     from assistant.backend.config import settings
 
-    key = settings.db_key
+    key = key or settings.db_key
     if not key:
         raise ValueError("DB_KEY is not set. Cannot open encrypted database.")
 
@@ -272,18 +280,20 @@ def aiosqlite_connect(
     database: str | Path,
     *,
     encrypted: bool | None = None,
+    key: str | None = None,
     **kwargs: Any,
 ) -> Any:
     """Open an async SQLite connection.
 
-    ``encrypted`` defaults to ``True`` when ``DB_KEY`` is set.
+    ``encrypted`` defaults to ``True`` when ``DB_KEY`` is set. ``key`` opens a
+    per-user brain with its own data key instead of the shared DB_KEY.
     """
     if encrypted is None:
         encrypted = _encryption_requested()
 
     _ensure_encryption_matches(database, encrypted=encrypted)
     if encrypted:
-        return aiosqlite_connect_encrypted(database, **kwargs)
+        return aiosqlite_connect_encrypted(database, key=key, **kwargs)
     return aiosqlite_connect_plain(database, **kwargs)
 
 
@@ -316,6 +326,7 @@ async def aiosqlite_connect_checked(
     database: str | Path,
     *,
     encrypted: bool | None = None,
+    key: str | None = None,
     attempts: int = 3,
     base_delay: float = 0.05,
     **kwargs: Any,
@@ -330,7 +341,7 @@ async def aiosqlite_connect_checked(
     """
     last_exc: BaseException | None = None
     for attempt in range(attempts):
-        db = await aiosqlite_connect(database, encrypted=encrypted, **kwargs)
+        db = await aiosqlite_connect(database, encrypted=encrypted, key=key, **kwargs)
         try:
             # Forces the key derivation and the page-1 read.
             await db.execute_fetchall("SELECT count(*) FROM sqlite_master")
@@ -362,6 +373,7 @@ async def open_checked_db(
     database: str | Path,
     *,
     encrypted: bool | None = None,
+    key: str | None = None,
     **kwargs: Any,
 ) -> AsyncGenerator[Any, None]:
     """``aiosqlite_connect_checked`` as an async context manager that closes on exit.
@@ -369,7 +381,9 @@ async def open_checked_db(
     For the many call sites that used ``async with aiosqlite_connect(...)`` and
     want the transient-I/O retry without managing the connection themselves.
     """
-    db = await aiosqlite_connect_checked(database, encrypted=encrypted, **kwargs)
+    db = await aiosqlite_connect_checked(
+        database, encrypted=encrypted, key=key, **kwargs
+    )
     try:
         yield db
     finally:

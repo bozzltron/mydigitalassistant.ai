@@ -186,8 +186,10 @@ def _parse_iso_ts(value: str | None) -> datetime | None:
 
 
 class MemoryStore:
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, key: str | None = None):
         self.db_path = db_path
+        # A per-user brain passes its data key; None uses the shared DB_KEY.
+        self.key = key
         # Idle warm connections, and the event loop they belong to. A connection
         # is only usable by the loop that opened it. The list object is never
         # rebound, so the finalizer below always watches the live one.
@@ -204,7 +206,7 @@ class MemoryStore:
         # Validated open (see aiosqlite_connect_checked): the first read on a
         # fresh encrypted connection derives the key from page 1, which can
         # transiently fail under a concurrent WAL checkpoint.
-        db = await aiosqlite_connect_checked(self.db_path)
+        db = await aiosqlite_connect_checked(self.db_path, key=self.key)
         _live_conns.add(db)
         await db.execute("PRAGMA foreign_keys = ON")
         # Housekeeping (consolidation/GC) shares this file with live chat;

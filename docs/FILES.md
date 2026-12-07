@@ -337,7 +337,9 @@ only place a value appears, and it is a count, not the file.
   phones home breaks the no-telemetry rule even when the file is otherwise
   harmless. **Do not render agent-authored HTML with `innerHTML`**, even
   sanitized: DOMPurify is a tag allowlist that is bypassed periodically, and the
-  blast radius here is the whole brain — there is no auth in front of the API.
+  blast radius here is the whole brain — with `AUTH_ENABLED=false` there is no
+  auth in front of the API, and with it on the API is still reachable by the
+  signed-in member.
 - Deleting goes through a confirmation modal — the row button opens it, the
   modal's confirm calls `DELETE /files/{frame_id}`.
 
@@ -345,6 +347,11 @@ only place a value appears, and it is a count, not the file.
 
 - All ops route through `pipeline/filesystem.py`: `SANDBOX_ROOT = /app/data`,
   path-traversal and symlink-escape checks, `sandbox_max_glob_results`.
+- **The root is per account (P4).** The first account (id 1) keeps
+  `/app/data`, because the migrated brain's file frames reference paths that
+  already exist there; every other account gets `/app/data/users/<id>`. The root
+  is bound for the duration of a request/turn (and a scheduled run), so two
+  members in flight cannot see each other's files. See `IDENTITY.md`.
 - **No file-size limits.** Upload, read, and write are uncapped: this is a local,
   disk-backed project, so the user's disk is the limit. The deleted
   `sandbox_max_file_size` / `sandbox_max_read_size` knobs are gone, as is

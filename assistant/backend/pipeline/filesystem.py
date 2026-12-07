@@ -7,12 +7,25 @@ All file operations go through this module to ensure:
 - Atomic writes (temp file + rename)
 """
 
+from contextvars import ContextVar
 from pathlib import Path
 
 from assistant.backend.config import settings
 
 # Sandbox root - all paths resolved relative to this
 SANDBOX_ROOT = Path("/app/data").resolve()
+
+# P4: each household member's files live under their own root. The first
+# account keeps SANDBOX_ROOT itself, because the migrated brain's file frames
+# reference paths at the root that already exist there. The root is set from
+# the account's brain for the duration of a request or a scheduled run, so two
+# accounts in flight cannot see each other's files.
+_active_root: ContextVar[Path | None] = ContextVar("sandbox_root", default=None)
+
+
+def set_active_root(root: Path | None) -> None:
+    """Scope file operations to one account's sandbox (None restores the default)."""
+    _active_root.set(root)
 
 # No file-size limits. This is a local, disk-backed project: the user's disk is
 # the limit and the user limits themselves. A cap here was never a safety control
@@ -55,11 +68,12 @@ def resolve_sandbox_path(relative_path: str) -> Path:
 
     # Normalize: collapse .. and . but don't resolve symlinks yet
     # We want to check the logical path before following symlinks
-    requested = (SANDBOX_ROOT / relative_path).resolve()
+    root = get_sandbox_root()
+    requested = (root / relative_path).resolve()
 
     # Verify the resolved path is within sandbox
     try:
-        requested.relative_to(SANDBOX_ROOT)
+        requested.relative_to(root)
     except ValueError as e:
         raise PathTraversalError(f"Path '{relative_path}' escapes sandbox") from e
 
@@ -83,7 +97,7 @@ def validate_path_safety(path: Path) -> None:
     if path.is_symlink():
         try:
             target = path.resolve()
-            target.relative_to(SANDBOX_ROOT)
+            target.relative_to(get_sandbox_root())
         except ValueError as e:
             raise SymlinkEscapeError("Symlink points outside sandbox") from e
 
@@ -111,13 +125,14 @@ def list_sandbox_files(pattern: str = "**/*") -> list[dict]:
         # If we can't parse pattern safely, default to listing root
         pattern = "**/*"
 
-    matches = list(SANDBOX_ROOT.glob(pattern))
+    root = get_sandbox_root()
+    matches = list(root.glob(pattern))
     files = []
 
     for m in matches[:MAX_GLOB_RESULTS]:
         if m.is_file():
             try:
-                rel = m.relative_to(SANDBOX_ROOT)
+                rel = m.relative_to(root)
                 files.append({
                     "path": str(rel),
                     "size": m.stat().st_size,
@@ -274,5 +289,5 @@ def rename_sandbox_file(relative_path: str, new_name: str) -> tuple[Path, Path]:
 
 
 def get_sandbox_root() -> Path:
-    """Return the sandbox root path (for testing/inspection)."""
-    return SANDBOX_ROOT
+    """The sandbox root for the current account (for testing/inspection)."""
+    return _active_root.get() or SANDBOX_ROOT

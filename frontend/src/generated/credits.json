@@ -153,6 +153,12 @@
       "url": "https://pypi.org/project/aiosqlite/"
     },
     {
+      "name": "argon2-cffi",
+      "version": ">=23.1",
+      "license": "MIT",
+      "url": "https://pypi.org/project/argon2-cffi/"
+    },
+    {
       "name": "cryptography",
       "version": ">=42.0",
       "license": "Apache-2.0 OR BSD-3-Clause",

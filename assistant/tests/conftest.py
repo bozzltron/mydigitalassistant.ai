@@ -14,6 +14,20 @@ from assistant.backend.pipeline.llm_client import ChatResponse, EmbeddingRespons
 from assistant.backend.pipeline.search import WebSearchTool
 
 
+@pytest.fixture(autouse=True)
+def _auth_off_by_default(monkeypatch):
+    """Run the suite in the open rollout, whatever the host `.env` says.
+
+    `AUTH_ENABLED=true` in the developer's `.env` is loaded by Settings, and a
+    test suite that gates every route on a session because of a host setting is
+    not testing this repository. The auth tests turn it on explicitly with their
+    own `monkeypatch.setattr`, which overrides this for the duration of the test.
+    """
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", False)
+
+
 class SignedInClient:
     """A `TestClient` acting as one household account.
 

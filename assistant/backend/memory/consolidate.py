@@ -185,7 +185,7 @@ def _pick_survivor(cluster: list[dict]) -> dict:
     )[0]
 
 
-async def strengthen_from_episodes(db_path: str) -> int:
+async def strengthen_from_episodes(db_path: str, db_key: str | None = None) -> int:
     """Strengthen existing associations whose frames co-occur in episodes.
 
     Makes the AGENTS.md promise ("association confidence increases with
@@ -205,14 +205,14 @@ async def strengthen_from_episodes(db_path: str) -> int:
 
     from assistant.backend.memory.confidence import bump_confidence
 
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         cursor_row = await db.execute_fetchall(
             "SELECT value FROM metadata WHERE key = 'last_strengthened_episode_id'"
         )
     last_id = int(cursor_row[0][0]) if cursor_row and cursor_row[0][0] else 0
 
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         rows = await db.execute_fetchall(
             "SELECT id, frame_ids FROM episodes WHERE id > ? "
@@ -236,7 +236,7 @@ async def strengthen_from_episodes(db_path: str) -> int:
                 pair_counts[(a, b)] = pair_counts.get((a, b), 0) + 1
 
     strengthened = 0
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         await db.execute("BEGIN")
         for (a, b), _count in pair_counts.items():
@@ -270,6 +270,7 @@ async def run_consolidation(
     dry_run: bool = False,
     embed_fn=None,
     max_merges: int | None = None,
+    db_key: str | None = None,
 ) -> ConsolidationReport:
     """Merge duplicate frames and strengthen episode-backed associations.
 
@@ -293,12 +294,14 @@ async def run_consolidation(
     from assistant.backend.memory.store import MemoryStore
 
     report = ConsolidationReport()
-    store = MemoryStore(db_path)
+    store = MemoryStore(db_path, key=db_key)
 
     if not dry_run:
-        report.associations_strengthened = await strengthen_from_episodes(db_path)
+        report.associations_strengthened = await strengthen_from_episodes(
+            db_path, db_key=db_key
+        )
 
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         # Alert frames are excluded outright. Merge-on-similarity is right for
         # entities -- two names for one thing should become one frame -- and clearly
@@ -363,7 +366,7 @@ async def run_consolidation(
     # their release all share a title, and it merged 9 distinct pairs on the
     # live brain (`jurassic_park`/`jurassic_park_1`, `why_not`/`single_release`).
     # A URL addresses one document; a title names a work that can have parts.
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         ident_rows = await db.execute_fetchall(
             """
@@ -383,7 +386,15 @@ async def run_consolidation(
             (ALERT_FRAME_TYPE, ALERT_FRAME_TYPE),
         )
     for id_a, id_b in ident_rows:
-        fa, fb = by_id[id_a], by_id[id_b]
+        # The query filters alerts and tombstones but not the *candidate* rules
+        # (reserved names/prefixes are Python predicates). A reserved frame can
+        # share a URL with an ordinary one, and indexing `by_id` on it raised
+        # `KeyError: <frame id>` — which aborted the whole pass on the live brain
+        # ("Memory consolidation failed: 7523"). Skip anything the plan would not
+        # consider instead of trusting the SQL to have done it.
+        fa, fb = by_id.get(id_a), by_id.get(id_b)
+        if fa is None or fb is None:
+            continue
         if _types_compatible(fa["type"], fb["type"]):
             uf.union(id_a, id_b)
 
@@ -548,7 +559,9 @@ async def run_consolidation(
 
     for merge in report.planned_merges:
         try:
-            counts = await _apply_merge(store, db_path, merge, embed_fn=embed_fn)
+            counts = await _apply_merge(
+                store, db_path, merge, embed_fn=embed_fn, db_key=db_key
+            )
             report.applied_merges += 1
             report.slots_moved += counts["slots_moved"]
             report.edges_redirected += counts["edges_redirected"]
@@ -566,10 +579,10 @@ async def run_consolidation(
 
 
 async def _apply_merge(
-    store, db_path: str, merge: PlannedMerge, embed_fn=None
+    store, db_path: str, merge: PlannedMerge, embed_fn=None, db_key: str | None = None
 ) -> None:
     """Move slots/edges from loser to survivor, record alias, tombstone loser."""
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         # 1. Slots: copy each loser slot onto the survivor through upsert_slot
         #    so confidence bumping, belief revision, conflicts and slot_history
@@ -658,7 +671,7 @@ async def _apply_merge(
         await store.record_frame_alias(loser_norm, merge.survivor_id)
         aliases += 1
 
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA busy_timeout = 15000")
         await db.execute(
             "UPDATE frames SET deleted_at = datetime('now') WHERE id = ?",

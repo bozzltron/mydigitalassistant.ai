@@ -544,14 +544,14 @@ async def _migrate_drop_alerts_table(db) -> None:
         logger.info("Migration: alerts table dropped (alerts are frames of type 'alert')")
 
 
-async def init_db(db_path: str) -> None:
+async def init_db(db_path: str, db_key: str | None = None) -> None:
     """Open connection, apply schema, enable foreign keys + WAL, load sqlite-vec.
 
     Uses the same connection type as MemoryStore: encrypted when DB_KEY is set,
     plain otherwise. This ensures the file format matches how the app will open
     it later.
     """
-    async with open_checked_db(db_path) as db:
+    async with open_checked_db(db_path, key=db_key) as db:
         await db.execute("PRAGMA foreign_keys = ON")
         await db.execute("PRAGMA journal_mode = WAL")
 
