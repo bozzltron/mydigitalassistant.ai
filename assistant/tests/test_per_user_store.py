@@ -98,6 +98,57 @@ def test_the_session_selects_that_accounts_brain(env):
         assert size.json()["path"].endswith(f"user-{env['b'].id}.db")
 
 
+def test_the_session_cookie_name_is_per_environment(env, monkeypatch):
+    """Dev and prod are both https://localhost; cookies are scoped by host.
+
+    With one name, signing in to :8443 overwrites the cookie :8444 depends on
+    (and vice versa), so clicking through both environments looks like being
+    logged out constantly. Each environment must name its own cookie.
+    """
+    monkeypatch.setattr(settings, "session_cookie_name", "session_dev")
+    with TestClient(main_mod.app) as client:
+        _login(client, "alice", "alice-password")
+        assert client.cookies.get("session_dev")
+        assert client.cookies.get("session") is None
+        # The data route reads the same named cookie: a live session, not a 401.
+        assert client.get("/db/size").status_code == 200
+
+
+def test_a_live_session_survives_a_backend_restart(env):
+    """Remember-me outlives the process: a valid session recovers its key.
+
+    The unwrapped key is memory-only, so a rebuild/restart empties the cache.
+    The session row and cookie survive; the host escrow (which already opens
+    this brain for unattended runs) recovers the key for that same account.
+    """
+    with TestClient(main_mod.app) as client:
+        _login(client, "alice", "alice-password")
+        assert client.get("/db/size").status_code == 200
+
+        # A restart: the in-memory key cache is gone, the cookie is not.
+        main_mod._session_keys.clear()
+
+        again = client.get("/db/size")
+        assert again.status_code == 200
+        assert again.json()["path"].endswith(f"user-{env['a'].id}.db")
+        # The recovered key is cached again for the rest of the session.
+        assert main_mod.session_data_key(client.cookies.get("session"))
+
+
+def test_without_the_escrow_a_restart_asks_for_the_password(env, monkeypatch):
+    """No escrow means no recovery: a 401, never an unopened brain served."""
+    with TestClient(main_mod.app) as client:
+        _login(client, "alice", "alice-password")
+        assert client.get("/db/size").status_code == 200
+
+        main_mod._session_keys.clear()
+        monkeypatch.setattr(
+            env["identity"], "data_key_for_scheduler", lambda name: None
+        )
+
+        assert client.get("/db/size").status_code == 401
+
+
 def test_one_members_memory_is_invisible_to_another(env):
     """A row written by alice is not in bob's brain, through the same API."""
     with TestClient(main_mod.app) as client:

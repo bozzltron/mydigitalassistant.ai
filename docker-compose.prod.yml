@@ -26,6 +26,7 @@ services:
     environment:
       # The brain lives in its own volume mounted at /app/brain (see volumes).
       - DATABASE_PATH=/app/brain/assistant.db
+      - SESSION_COOKIE_NAME=session_prod
       - DB_KEY=${DB_KEY}
       - OLLAMA_URL=http://host.docker.internal:11434
       - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-600}

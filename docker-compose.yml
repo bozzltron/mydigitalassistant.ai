@@ -29,6 +29,10 @@ services:
     environment:
       # The brain lives in its own volume mounted at /app/brain (see volumes).
       - DATABASE_PATH=/app/brain/assistant.dev.db
+      # Dev and prod are both https://localhost (ports differ, cookies do not),
+      # so a shared cookie name would make signing in to one sign you out of
+      # the other. Each environment gets its own.
+      - SESSION_COOKIE_NAME=session_dev
       - DB_KEY=${DB_KEY}
       - OLLAMA_URL=http://host.docker.internal:11434
       - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-600}

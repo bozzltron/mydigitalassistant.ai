@@ -32,10 +32,13 @@ backend process for the session. A password change or recovery reset **re-wraps 
 same data key**, so the brain is not re-encrypted and no memory is lost. There is no
 other copy: without the password or the recovery key, the brain cannot be opened.
 
-Because the unwrapped key is memory-only, a backend restart ends every open session's
-access. The session row may still be valid (`remember me` lasts 30 days), but the
-first data request is a `401` and the UI asks for the password again. That is a
-deliberate consequence of not keeping plaintext keys on disk.
+The unwrapped key is cached in memory only; no plaintext key is written to disk. A
+backend restart empties that cache, but a **live session recovers its key through the
+host escrow** — the same key the scheduler uses for unattended runs — because the
+session row is the proof of sign-in and the escrow is only the recovery path. So
+`remember me` really lasts its 30 days across rebuilds and restarts. A session that
+expires, is revoked, or is logged out has no row to recover from, and a restart with
+the escrow file missing asks for the password again.
 
 ## Sign-in and sessions
 
@@ -43,7 +46,13 @@ deliberate consequence of not keeping plaintext keys on disk.
   server-side session (token stored hashed, raw token in an HttpOnly `SameSite=Lax`
   cookie), and rate-limits repeated failures.
 - Sessions idle-expire after **1 hour**; `remember me` caps a session at **30 days**.
+  A live session also survives a backend restart: it recovers its data key from the
+  host escrow (below).
 - `POST /auth/logout` revokes the session and drops the cached key.
+- Dev and prod both serve `https://localhost` (ports 8443/8444). Cookies are
+  scoped by host, not port, so each environment sets `SESSION_COOKIE_NAME`
+  (`session_dev` / `session_prod`); otherwise logging in to one signs you out
+  of the other.
 - `POST /auth/recover` resets the password with the recovery key.
 
 With `AUTH_ENABLED=true`, every data route requires a session. `/auth/*`, `/health`,

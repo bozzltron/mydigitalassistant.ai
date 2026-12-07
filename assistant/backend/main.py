@@ -416,9 +416,17 @@ async def request_brain(request: Request):
     token = _session_token(request)
     key = session_data_key(token)
     if not key:
-        # The session row can outlive the process (remember-me), but the
-        # unwrapped data key is deliberately memory-only. A restart therefore
-        # asks for the password again rather than pretending the brain is open.
+        # The session row outlives the process (remember-me is 30 days), but the
+        # unwrapped key is held in memory only. A restart therefore used to end
+        # every live session at its first data request. The host escrow already
+        # unwraps this account's key for unattended runs, so a *valid* session
+        # may use it too: the session is the proof of sign-in, the escrow is
+        # only how the key is recovered. Without the escrow, ask for the
+        # password again rather than pretending the brain is open.
+        key = get_identity_store().data_key_for_scheduler(account.name)
+        if key and token:
+            _session_keys[_token_hash(token)] = key
+    if not key:
         raise HTTPException(
             status_code=401, detail="Your session expired. Sign in again."
         )
@@ -567,7 +575,7 @@ def _token_hash(token: str) -> str:
 
 
 def _session_token(request: Request) -> str | None:
-    return request.cookies.get("session")
+    return request.cookies.get(settings.session_cookie_name)
 
 
 def session_data_key(token: str | None) -> str | None:
@@ -658,7 +666,7 @@ async def auth_login(body: LoginRequest, request: Request, response: Response):
             ) from exc
 
     response.set_cookie(
-        "session",
+        settings.session_cookie_name,
         token,
         max_age=max_age,
         httponly=True,
@@ -687,7 +695,7 @@ async def auth_logout(request: Request, response: Response):
     if token:
         get_identity_store().revoke_session(token)
         _session_keys.pop(_token_hash(token), None)
-    response.delete_cookie("session", path="/")
+    response.delete_cookie(settings.session_cookie_name, path="/")
     return {"status": "ok"}
 
 

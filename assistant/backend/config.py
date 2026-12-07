@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     # requires a session. Turn it on only after an admin exists; the CLI
     # (`scripts/auth_admin.py`) is the break-glass if a login breaks.
     auth_enabled: bool = False
+    # The session cookie's name. Dev and prod both serve https://localhost (on
+    # different ports), and browsers ignore ports when scoping cookies, so a
+    # shared name makes each environment overwrite the other's session on every
+    # login. Each environment sets its own name.
+    session_cookie_name: str = "session"
 
     # Web search settings (always enabled - core requirement)
     search_base_url: str = "http://127.0.0.1:8080"    # SearXNG default
