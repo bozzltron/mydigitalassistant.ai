@@ -632,7 +632,15 @@ async def auth_login(body: LoginRequest, request: Request, response: Response):
         raise HTTPException(
             status_code=429, detail="Too many attempts. Wait a few minutes."
         )
-    auth = get_identity_store().authenticate(body.name, body.password)
+    from assistant.backend.auth.identity import AccountDisabledError
+
+    try:
+        auth = get_identity_store().authenticate(body.name, body.password)
+    except AccountDisabledError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="This account is not active. Ask an admin to re-enable or restore it.",
+        ) from exc
     if auth is None:
         _record_attempt(body.name.strip())
         raise HTTPException(status_code=401, detail="Wrong name or password.")

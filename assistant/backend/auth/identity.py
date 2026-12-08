@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS users (
     -- login. A DB file stolen without this key file stays unreadable.
     wrapped_key_scheduler TEXT,
     scheduler_nonce TEXT,
+    -- Set when an admin disables the account; login refuses and T5 revokes
+    -- sessions. `deleted_at` retires an account while keeping its row, and
+    -- therefore the only copies of its wrapped data key: the brain file is
+    -- unreadable without them, so a hard delete is only ever `--purge`.
+    disabled_at TEXT,
+    deleted_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -70,12 +76,21 @@ KEY_PARAMS = {"time_cost": 3, "memory_cost": 65536, "parallelism": 4, "hash_len"
 _PWHASH = PasswordHasher()
 
 
+class AccountDisabledError(ValueError):
+    """Raised by `authenticate` after the password is correct but the account is off.
+
+    Covers both a disabled account and a retired (soft-deleted) one.
+    """
+
+
 @dataclass(frozen=True)
 class Account:
     id: int
     name: str
     display_name: str | None
     role: str
+    disabled_at: str | None = None
+    deleted_at: str | None = None
 
 
 def derive_kek(password: str, salt_hex: str, params: dict) -> bytes:
@@ -134,9 +149,14 @@ class IdentityStore:
         return conn
 
     def _migrate(self) -> None:
-        """Add the scheduler-escrow columns to an identity DB created before them."""
+        """Add columns to an identity DB created before they existed."""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(users)")}
-        for column in ("wrapped_key_scheduler", "scheduler_nonce"):
+        for column in (
+            "wrapped_key_scheduler",
+            "scheduler_nonce",
+            "disabled_at",
+            "deleted_at",
+        ):
             if column not in columns:
                 self._conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
         self._conn.commit()
@@ -228,7 +248,7 @@ class IdentityStore:
         row = self._conn.execute(
             "SELECT id, name, display_name, role, password_hash, password_salt, "
             "password_params, wrapped_key_password, password_nonce, "
-            "wrapped_key_scheduler FROM users WHERE name = ?",
+            "wrapped_key_scheduler, disabled_at, deleted_at FROM users WHERE name = ?",
             (name.strip(),),
         ).fetchone()
         if row is None:
@@ -237,6 +257,10 @@ class IdentityStore:
             _PWHASH.verify(row[4], password)
         except VerifyMismatchError:
             return None
+        # Only someone with the correct password learns that the account is
+        # off; a wrong password is indistinguishable from an unknown name.
+        if row[10] or row[11]:
+            raise AccountDisabledError(f"the account {row[1]!r} is not active")
         kek = derive_kek(password, row[5], json.loads(row[6]))
         try:
             data_key = _unwrap(kek, row[7], row[8])
@@ -252,7 +276,7 @@ class IdentityStore:
                 (wrapped, nonce, row[0]),
             )
             self._conn.commit()
-        return Account(row[0], row[1], row[2], row[3]), data_key.hex()
+        return Account(row[0], row[1], row[2], row[3], row[10], row[11]), data_key.hex()
 
     def data_key_for_scheduler(self, name: str) -> str | None:
         """Unwrap a user's data key with the host scheduler key (unattended runs)."""
@@ -341,11 +365,20 @@ class IdentityStore:
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         row = self._conn.execute(
             "SELECT s.user_id, s.last_seen, s.expires_at, s.remember, u.id, u.name, "
-            "u.display_name, u.role FROM auth_sessions s JOIN users u ON u.id = s.user_id "
+            "u.display_name, u.role, u.disabled_at, u.deleted_at "
+            "FROM auth_sessions s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = ?",
             (token_hash,),
         ).fetchone()
         if row is None:
+            return None
+        if row[8] or row[9]:
+            # Disabling/retiring revokes sessions, so this is a defensive
+            # backstop: a session must never outlive the account's active state.
+            self._conn.execute(
+                "DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,)
+            )
+            self._conn.commit()
             return None
         now = datetime.now(UTC)
         last_seen = datetime.fromisoformat(row[1])
@@ -362,7 +395,7 @@ class IdentityStore:
             (now.isoformat(), token_hash),
         )
         self._conn.commit()
-        return Account(row[4], row[5], row[6], row[7])
+        return Account(row[4], row[5], row[6], row[7], row[8], row[9])
 
     def revoke_session(self, token: str) -> None:
         import hashlib
@@ -377,11 +410,89 @@ class IdentityStore:
         self._conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
         self._conn.commit()
 
-    def list_accounts(self) -> list[Account]:
-        rows = self._conn.execute(
-            "SELECT id, name, display_name, role FROM users ORDER BY id"
-        ).fetchall()
+    def list_accounts(
+        self, include_disabled: bool = False, include_deleted: bool = False
+    ) -> list[Account]:
+        """Accounts, active only by default.
+
+        The scheduler iterates this list, so a disabled or retired member's
+        tasks stop firing. The admin CLI opts into the other states to manage
+        them.
+        """
+        query = "SELECT id, name, display_name, role, disabled_at, deleted_at FROM users"
+        clauses = []
+        if not include_disabled:
+            clauses.append("disabled_at IS NULL")
+        if not include_deleted:
+            clauses.append("deleted_at IS NULL")
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        rows = self._conn.execute(query + " ORDER BY id").fetchall()
         return [Account(*row) for row in rows]
+
+    def get_account(self, name: str) -> Account | None:
+        row = self._conn.execute(
+            "SELECT id, name, display_name, role, disabled_at, deleted_at "
+            "FROM users WHERE name = ?",
+            (name.strip(),),
+        ).fetchone()
+        return Account(*row) if row else None
+
+    def set_disabled(self, name: str, disabled: bool) -> Account:
+        """Turn an account off (or back on). Disabling revokes every session."""
+        account = self.get_account(name)
+        if account is None:
+            raise ValueError(f"no account named {name!r}")
+        from datetime import UTC, datetime
+
+        stamp = datetime.now(UTC).isoformat() if disabled else None
+        self._conn.execute(
+            "UPDATE users SET disabled_at = ? WHERE id = ?", (stamp, account.id)
+        )
+        self._conn.commit()
+        if disabled:
+            self.revoke_user_sessions(account.id)
+        return self.get_account(name)  # type: ignore[return-value]
+
+    def delete_account(self, name: str, purge: bool = False) -> Account:
+        """Retire an account, or remove it outright with `purge`.
+
+        A plain delete keeps the row (and therefore the wrapped data key) so the
+        brain file stays recoverable: deleting the row would leave an encrypted
+        file with no way to unwrap it. `purge` is the irreversible one, and the
+        caller owns the file.
+        """
+        account = self.get_account(name)
+        if account is None:
+            raise ValueError(f"no account named {name!r}")
+        self.revoke_user_sessions(account.id)
+        if purge:
+            # SQLite foreign keys are not enabled on this connection, so the
+            # sessions are deleted explicitly rather than by ON DELETE CASCADE.
+            self._conn.execute("DELETE FROM users WHERE id = ?", (account.id,))
+        else:
+            from datetime import UTC, datetime
+
+            now = datetime.now(UTC).isoformat()
+            self._conn.execute(
+                "UPDATE users SET deleted_at = ?, disabled_at = COALESCE(disabled_at, ?) "
+                "WHERE id = ?",
+                (now, now, account.id),
+            )
+        self._conn.commit()
+        return account
+
+    def restore_account(self, name: str) -> Account:
+        """Undo a plain delete: the account becomes enabled again."""
+        account = self.get_account(name)
+        if account is None:
+            raise ValueError(f"no account named {name!r}")
+        self._conn.execute(
+            "UPDATE users SET deleted_at = NULL, disabled_at = NULL WHERE id = ?",
+            (account.id,),
+        )
+        self._conn.commit()
+        return self.get_account(name)  # type: ignore[return-value]
 
     def _rewrap(
         self, account: Account, data_key_hex: str, new_password: str

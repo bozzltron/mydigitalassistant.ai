@@ -105,6 +105,27 @@ the other API-backed CLI commands are a 401: the CLI client has no cookie. Until
 gains a login step, use the web UI for data operations, and the local scripts
 (`auth_admin.py`, `migrate_brain.py`) plus `assistant db …` for administration.
 
+## Account lifecycle
+
+`scripts/auth_admin.py` is the admin surface (there is no UI for it yet):
+
+| Command | Effect |
+|---|---|
+| `disable --name N` | refuses login (403), revokes every session, stops the scheduler for that account. The brain and key are untouched. |
+| `enable --name N` | allows login again. |
+| `delete --name N` | **retires** the account: revokes sessions, hides it from login and the scheduler, keeps the identity row and the brain file. `restore` undoes it. |
+| `restore --name N` | clears the retirement/disable flags; the member can sign in again. |
+| `delete --name N --purge` | removes the identity row **and** `brain/user-<id>.db`. Irreversible. |
+
+A plain delete is deliberately not a hard delete. The identity row holds the only
+wrapped copies of the data key, so deleting the row would leave an encrypted file
+that nothing can unwrap. Retiring the row is what makes "keep the encrypted brain"
+mean something. `--purge` is the explicit irreversible path.
+
+Disabling or retiring an account does **not** delete its sandbox files or its
+scheduler backups; those are separate on-disk artifacts. Purging the brain removes
+`user-<id>.db` and its WAL sidecars only.
+
 ## What is not isolated
 
 - The model (Ollama), search (SearXNG/Brave), the scheduler key and the backup

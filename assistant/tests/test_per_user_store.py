@@ -376,3 +376,25 @@ async def test_one_unopenable_brain_does_not_stop_the_others(env):
     brains = await scheduler_brains(_Registry(), env["identity"])()
 
     assert [b.label for b in brains] == ["bob"]
+
+
+def test_a_disabled_account_is_refused_at_login(env):
+    """Disabling is an auth decision: 403, not a wrong-password 401."""
+    env["identity"].set_disabled("alice", True)
+    with TestClient(main_mod.app) as client:
+        r = client.post(
+            "/auth/login", json={"name": "alice", "password": "alice-password"}
+        )
+        assert r.status_code == 403
+        assert "not active" in r.json()["detail"].lower()
+
+
+def test_disabling_ends_a_live_session(env):
+    """A session open when the account is disabled stops working immediately."""
+    with TestClient(main_mod.app) as client:
+        _login(client, "alice", "alice-password")
+        assert client.get("/db/size").status_code == 200
+
+        env["identity"].set_disabled("alice", True)
+
+        assert client.get("/db/size").status_code == 401
