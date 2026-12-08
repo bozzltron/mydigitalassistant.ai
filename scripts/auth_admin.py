@@ -232,9 +232,10 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return 1
 
+        suffixes = ("", "-wal", "-shm")
         staged: list[tuple[Path, Path]] = []
         try:
-            for suffix in ("", "-wal", "-shm"):
+            for suffix in suffixes:
                 src = Path(f"{path}{suffix}")
                 if src.exists():
                     dst = Path(f"{path}{suffix}.purging")
@@ -251,11 +252,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Purge aborted: {exc}", file=sys.stderr)
             return 1
 
-        for _src, dst in staged:
+        # Remove what we staged *and* any `.purging` residue from an earlier
+        # purge that died between the rename and the row delete. That residue is
+        # unreadable (its key row is gone), but it should not accumulate when the
+        # operator retries the command.
+        for suffix in suffixes:
+            leftover = Path(f"{path}{suffix}.purging")
             try:
-                dst.unlink()
+                leftover.unlink(missing_ok=True)
             except OSError as exc:
-                print(f"warning: could not remove {dst.name}: {exc}", file=sys.stderr)
+                print(f"warning: could not remove {leftover.name}: {exc}", file=sys.stderr)
         print(f"Purged {account.name!r} and {path.name}.")
         _warn_last_admin(store)
         return 0

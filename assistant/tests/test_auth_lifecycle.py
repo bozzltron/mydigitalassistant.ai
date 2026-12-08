@@ -221,6 +221,33 @@ def test_the_cli_keeps_the_brain_unless_purged(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("user-*.db.purging")), "no purge leftovers"
 
 
+def test_a_retried_purge_sweeps_an_orphaned_purging_file(tmp_path, monkeypatch):
+    """A purge that died between the rename and the row delete leaves residue.
+
+    The file is unreadable (the key row is gone), but a retry must not leave it
+    behind forever.
+    """
+    monkeypatch.setattr(settings, "identity_key", "cli-identity-key")
+    monkeypatch.setattr(settings, "identity_db_path", str(tmp_path / "identity.db"))
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "assistant.db"))
+    monkeypatch.setattr(settings, "scheduler_key_file", str(tmp_path / "scheduler.key"))
+
+    from scripts.auth_admin import main as admin_main
+
+    store = IdentityStore(
+        tmp_path / "identity.db", "cli-identity-key", scheduler_key=b"k" * 32
+    )
+    alice, _, _ = store.create_account("alice", "alice-password")
+    path = brain_path(alice.id)
+    orphan = path.with_name(path.name + ".purging")
+    orphan.write_bytes(b"orphaned-ciphertext")
+
+    assert admin_main(["delete", "--name", "alice", "--purge"]) == 0
+
+    assert store.get_account("alice") is None
+    assert not orphan.exists(), "the retry must sweep the orphan"
+
+
 def _cli_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "identity_key", "cli-identity-key")
     monkeypatch.setattr(settings, "identity_db_path", str(tmp_path / "identity.db"))
