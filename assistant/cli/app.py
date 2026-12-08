@@ -43,8 +43,14 @@ def _load_sessions() -> dict[str, dict[str, str]]:
 
 def _save_sessions(data: dict[str, dict[str, str]]) -> None:
     path = _session_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as exc:
+        raise RuntimeError(
+            f"cannot write the session file at {path} ({exc}); set "
+            "ASSISTANT_SESSION_FILE to a writable path"
+        ) from exc
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
 
@@ -75,7 +81,13 @@ class BackendClient:
         r.raise_for_status()
         sessions = _load_sessions()
         sessions[self.base_url] = {c.name: c.value for c in r.cookies.jar}
-        _save_sessions(sessions)
+        try:
+            _save_sessions(sessions)
+        except RuntimeError:
+            # Do not leave a live server-side session behind for a cookie the
+            # CLI could not persist.
+            self.client.post("/auth/logout")
+            raise
         return r.json()
 
     def logout(self) -> None:

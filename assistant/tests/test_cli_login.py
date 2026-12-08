@@ -96,3 +96,28 @@ def test_logout_revokes_and_forgets_the_cookie(tmp_path, monkeypatch):
     assert seen == ["/auth/logout"]
     assert json.loads((tmp_path / "sessions.json").read_text()) == {}
     assert client.client.cookies.get("session_dev") is None
+
+
+def test_an_unwritable_session_file_fails_clearly_and_revokes(tmp_path, monkeypatch):
+    """A login that cannot persist its cookie must not leave a server session."""
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("x")
+    monkeypatch.setenv("ASSISTANT_SESSION_FILE", str(blocker / "sessions.json"))
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/auth/login":
+            return httpx.Response(
+                200,
+                json={"user": {"name": "alice"}},
+                headers=[("set-cookie", "session_dev=token-123; Path=/")],
+            )
+        return httpx.Response(200, json={"status": "ok"})
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="ASSISTANT_SESSION_FILE"):
+        _client(handler).login("alice", "alice-password")
+
+    assert paths == ["/auth/login", "/auth/logout"]

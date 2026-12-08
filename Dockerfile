@@ -78,7 +78,7 @@ COPY --chown=assistant:assistant assistant/ /app/assistant/
 # so a locked-out household can recover without the dev tree.
 COPY --chown=assistant:assistant scripts/ /app/scripts/
 
-RUN mkdir -p /app/data /app/.cache/whisper /home/assistant && chown -R assistant:assistant /app
+RUN mkdir -p /app/data /app/.cache/whisper /home/assistant && chown -R assistant:assistant /app /home/assistant
 
 USER assistant
 
