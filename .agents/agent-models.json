@@ -7,12 +7,12 @@
       "local": null
     },
     "design-guardian": {
-      "cloud": "opencode-go/gemini-4-argon",
+      "cloud": "opencode-go/claude-haiku-5-5",
       "free": "opencode/flint-40b-free",
       "local": null
     },
     "doc-gardener": {
-      "cloud": "opencode-go/glm-5.3",
+      "cloud": "opencode-go/glm-5.3-flash",
       "free": "opencode/glm-5.3-flash-free",
       "local": null
     },
@@ -22,22 +22,22 @@
       "local": null
     },
     "memory-architect": {
-      "cloud": "opencode-go/kimi-k3.1-pro",
+      "cloud": "opencode-go/mimo-v2.6-pro",
       "free": "opencode/nemotron-3.5-super-vl-free",
       "local": null
     },
     "planner": {
-      "cloud": "opencode-go/qwen3.8-max",
+      "cloud": "opencode-go/mimo-v2.6-pro",
       "free": "opencode/big-pickle",
       "local": null
     },
     "reviewer": {
-      "cloud": "opencode-go/glm-5.3-flash",
+      "cloud": "opencode-go/claude-haiku-5-5",
       "free": "opencode/glm-5.3-flash-free",
       "local": null
     },
     "verifier": {
-      "cloud": "opencode-go/qwen3.8-max",
+      "cloud": "opencode-go/claude-haiku-5-5",
       "free": "opencode/flint-40b-free",
       "local": null
     }

@@ -1,7 +1,7 @@
 ---
 name: design-guardian
 description: Owns the project's design principles and audits whether they are actually enforced — clean ship, speed, feedback, stability, privacy, model-first. A periodic audit with its own run ID — use it quarterly, or after a verifier verdict names a principle with no test, lint rule or log line enforcing it.
-model: "opencode-go/gemini-4-argon"
+model: "opencode-go/claude-haiku-5-5"
 mode: subagent
 permissions:
   - action: edit

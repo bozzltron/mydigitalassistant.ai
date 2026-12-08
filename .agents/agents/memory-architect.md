@@ -1,7 +1,7 @@
 ---
 name: memory-architect
 description: Reviews the code that maintains memory — invariants, write and read paths, consolidation, confidence, retrieval, extraction, summarization — and proposes code changes for hygiene and performance. Never reads the live brain. Triggered by a diff touching the memory path, with its own run ID; no runbook dispatches it.
-model: "opencode-go/kimi-k3.1-pro"
+model: "opencode-go/mimo-v2.6-pro"
 mode: subagent
 permissions:
   - action: edit

@@ -1,7 +1,7 @@
 ---
 name: planner
 description: Turns a spec, a ticket or an observation into an intent, observable acceptance criteria and a pre-registered bar. Use first on a change that is more than a one-file fix, or alone to scope work.
-model: "opencode-go/qwen3.8-max"
+model: "opencode-go/mimo-v2.6-pro"
 mode: subagent
 permissions:
   - action: edit

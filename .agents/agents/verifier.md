@@ -1,7 +1,7 @@
 ---
 name: verifier
 description: Independently checks whether a run delivered what its spec asked, scores it, and appends the run to the measurement log. Scope is one ticket, or a whole project after its last ticket. Use last, on a different model family from the implementor. Never fixes code.
-model: "opencode-go/qwen3.8-max"
+model: "opencode-go/claude-haiku-5-5"
 mode: subagent
 permissions:
   - action: edit

@@ -58,13 +58,13 @@ tool's IDs (or `ollama/...` for a fully local loop) without touching the runbook
 
 | Agent | One job | Model | Tier | When | Why this model |
 |---|---|---|---|---|---|
-| **planner** | Spec → plan + pre-registered bar | `opencode-go/qwen3.8-max` | strong reasoning | every run | runs once per run, and a bad plan wastes the whole run — so it stays on a strong model, but output is $6/Mtok rather than $10: the planner writes a long `plan.md`, so its cost is output-dominated |
+| **planner** | Spec → plan + pre-registered bar | `opencode-go/mimo-v2.6-pro` | mid reasoning | every run | runs once per run; a `plan.md` is output-dominated, so the cheap mid-tier ($0.435/$0.87) is the value point — a bad plan still shows up in the verifier's score, and the cost of a heavy planner bought no measured quality |
 | **implementor** | Plan → code + tests + `implementation.md` | `opencode-go/deepseek-v4.1-flash` | fast coding | every run | the **highest-volume role** (74% of the tokens, 10% of the cost), so the cheapest capable model — 5th cheapest of 15 candidates at that volume, with the second-cheapest cache read in the fleet. The user's validated pick; **deliberately not changed**, because the cheaper options save 0.5–2¢ a run |
-| **reviewer** | Diff → blocking findings | `opencode-go/glm-5.3-flash` | fast-reading | every run | **different family from the implementor** (DeepSeek); reads **one diff**, which is bounded work, so it is the role most likely to be over-priced per unit of output. Yield is pre-registered and revertible — §Model choice has the bar and the three falsifiers |
-| **verifier** | Spec + bar → verdict + score | `opencode-go/qwen3.8-max` | strong judge | every run | **different family from the implementor**; the verifier produces the score everything else is measured by, and `B-19` already leaves it self-scored — it is the worst place in the roster to save money |
-| **design-guardian** | Principles → enforced, or a gap named | `opencode-go/gemini-4-argon` | strong, product judgement | periodic audit, own run ID | owns the principles checklist; its output is repo-level (unpinned constants, unenforced principles), not per-run |
-| **doc-gardener** | Docs corpus → drift + cleanup audit | `opencode-go/glm-5.3` | mid, large reading | quarterly audit, own run ID | owns the docs lifecycle; a fifth family, and it proposes rather than deletes |
-| **memory-architect** | Memory code → hygiene + performance findings and patches | `opencode-go/kimi-k3.1-pro` | strongest reasoning | memory-code change, own run ID | deep, occasional, and the one review whose subject is the product's core code |
+| **reviewer** | Diff → blocking findings | `opencode-go/claude-haiku-5-5` | fast-reading, strong tool use | every run | **different family from the implementor** (DeepSeek); reads **one diff**, which is bounded work, and Haiku is the cheapest model that reliably drives tools. Yield is pre-registered and revertible — §Model choice has the bar and the three falsifiers |
+| **verifier** | Spec + bar → verdict + score | `opencode-go/claude-haiku-5-5` | judge, strong tool use | every run | **different family from the implementor**; the job is reading a spec and running a gate, not deep reasoning. The first T5 run on it found a real S3 (orphaned purge files), so the cheap tier is not a formality — but it is measured, not assumed |
+| **design-guardian** | Principles → enforced, or a gap named | `opencode-go/claude-haiku-5-5` | product judgement | periodic audit, own run ID | owns the principles checklist; its output is repo-level (unpinned constants, unenforced principles), not per-run, and it checks against a written list rather than inventing judgement |
+| **doc-gardener** | Docs corpus → drift + cleanup audit | `opencode-go/glm-5.3-flash` | mid, large reading | quarterly audit, own run ID | owns the docs lifecycle; it proposes rather than deletes, and the flash tier reads the same corpus at a fifth of the price |
+| **memory-architect** | Memory code → hygiene + performance findings and patches | `opencode-go/mimo-v2.6-pro` | mid-strong reasoning | memory-code change, own run ID | deep, occasional, and the one review whose subject is the product's core code; the mid-tier is a deliberate 4x saving over the ex-flagship, reverted if its findings thin out |
 
 Four agents are on the run path, and everything else is an audit with its own trigger
 (§Audits that are not runbook steps). The log reading that used to be an `observer` agent is
@@ -125,11 +125,18 @@ cache read. Re-derive before quoting them as fact.
 
 | Role | Tokens/run (assumed) | Share of tokens | $/run | Share of cost |
 |---|---|---|---|---|
-| planner | 30k / 8k | 9% | 0.0713 | 22% |
-| implementor | 250k / 60k | **74%** | 0.0478 | **10%** |
-| reviewer | 80k / 15k | 23% | 0.0128 | 4% |
-| verifier | 100k / 20k | 29% | 0.1975 | **60%** |
-| | | | **0.3294** | |
+| planner | 30k / 8k | 9% | 0.0110 | 13% |
+| implementor | 250k / 60k | **74%** | 0.0478 | **58%** |
+| reviewer | 80k / 15k | 23% | 0.0105 | 13% |
+| verifier | 100k / 20k | 29% | 0.0137 | **17%** |
+| | | | **0.0830** | |
+
+The 2026-12-08 pass moved the four over-priced roles to the cheap tier:
+planner `qwen3.8-max` → `mimo-v2.6-pro` (−85%), verifier `qwen3.8-max` →
+`claude-haiku-5-5` (−93%), design-guardian `gemini-4-argon` → `claude-haiku-5-5`,
+memory-architect `kimi-k3.1-pro` → `mimo-v2.6-pro`. The assumed run falls from
+**$0.329 to $0.083**. The implementor is deliberately unchanged: it is three-quarters
+of the tokens for a tenth of the old bill, and the cheaper alternatives save cents.
 
 **The implementor does three-quarters of the work for a tenth of the bill.** It is
 `deepseek-v4.1-flash` at $0.15/$0.60 with the second-cheapest cache read in the fleet
@@ -137,10 +144,13 @@ cache read. Re-derive before quoting them as fact.
 its own volume it is 5th of 15 catalog models; the four cheaper ones save 0.5–2¢ a run. That
 is why a test pins it: changing it is a quality bet with no money in it.
 
-The reviewer moved `glm-5.3` → `glm-5.3-flash` (**−89%** on that line) on the argument that it
-reads **one diff**, which is bounded work. The planner moved `kimi-k3.1-pro` →
-`qwen3.8-max` (−30%) because a `plan.md` is output-dominated and $6/Mtok beats $10. The
-verifier did not move: it produces the score everything else is measured by.
+The reviewer moved further, `glm-5.3-flash` → `claude-haiku-5-5`, on the same argument: it
+reads **one diff**, which is bounded work, and Haiku is the cheapest tier that drives tools
+reliably. The planner moved `kimi-k3.1-pro` → `qwen3.8-max` → `mimo-v2.6-pro`; each step was
+justified by output-dominated cost, and no measurement showed the heavy planners planning
+better. The verifier moved to the same cheap tier after its first run found a real S3 — the
+score is still a judgement, and the model is measured against the bar, not assumed from its
+price.
 
 **The reviewer's yield is pre-registered, not assumed.** `2026-10-31-mdl1` states the bar
 (≥1 blocking row or ≥4 rows on at least one of the next 2 runs) and three falsifiers, any one

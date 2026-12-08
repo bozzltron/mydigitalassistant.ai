@@ -1,7 +1,7 @@
 ---
 name: doc-gardener
 description: Owns the docs lifecycle — inventories every markdown file, finds claims the code has falsified and temporary docs whose content has not been rehomed. Quarterly full-corpus audit with its own run ID, or when a run's scoped docs check finds three or more dead claims at once.
-model: "opencode-go/glm-5.3"
+model: "opencode-go/glm-5.3-flash"
 mode: subagent
 permissions:
   - action: edit
