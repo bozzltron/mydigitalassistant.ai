@@ -114,7 +114,7 @@ gains a login step, use the web UI for data operations, and the local scripts
 | `disable --name N` | refuses login (403), revokes every session, stops the scheduler for that account. The brain and key are untouched. |
 | `enable --name N` | allows login again. |
 | `delete --name N` | **retires** the account: revokes sessions, hides it from login and the scheduler, keeps the identity row and the brain file. `restore` undoes it. |
-| `restore --name N` | clears the retirement/disable flags; the member can sign in again. |
+| `restore --name N` | undoes a plain delete. A separate admin `disable` is left in place, so the account may still need `enable`. |
 | `delete --name N --purge` | removes the identity row **and** `brain/user-<id>.db`. Irreversible. |
 
 A plain delete is deliberately not a hard delete. The identity row holds the only
@@ -125,6 +125,11 @@ mean something. `--purge` is the explicit irreversible path.
 Disabling or retiring an account does **not** delete its sandbox files or its
 scheduler backups; those are separate on-disk artifacts. Purging the brain removes
 `user-<id>.db` and its WAL sidecars only.
+
+`--purge` is ordered so it cannot leave a readable file with no row: the account is
+disabled, the brain files are moved to `*.purging`, the row is deleted, then the
+moved files are removed. A failure before the row delete renames them back; a failure
+after it leaves an unreadable orphan, never a working brain whose key is gone.
 
 ## What is not isolated
 

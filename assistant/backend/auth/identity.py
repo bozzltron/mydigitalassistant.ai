@@ -305,19 +305,23 @@ class IdentityStore:
     ) -> tuple[Account, str]:
         """Recover with the registration key; the old password is not needed."""
         row = self._conn.execute(
-            "SELECT id, name, display_name, role, wrapped_key_recovery, recovery_nonce "
-            "FROM users WHERE name = ?",
+            "SELECT id, name, display_name, role, wrapped_key_recovery, recovery_nonce, "
+            "disabled_at, deleted_at FROM users WHERE name = ?",
             (name.strip(),),
         ).fetchone()
         if row is None:
             raise ValueError("no such account")
+        if row[6] or row[7]:
+            # Recovery would succeed and still leave no access. Refuse before it
+            # rewrites the password, so "recovered" never means "still locked out".
+            raise AccountDisabledError(f"the account {row[1]!r} is not active")
         try:
             data_key = _unwrap(
                 bytes.fromhex(recovery_key_hex), row[4], row[5]
             )
         except Exception as exc:
             raise ValueError("that recovery key does not open this account") from exc
-        account = Account(row[0], row[1], row[2], row[3])
+        account = Account(row[0], row[1], row[2], row[3], row[6], row[7])
         return self._rewrap(account, data_key.hex(), new_password)
 
     # -- sessions ---------------------------------------------------------
@@ -454,17 +458,35 @@ class IdentityStore:
             self.revoke_user_sessions(account.id)
         return self.get_account(name)  # type: ignore[return-value]
 
-    def delete_account(self, name: str, purge: bool = False) -> Account:
+    def delete_account(
+        self,
+        name: str,
+        purge: bool = False,
+        *,
+        brain_file: str | Path | None = None,
+    ) -> Account:
         """Retire an account, or remove it outright with `purge`.
 
         A plain delete keeps the row (and therefore the wrapped data key) so the
         brain file stays recoverable: deleting the row would leave an encrypted
-        file with no way to unwrap it. `purge` is the irreversible one, and the
-        caller owns the file.
+        file with no way to unwrap it.
+
+        `purge` is the irreversible one. The caller must first move the brain
+        file out of the way and pass its path: deleting the row while the file
+        still sits at the brain path would orphan it with no key, and a failed
+        unlink after the commit could never be retried. The store refuses the
+        half-done state.
         """
         account = self.get_account(name)
         if account is None:
             raise ValueError(f"no account named {name!r}")
+        if purge:
+            if brain_file is None:
+                raise ValueError("purge requires the brain file path")
+            if Path(brain_file).exists():
+                raise ValueError(
+                    "the brain file is still in place; move it before deleting the row"
+                )
         self.revoke_user_sessions(account.id)
         if purge:
             # SQLite foreign keys are not enabled on this connection, so the
@@ -473,22 +495,22 @@ class IdentityStore:
         else:
             from datetime import UTC, datetime
 
-            now = datetime.now(UTC).isoformat()
+            # Only the retirement flag: a disable an admin set separately must
+            # survive a later restore. Login already refuses either state.
             self._conn.execute(
-                "UPDATE users SET deleted_at = ?, disabled_at = COALESCE(disabled_at, ?) "
-                "WHERE id = ?",
-                (now, now, account.id),
+                "UPDATE users SET deleted_at = ? WHERE id = ?",
+                (datetime.now(UTC).isoformat(), account.id),
             )
         self._conn.commit()
         return account
 
     def restore_account(self, name: str) -> Account:
-        """Undo a plain delete: the account becomes enabled again."""
+        """Undo a plain delete. A separate admin disable is left in place."""
         account = self.get_account(name)
         if account is None:
             raise ValueError(f"no account named {name!r}")
         self._conn.execute(
-            "UPDATE users SET deleted_at = NULL, disabled_at = NULL WHERE id = ?",
+            "UPDATE users SET deleted_at = NULL WHERE id = ?",
             (account.id,),
         )
         self._conn.commit()

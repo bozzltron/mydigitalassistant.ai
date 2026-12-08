@@ -353,6 +353,27 @@ def test_a_member_cannot_poll_or_stop_another_members_turn(env):
 
 
 @pytest.mark.asyncio
+async def test_the_scheduler_provider_skips_a_disabled_account(env):
+    """A disabled member's unattended runs stop; the others keep going."""
+    env["identity"].set_disabled("alice", True)
+
+    class _FakeBrain:
+        store = object()
+        orchestrator = object()
+
+        def activate(self) -> None:
+            pass
+
+    class _Registry:
+        async def get(self, account_id, key, name):
+            return _FakeBrain()
+
+    brains = await scheduler_brains(_Registry(), env["identity"])()
+
+    assert [b.label for b in brains] == ["bob"]
+
+
+@pytest.mark.asyncio
 async def test_one_unopenable_brain_does_not_stop_the_others(env):
     """A corrupt/rekeyed file must not take the household's scheduler down.
 

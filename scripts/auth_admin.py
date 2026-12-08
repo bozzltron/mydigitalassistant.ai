@@ -160,6 +160,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command in ("disable", "enable"):
+        account = store.get_account(args.name)
+        if account is None:
+            print(f"No account named {args.name!r}.", file=sys.stderr)
+            return 1
+        if args.command == "enable" and account.deleted_at:
+            print(
+                f"{account.name!r} is retired. Use `restore --name {account.name}`.",
+                file=sys.stderr,
+            )
+            return 1
         try:
             account = store.set_disabled(args.name, args.command == "disable")
         except ValueError as exc:
@@ -168,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{account.name!r} is now {'disabled' if account.disabled_at else 'enabled'}.")
         if account.disabled_at:
             print("Its sessions were revoked and the encrypted brain was kept.")
+            _warn_last_admin(store)
         return 0
 
     if args.command == "restore":
@@ -176,14 +187,19 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        print(f"Restored {account.name!r}; it can sign in again.")
+        if account.disabled_at:
+            print(
+                f"Restored {account.name!r}; it is still disabled. "
+                f"Use `enable --name {account.name}`."
+            )
+        else:
+            print(f"Restored {account.name!r}; it can sign in again.")
         return 0
 
     if args.command == "delete":
-        try:
-            account = store.delete_account(args.name, purge=args.purge)
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
+        account = store.get_account(args.name)
+        if account is None:
+            print(f"No account named {args.name!r}.", file=sys.stderr)
             return 1
 
         from pathlib import Path
@@ -191,31 +207,75 @@ def main(argv: list[str] | None = None) -> int:
         from assistant.backend.auth.brains import brain_path
 
         path = brain_path(account.id)
-        if args.purge:
-            for suffix in ("", "-wal", "-shm"):
-                Path(f"{path}{suffix}").unlink(missing_ok=True)
-            print(f"Purged {account.name!r} and {path.name}.")
-        else:
+        if not args.purge:
+            try:
+                store.delete_account(args.name)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
             print(
                 f"Retired {account.name!r}. Its sessions are revoked and the "
                 f"encrypted brain was kept at {path.name}; `restore --name "
                 f"{account.name}` undoes this. Use --purge to delete it."
             )
+            _warn_last_admin(store)
+            return 0
 
-        remaining_admins = [
-            a
-            for a in store.list_accounts(include_disabled=True, include_deleted=True)
-            if a.role == "admin" and a.disabled_at is None and a.deleted_at is None
-        ]
-        if account.role == "admin" and not remaining_admins:
-            print(
-                "Warning: that was the last enabled admin. Create another with "
-                "`create --name <you> --admin`.",
-                file=sys.stderr,
-            )
+        # Purge, in an order that can never leave a readable file with no row:
+        # disable (no login can recreate an empty brain mid-purge), move the
+        # files aside, delete the row, then remove the moved files. A failure
+        # before the row delete rolls the rename back; after it, the leftover
+        # is unreadable because no wrapped key exists.
+        try:
+            store.set_disabled(args.name, True)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+
+        staged: list[tuple[Path, Path]] = []
+        try:
+            for suffix in ("", "-wal", "-shm"):
+                src = Path(f"{path}{suffix}")
+                if src.exists():
+                    dst = Path(f"{path}{suffix}.purging")
+                    dst.unlink(missing_ok=True)
+                    src.rename(dst)
+                    staged.append((src, dst))
+            store.delete_account(args.name, purge=True, brain_file=path)
+        except Exception as exc:
+            for src, dst in staged:
+                try:
+                    dst.rename(src)
+                except OSError:
+                    pass
+            print(f"Purge aborted: {exc}", file=sys.stderr)
+            return 1
+
+        for _src, dst in staged:
+            try:
+                dst.unlink()
+            except OSError as exc:
+                print(f"warning: could not remove {dst.name}: {exc}", file=sys.stderr)
+        print(f"Purged {account.name!r} and {path.name}.")
+        _warn_last_admin(store)
         return 0
 
     return 0
+
+
+def _warn_last_admin(store: IdentityStore) -> None:
+    """Warn when the operation left no enabled admin behind."""
+    admins = [
+        a
+        for a in store.list_accounts(include_disabled=True, include_deleted=True)
+        if a.role == "admin" and a.disabled_at is None and a.deleted_at is None
+    ]
+    if not admins:
+        print(
+            "Warning: there is no enabled admin left. Create one with "
+            "`create --name <you> --admin`.",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":
