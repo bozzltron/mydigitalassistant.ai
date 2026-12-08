@@ -419,3 +419,64 @@ def test_disabling_ends_a_live_session(env):
         env["identity"].set_disabled("alice", True)
 
         assert client.get("/db/size").status_code == 401
+
+
+def test_the_turn_chain_writes_to_the_session_account(env, monkeypatch):
+    """Request → dependency → background turn keeps the account, end to end.
+
+    Two members post `/chat/stream`. The stub orchestrator writes a frame named
+    for the account, and the frame is visible only through that member's session.
+    This covers the half the unit tests cannot: the context the FastAPI
+    dependency activated is the one `asyncio.create_task(run_turn())` inherits.
+    """
+    from assistant.backend.auth.brains import brain_path
+    from assistant.backend.db.schema import init_db
+
+    class _StubOrch:
+        def __init__(self, account_id: int, store: MemoryStore):
+            self.account_id = account_id
+            self.store = store
+
+        async def chat_stream(self, request, progress=None):
+            await self.store.create_frame(f"turn_{self.account_id}", "event")
+            if False:  # pragma: no cover - makes this an async generator
+                yield None
+
+    class _StubBrain:
+        def __init__(self, account_id: int, key: str):
+            self.account_id = account_id
+            self.store = MemoryStore(str(brain_path(account_id)), key=key)
+            self.orchestrator = _StubOrch(account_id, self.store)
+
+        def activate(self) -> None:
+            activate_brain(self.store, self.orchestrator)
+
+    async def fake_get(account_id, key, name):
+        await init_db(str(brain_path(account_id)), db_key=key)
+        return _StubBrain(account_id, key)
+
+    with TestClient(main_mod.app) as client:
+        monkeypatch.setattr(main_mod._state["brains"], "get", fake_get)
+
+        _login(client, "alice", "alice-password")
+        assert (
+            client.post(
+                "/chat/stream",
+                json={"user_id": env["a"].id, "message": "hello", "turn_id": "t1"},
+            ).status_code
+            == 200
+        )
+        alice = {f["name"] for f in client.get("/memory/frames").json()}
+        assert "turn_1" in alice and "turn_2" not in alice
+
+        client.post("/auth/logout")
+        _login(client, "bob", "bob-password")
+        assert (
+            client.post(
+                "/chat/stream",
+                json={"user_id": env["b"].id, "message": "hello", "turn_id": "t2"},
+            ).status_code
+            == 200
+        )
+        bob = {f["name"] for f in client.get("/memory/frames").json()}
+        assert "turn_2" in bob and "turn_1" not in bob

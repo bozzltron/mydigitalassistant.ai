@@ -415,8 +415,14 @@ The agent must confirm before performing actions that could expose sensitive inf
 
 ## Accounts: a user id is data, never a literal
 
-There is no auth layer. `GET /users` lists the household's accounts and memory is
-scoped by user id, so **every user-scoped request names the account it is for**.
+With `AUTH_ENABLED=true` (P4) every request is authenticated by a server-side
+session and served from the signed-in member's own encrypted brain
+(`brain/user-<id>.db`). `GET /users` returns that brain's owner, the acting user
+comes from the session — never a query parameter — and a request without one is
+401. With `AUTH_ENABLED=false` (the default rollout) there is no auth layer and the
+app runs as before against the legacy shared brain.
+
+Either way, **every user-scoped request names the account it is for**.
 
 - **The backend takes `user_id` as a required parameter.** It never defaults to `1`.
   That default assumed an account with that id existed *and* that it was the one
@@ -434,7 +440,9 @@ scoped by user id, so **every user-scoped request names the account it is for**.
   means unowned — the column is nullable, so an unowned frame is visible as unowned
   instead of looking correct.
 
-Reading a *shared* file (the map) needs no account; writing memory about it does.
+Reading the map needs no account when auth is off; with auth on it reads the
+signed-in member's own sandbox (`/app/data` for account 1, `users/<id>` otherwise).
+Writing memory about it always needs an account.
 
 ## Memory model
 - Frames: entities/concepts/events with confidence.
@@ -850,6 +858,13 @@ Endpoint: `POST /summarize` with body `{"session_id": "..."}`
 | Prompt cache pollution | Summaries retrieved separately, not in hot prompt path |
 
 ## Key files
+- `backend/auth/identity.py` — the identity DB: accounts, Argon2id passwords, the
+  password/recovery/scheduler-wrapped data keys, sessions, disable/retire.
+- `backend/auth/brains.py` — the per-account brain registry: path, key, store,
+  retriever, orchestrator, sandbox root. `brain_path()` is the single source for
+  where `user-<id>.db` lives.
+- `docs/IDENTITY.md` — the operator's map of sign-in, keys, per-user brains, the
+  scheduler escrow, lifecycle, and moving an install.
 - `backend/memory/store.py` — MemoryStore CRUD over SQLite; `export_brain`/`import_brain`.
 - `backend/memory/consolidate.py` — merges near-duplicate frames onto a survivor (unions
   slots, redirects associations, tombstones losers); runs via the scheduler and

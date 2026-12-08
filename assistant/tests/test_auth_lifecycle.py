@@ -137,6 +137,25 @@ def test_purge_removes_the_account_and_its_sessions(identity, tmp_path):
     assert identity.count() == 0
 
 
+def test_a_regenerated_scheduler_key_is_rewrapped_at_login(tmp_path):
+    """A moved install with a new scheduler.key self-heals on the next login.
+
+    Without this, the old escrow never unwraps again and unattended runs are
+    skipped forever.
+    """
+    path = tmp_path / "identity.db"
+    first = IdentityStore(path, "test-key", scheduler_key=b"a" * 32)
+    first.create_account("alice", "alice-password")
+    first.close()
+
+    second = IdentityStore(path, "test-key", scheduler_key=b"b" * 32)
+    assert second.data_key_for_scheduler("alice") is None
+
+    _, key = second.authenticate("alice", "alice-password")
+
+    assert second.data_key_for_scheduler("alice") == key
+
+
 def test_opening_an_old_identity_db_adds_the_lifecycle_columns(tmp_path):
     """Dev/prod identity DBs predate T5; opening one must not lose a row."""
     import sqlcipher3

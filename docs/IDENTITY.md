@@ -100,10 +100,18 @@ to the identity DB directly, so it works when the app cannot. Setting
 `AUTH_ENABLED=false` and restarting also restores the legacy route — the migrated file
 is not modified by the app until the switch is on.
 
-**The HTTP CLI needs a session too.** With `AUTH_ENABLED=true`, `assistant chat` and
-the other API-backed CLI commands are a 401: the CLI client has no cookie. Until it
-gains a login step, use the web UI for data operations, and the local scripts
-(`auth_admin.py`, `migrate_brain.py`) plus `assistant db …` for administration.
+**The HTTP CLI signs in like a browser.** With `AUTH_ENABLED=true`:
+
+```bash
+assistant login            # prompts for name + password, stores the cookie
+assistant chat
+assistant logout           # revokes the session and deletes the saved cookie
+```
+
+The cookie lives in `~/.assistant/sessions.json` (0600), keyed by backend URL, so a
+dev and a prod backend keep separate sessions. A command that 401s says to run
+`assistant login`. The local scripts (`auth_admin.py`, `migrate_brain.py`) still
+work without a session because they talk to the databases directly.
 
 ## Account lifecycle
 

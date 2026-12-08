@@ -6,7 +6,9 @@ Learning happens in a memory layer (frames, slots, associations, episodic memory
 LLM weights stay frozen. Web search defaults to a local SearXNG instance for
 retrieval-only information gathering; an optional Brave Search API backend is
 available for higher-quality results. Runs locally via Ollama. Safe for household
-use incl. kids.
+use incl. kids. Household members sign in locally; each member's memory lives in
+its own encrypted SQLite brain, with a server-side identity DB holding accounts,
+password hashes and wrapped keys (`docs/IDENTITY.md`).
 
 ## Project goal
 The assistant's job is to construct an accurate model of the user's world by

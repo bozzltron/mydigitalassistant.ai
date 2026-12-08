@@ -248,7 +248,8 @@ class IdentityStore:
         row = self._conn.execute(
             "SELECT id, name, display_name, role, password_hash, password_salt, "
             "password_params, wrapped_key_password, password_nonce, "
-            "wrapped_key_scheduler, disabled_at, deleted_at FROM users WHERE name = ?",
+            "wrapped_key_scheduler, scheduler_nonce, disabled_at, deleted_at "
+            "FROM users WHERE name = ?",
             (name.strip(),),
         ).fetchone()
         if row is None:
@@ -259,24 +260,35 @@ class IdentityStore:
             return None
         # Only someone with the correct password learns that the account is
         # off; a wrong password is indistinguishable from an unknown name.
-        if row[10] or row[11]:
+        if row[11] or row[12]:
             raise AccountDisabledError(f"the account {row[1]!r} is not active")
         kek = derive_kek(password, row[5], json.loads(row[6]))
         try:
             data_key = _unwrap(kek, row[7], row[8])
         except Exception:
             return None
-        # Lazy escrow: an account created before the scheduler key existed gets
-        # its data key wrapped now, while the password has unwrapped it.
-        if self._scheduler_key is not None and not row[9]:
-            wrapped, nonce = _wrap(self._scheduler_key, data_key)
-            self._conn.execute(
-                "UPDATE users SET wrapped_key_scheduler = ?, scheduler_nonce = ? "
-                "WHERE id = ?",
-                (wrapped, nonce, row[0]),
-            )
-            self._conn.commit()
-        return Account(row[0], row[1], row[2], row[3], row[10], row[11]), data_key.hex()
+        # Lazy escrow: wrap the data key now that the password has unwrapped it.
+        # This covers an account created before the scheduler key existed, and a
+        # key file that was regenerated (a moved install): an escrow that no
+        # longer unwraps with the current key is rewritten, so unattended runs
+        # recover at the next login instead of being skipped forever.
+        if self._scheduler_key is not None:
+            escrow_ok = False
+            if row[9] and row[10]:
+                try:
+                    _unwrap(self._scheduler_key, row[9], row[10])
+                    escrow_ok = True
+                except Exception:
+                    escrow_ok = False
+            if not escrow_ok:
+                wrapped, nonce = _wrap(self._scheduler_key, data_key)
+                self._conn.execute(
+                    "UPDATE users SET wrapped_key_scheduler = ?, scheduler_nonce = ? "
+                    "WHERE id = ?",
+                    (wrapped, nonce, row[0]),
+                )
+                self._conn.commit()
+        return Account(row[0], row[1], row[2], row[3], row[11], row[12]), data_key.hex()
 
     def data_key_for_scheduler(self, name: str) -> str | None:
         """Unwrap a user's data key with the host scheduler key (unattended runs)."""

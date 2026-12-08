@@ -1,8 +1,11 @@
 import argparse
 import asyncio
+import getpass
+import json
 import os
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,12 +25,68 @@ else:
     DEFAULT_BACKEND = f"http://{settings.backend_host}:{settings.backend_port}"
 
 
+# A signed-in CLI keeps its session cookie in a 0600 file, keyed by backend URL.
+# It is the same bearer credential a browser holds, and `assistant logout` removes
+# it. Override the location with ASSISTANT_SESSION_FILE.
+def _session_path() -> Path:
+    override = os.environ.get("ASSISTANT_SESSION_FILE")
+    return Path(override) if override else Path.home() / ".assistant" / "sessions.json"
+
+
+def _load_sessions() -> dict[str, dict[str, str]]:
+    try:
+        data = json.loads(_session_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_sessions(data: dict[str, dict[str, str]]) -> None:
+    path = _session_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+
+
 class BackendClient:
-    """Thin HTTP client for the FastAPI backend."""
+    """Thin HTTP client for the FastAPI backend.
+
+    With AUTH_ENABLED=true the backend returns 401 until the client carries a
+    session. `login` stores the cookie per backend URL; every command loads it
+    automatically.
+    """
 
     def __init__(self, base_url: str = DEFAULT_BACKEND):
         self.base_url = base_url.rstrip("/")
         self.client = httpx.Client(base_url=self.base_url, timeout=120.0)
+        for name, value in _load_sessions().get(self.base_url, {}).items():
+            self.client.cookies.set(name, value)
+
+    def login(self, name: str, password: str) -> dict:
+        """Sign in and persist the session cookie for this backend URL."""
+        r = self.client.post(
+            "/auth/login",
+            json={"name": name, "password": password, "remember": True},
+        )
+        if r.status_code in (401, 403):
+            detail = r.json().get("detail", "Sign-in failed")
+            raise RuntimeError(detail)
+        r.raise_for_status()
+        sessions = _load_sessions()
+        sessions[self.base_url] = {c.name: c.value for c in r.cookies.jar}
+        _save_sessions(sessions)
+        return r.json()
+
+    def logout(self) -> None:
+        """Revoke the session server-side and forget the cookie locally."""
+        sessions = _load_sessions()
+        try:
+            self.client.post("/auth/logout")
+        finally:
+            sessions.pop(self.base_url, None)
+            _save_sessions(sessions)
+            self.client.cookies.clear()
 
     def close(self) -> None:
         self.client.close()
@@ -868,6 +927,28 @@ def cmd_db_reembed(args: argparse.Namespace, client: BackendClient) -> None:
         sys.exit(1)
 
 
+def cmd_login(args: argparse.Namespace, client: BackendClient) -> None:
+    """Sign in and save the session cookie for later commands."""
+    name = args.name or Prompt.ask("Name")
+    password = getpass.getpass("Password: ")
+    try:
+        result = client.login(name.strip(), password)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        console.print(f"[red]Sign-in failed: {exc}[/red]")
+        raise SystemExit(1) from exc
+    user = result.get("user") or {}
+    console.print(
+        f"[green]Signed in as {user.get('name', name)}[/green] "
+        f"(backend {client.base_url}). Session saved."
+    )
+
+
+def cmd_logout(args: argparse.Namespace, client: BackendClient) -> None:
+    """Revoke this backend's session and delete the saved cookie."""
+    client.logout()
+    console.print(f"[green]Signed out of {client.base_url}.[/green]")
+
+
 def cmd_status(args: argparse.Namespace, client: BackendClient) -> None:
     """Check backend status."""
     try:
@@ -1066,13 +1147,31 @@ def main() -> None:
     p_db_reembed.set_defaults(func=cmd_db_reembed)
 
     # status
+    p_login = subparsers.add_parser(
+        "login", help="Sign in (needed when AUTH_ENABLED=true)"
+    )
+    p_login.add_argument("--name", help="Account name (prompted if omitted)")
+    p_login.set_defaults(func=cmd_login)
+
+    p_logout = subparsers.add_parser("logout", help="Sign out and forget the session")
+    p_logout.set_defaults(func=cmd_logout)
+
     p_status = subparsers.add_parser("status", help="Check backend status")
     p_status.set_defaults(func=cmd_status)
 
     args = parser.parse_args()
 
     with BackendClient(args.backend) as client:
-        args.func(args, client)
+        try:
+            args.func(args, client)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 401:
+                console.print(
+                    "[red]Not signed in to "
+                    f"{client.base_url}. Run: assistant login[/red]"
+                )
+                raise SystemExit(1) from exc
+            raise
 
 
 if __name__ == "__main__":
