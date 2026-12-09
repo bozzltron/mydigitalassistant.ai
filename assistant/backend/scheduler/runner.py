@@ -281,7 +281,6 @@ async def execute_and_record_task(
                         store,
                         owner_user_id,
                         agent_alert_title,
-                        agent_alert_message,
                         task_name,
                     )
             except Exception as e:

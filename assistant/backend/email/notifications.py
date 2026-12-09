@@ -81,15 +81,21 @@ async def notify_agent_alert(
     store: MemoryStore,
     owner_user_id: int,
     title: str,
-    message: str,
     task_name: str | None = None,
 ) -> None:
+    """Email the title only (owner ruling, 2026-12-08).
+
+    The alert body can carry one member's personal detail, and the household
+    inbox may be read by someone else. The title says something needs
+    attention; the content stays in the app, where the account boundary is
+    enforced.
+    """
     if not enabled_for("agent_alert"):
         return
-    origin = f"\n\nFrom the scheduled task '{task_name}'." if task_name else ""
+    origin = f" From the scheduled task '{_subject(task_name or '')}'." if task_name else ""
     await _enqueue(
         store,
         owner_user_id,
         title,
-        f"{message}{origin}",
+        f"A scheduled task raised an alert.{origin} Open the assistant to read it.",
     )

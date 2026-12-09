@@ -98,9 +98,7 @@ async def test_notifications_queue_the_two_allowed_events(store, email_on):
     user = await store.create_user("owner")
 
     await notifications.notify_task_failure(store, user.id, "deals", "boom")
-    await notifications.notify_agent_alert(
-        store, user.id, "Restock", "It sold out in minutes.", "deals"
-    )
+    await notifications.notify_agent_alert(store, user.id, "Restock", "deals")
 
     rows = await list_rows(store)
     subjects = {r["subject"] for r in rows}
@@ -112,7 +110,7 @@ async def test_notifications_respect_the_event_toggle(store, email_on, monkeypat
     monkeypatch.setattr(settings, "email_notify_events", "task_failure")
     user = await store.create_user("owner")
 
-    await notifications.notify_agent_alert(store, user.id, "Restock", "text")
+    await notifications.notify_agent_alert(store, user.id, "Restock")
 
     assert await list_rows(store) == []
 
@@ -254,3 +252,15 @@ def test_the_task_loop_does_not_drain_the_outbox():
 
     assert "drain_outbox" not in inspect.getsource(runner._scheduler_loop)
     assert "_outbox_worker" in inspect.getsource(runner.start_scheduler)
+
+
+async def test_an_alert_email_carries_the_title_not_the_body(store, email_on):
+    """Owner ruling: the alert text stays in the app; the inbox gets a pointer."""
+    user = await store.create_user("owner")
+
+    await notifications.notify_agent_alert(store, user.id, "Restock", "deals")
+
+    row = (await due(store))[0]
+    assert row.subject == "Restock"
+    assert "deals" in row.body  # the task name is operational, not the alert text
+    assert "open the assistant" in row.body.lower()

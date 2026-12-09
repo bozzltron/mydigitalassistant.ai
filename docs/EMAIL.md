@@ -69,7 +69,8 @@ Only two events, both from a **scheduled** run:
 
 - a task failure (`task_failure`) — the user asked for recurring work and it is
   broken;
-- an agent-raised `ALERT:` (`agent_alert`) — something the model judged important.
+- an agent-raised `ALERT:` (`agent_alert`) — **the title only**; the message
+  stays in the app, because the household inbox may be read by someone else.
 
 A task completing does not email, and an alert raised during a live conversation
 never emails: the presence rule. Both are toggleable with `EMAIL_NOTIFY_EVENTS`.
