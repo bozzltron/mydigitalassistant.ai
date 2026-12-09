@@ -596,6 +596,60 @@ async def test_execute_task_creates_agent_alert(env):
     assert "Switch 2 restocks went out" in tasks[0]["last_result_summary"]
 
 
+async def test_a_scheduled_alert_queues_an_email(env, monkeypatch):
+    """A scheduled run's ALERT emails the household; the alert frame still lands."""
+    from assistant.backend.config import settings
+    from assistant.backend.email.outbox import list_rows
+    from assistant.backend.scheduler.runner import execute_and_record_task
+
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+    monkeypatch.setattr(settings, "email_notify_events", "agent_alert")
+
+    orch, llm, store, user_id = env
+    llm.chat_reply = "Report.\n\nALERT: Restock\nSold out in minutes."
+    fid = await store.upsert_scheduled_task(
+        name="deals", description="", schedule_cron="daily",
+        prompt="Look for deals", owner_user_id=user_id,
+    )
+    ok, _ = await execute_and_record_task(
+        store, orch, fid, "deals", "Look for deals", user_id
+    )
+    assert ok
+
+    rows = await list_rows(store)
+    assert [(row["subject"], row["status"]) for row in rows] == [("Restock", "pending")]
+    alerts = [a for a in await store.get_alerts(user_id) if a.type == "task_alert"]
+    assert len(alerts) == 1
+
+
+async def test_a_run_now_does_not_queue_an_email(env, monkeypatch):
+    """A run the user triggered is not something they were absent for."""
+    from assistant.backend.config import settings
+    from assistant.backend.email.outbox import list_rows
+    from assistant.backend.scheduler.runner import execute_and_record_task
+
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+    monkeypatch.setattr(settings, "email_notify_events", "agent_alert")
+
+    orch, llm, store, user_id = env
+    llm.chat_reply = "Report.\n\nALERT: Restock\nSold out in minutes."
+    fid = await store.upsert_scheduled_task(
+        name="deals", description="", schedule_cron="daily",
+        prompt="Look for deals", owner_user_id=user_id,
+    )
+    ok, _ = await execute_and_record_task(
+        store, orch, fid, "deals", "Look for deals", user_id, email_notify=False
+    )
+    assert ok
+    assert await list_rows(store) == []
+
+
 async def test_run_scheduled_task_can_use_max(env):
     """A task may run on the MAX tier; the request carries the escalation flag.
 

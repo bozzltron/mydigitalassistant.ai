@@ -117,6 +117,11 @@ def init_store(
     """
     global _store, _embed_fn, _embedding_model, _search_tool, _orchestrator
     _store = MemoryStore(db_path) if db_path else None
+    # Initializing the default store also drops any per-request binding left in
+    # this task's context (tests reinitialize per brain; a stale activation would
+    # otherwise point the tools at the previous test's store).
+    _current_store_var.set(None)
+    _current_orchestrator_var.set(None)
     _embed_fn = embed_fn
     _embedding_model = embedding_model or settings.embedding_model
     _search_tool = search_tool
@@ -144,6 +149,7 @@ def _register_builtin_tools() -> None:
         RunScheduledTaskArgs,
         SearchEpisodesArgs,
         SearchFileArgs,
+        SendEmailArgs,
         ThinkArgs,
         UpsertAssociationArgs,
         UpsertSlotArgs,
@@ -172,6 +178,7 @@ def _register_builtin_tools() -> None:
     register_tool("web_search", WebSearchArgs, execute_web_search)
     register_tool("fetch_url", FetchUrlArgs, execute_fetch_url)
     register_tool("download_file", DownloadFileArgs, execute_download_file)
+    register_tool("send_email", SendEmailArgs, execute_send_email)
     register_tool("run_scheduled_task", RunScheduledTaskArgs, execute_run_scheduled_task)
     register_tool("compute", ComputeArgs, execute_compute)
     register_tool("plan", PlanArgs, execute_plan)
@@ -221,6 +228,8 @@ TOOL_TIMEOUTS: dict[str, float] = {
     "web_search": 30.0,
     "fetch_url": 30.0,
     "download_file": 60.0,
+    # The SMTP exchange, with the sender's own timeout as the bound.
+    "send_email": settings.email_timeout + 10,
     "read_file": 10.0,
     "write_file": 10.0,
     "append_file": 10.0,
@@ -682,6 +691,72 @@ async def execute_search_episodes(args: dict, user_id: str, session_id: str = ""
 # ---------------------------------------------------------------------------
 # External tool executors
 # ---------------------------------------------------------------------------
+
+async def execute_send_email(
+    args: dict, user_id: str, session_id: str = ""
+) -> ToolResult:
+    """Send an email (P5). Inline first; a transport failure is queued for retry."""
+    from assistant.backend.config import settings
+    from assistant.backend.email import (
+        EmailDisabledError,
+        EmailInvalidError,
+        EmailNotConfiguredError,
+        EmailRecipientNotAllowedError,
+        send_message,
+    )
+    from assistant.backend.email.outbox import enqueue, record_sent
+
+    store = _current_store()
+    if store is None:
+        return ToolResult(
+            success=False,
+            error="memory is not available, so the email was not sent",
+        )
+
+    subject = (args.get("subject") or "").strip()
+    body = args.get("body") or ""
+    html = args.get("html")
+    to = (args.get("to") or settings.email_to or "").strip()
+    owner = _owner_user_id(user_id)
+
+    try:
+        recipient = await send_message(to, subject, body, html)
+    except (
+        EmailDisabledError,
+        EmailNotConfiguredError,
+        EmailRecipientNotAllowedError,
+        EmailInvalidError,
+    ) as exc:
+        # A refusal the user can act on: do not queue, do not retry.
+        return ToolResult(success=False, error=str(exc))
+    except Exception as exc:
+        # Transport failure: queue it, and tell the model it was queued rather
+        # than claiming a send that did not happen.
+        logger.warning("send_email failed, queueing for retry: %s", exc)
+        try:
+            row_id = await enqueue(
+                store, to, subject, body, html, owner_user_id=owner
+            )
+        except Exception as queue_exc:
+            return ToolResult(
+                success=False,
+                error=f"email failed ({exc}) and could not be queued: {queue_exc}",
+            )
+        return ToolResult(
+            success=True,
+            data={
+                "status": "queued",
+                "row_id": row_id,
+                "detail": f"Send failed ({exc}); queued and will be retried.",
+            },
+        )
+
+    try:
+        await record_sent(store, recipient, subject, owner_user_id=owner)
+    except Exception as exc:  # the send happened; the audit must not undo it
+        logger.warning("email sent but the outbox audit failed: %s", exc)
+    return ToolResult(success=True, data={"status": "sent", "to": recipient})
+
 
 async def execute_web_search(args: dict, user_id: str, session_id: str = "") -> ToolResult:
     """Search the web via configured backend."""

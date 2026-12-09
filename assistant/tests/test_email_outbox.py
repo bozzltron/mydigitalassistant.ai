@@ -1,0 +1,126 @@
+"""P5 — outbox retry/visibility and the two notification composers."""
+
+import pytest
+
+from assistant.backend.config import settings
+from assistant.backend.email import notifications
+from assistant.backend.email.outbox import (
+    drain_outbox,
+    due,
+    enqueue,
+    list_rows,
+    mark_failed,
+    mark_sent,
+)
+from assistant.backend.email.sender import EmailError
+
+
+@pytest.fixture
+def email_on(monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+    monkeypatch.setattr(settings, "email_allowed_recipients", "")
+    monkeypatch.setattr(settings, "email_notify_events", "task_failure,agent_alert")
+    monkeypatch.setattr(settings, "email_max_attempts", 5)
+
+
+async def test_enqueue_due_and_mark_sent(store):
+    row_id = await enqueue(store, "me@test", "Hello", "Body")
+
+    rows = await due(store)
+    assert [r.id for r in rows] == [row_id]
+    assert rows[0].recipient == "me@test"
+
+    await mark_sent(store, row_id)
+
+    assert await due(store) == []
+    listed = await list_rows(store)
+    assert listed[0]["status"] == "sent" and listed[0]["sent_at"]
+
+
+async def test_failures_back_off_then_become_failed(store, monkeypatch):
+    monkeypatch.setattr(settings, "email_max_attempts", 2)
+    row_id = await enqueue(store, "me@test", "Hello", "Body")
+
+    attempts, final = await mark_failed(store, row_id, "connection refused")
+    assert (attempts, final) == (1, False)
+    assert await due(store) == [], "a retry is not due immediately"
+
+    attempts, final = await mark_failed(store, row_id, "connection refused")
+
+    assert (attempts, final) == (2, True)
+    listed = await list_rows(store)
+    assert listed[0]["status"] == "failed"
+    assert "connection refused" in listed[0]["last_error"]
+
+
+async def test_drain_sends_due_rows_and_marks_them(store, monkeypatch):
+    sent: list[tuple[str, str]] = []
+
+    async def fake_send(to, subject, body, html=None):
+        sent.append((to, subject))
+        return to
+
+    monkeypatch.setattr("assistant.backend.email.outbox.send_message", fake_send)
+    await enqueue(store, "me@test", "One", "Body")
+    await enqueue(store, "me@test", "Two", "Body")
+
+    attempted = await drain_outbox(store)
+
+    assert attempted == 2
+    assert sent == [("me@test", "One"), ("me@test", "Two")]
+    assert {r["status"] for r in await list_rows(store)} == {"sent"}
+
+
+async def test_a_row_that_never_sends_raises_a_visible_alert(store, monkeypatch):
+    monkeypatch.setattr(settings, "email_max_attempts", 1)
+
+    async def failing_send(to, subject, body, html=None):
+        raise EmailError("smtp is down")
+
+    monkeypatch.setattr("assistant.backend.email.outbox.send_message", failing_send)
+    user = await store.create_user("owner")
+    await enqueue(store, "me@test", "Doomed", "Body", owner_user_id=user.id)
+
+    await drain_outbox(store)
+
+    listed = await list_rows(store)
+    assert listed[0]["status"] == "failed"
+    alerts = [a for a in await store.get_alerts(user.id) if a.type == "email_failure"]
+    assert len(alerts) == 1
+    assert "Doomed" in alerts[0].message
+
+
+async def test_notifications_queue_the_two_allowed_events(store, email_on):
+    user = await store.create_user("owner")
+
+    await notifications.notify_task_failure(store, user.id, "deals", "boom")
+    await notifications.notify_agent_alert(
+        store, user.id, "Restock", "It sold out in minutes.", "deals"
+    )
+
+    rows = await list_rows(store)
+    subjects = {r["subject"] for r in rows}
+    assert subjects == {"Task failed: deals", "Restock"}
+    assert all(r["status"] == "pending" for r in rows)
+
+
+async def test_notifications_respect_the_event_toggle(store, email_on, monkeypatch):
+    monkeypatch.setattr(settings, "email_notify_events", "task_failure")
+    user = await store.create_user("owner")
+
+    await notifications.notify_agent_alert(store, user.id, "Restock", "text")
+
+    assert await list_rows(store) == []
+
+
+async def test_notifications_do_nothing_when_email_is_off(store, monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", False)
+    user = await store.create_user("owner")
+
+    await notifications.notify_task_failure(store, user.id, "deals", "boom")
+    await notifications.notify_agent_alert(store, user.id, "Restock", "text")
+
+    assert await list_rows(store) == []

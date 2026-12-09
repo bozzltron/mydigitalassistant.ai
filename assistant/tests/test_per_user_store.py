@@ -480,3 +480,56 @@ def test_the_turn_chain_writes_to_the_session_account(env, monkeypatch):
         )
         bob = {f["name"] for f in client.get("/memory/frames").json()}
         assert "turn_2" in bob and "turn_1" not in bob
+
+
+def test_email_test_is_gated_and_disabled_by_default(env, monkeypatch):
+    """The route needs a session and refuses while email is off."""
+    with TestClient(main_mod.app) as client:
+        assert client.post("/email/test").status_code == 401
+
+        _login(client, "alice", "alice-password")
+        monkeypatch.setattr(settings, "email_enabled", False)
+        r = client.post("/email/test")
+        assert r.status_code == 400
+        assert "disabled" in r.json()["detail"].lower()
+
+
+def test_email_test_sends_and_appears_in_the_outbox(env, monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+    monkeypatch.setattr(main_mod, "_email_test_times", {})
+
+    async def fake_send(to, subject, body, html=None):
+        return to
+
+    monkeypatch.setattr("assistant.backend.email.send_message", fake_send)
+
+    with TestClient(main_mod.app) as client:
+        _login(client, "alice", "alice-password")
+        r = client.post("/email/test")
+        assert r.status_code == 200
+        assert r.json() == {"status": "sent", "to": "me@test"}
+
+        rows = client.get("/email/outbox").json()["rows"]
+        assert rows[0]["status"] == "sent"
+        assert rows[0]["subject"] == "MyDigitalAssistant test email"
+
+        # A second immediate test is rate-limited.
+        assert client.post("/email/test").status_code == 429
+
+
+def test_a_recipient_outside_the_allowlist_is_refused_by_the_route(env, monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+    monkeypatch.setattr(settings, "email_allowed_recipients", "")
+    monkeypatch.setattr(main_mod, "_email_test_times", {})
+
+    with TestClient(main_mod.app) as client:
+        _login(client, "alice", "alice-password")
+        r = client.post("/email/test", params={"to": "someone@else.test"})
+        assert r.status_code == 400
+        assert "allow" in r.json()["detail"].lower()

@@ -863,6 +863,10 @@ Endpoint: `POST /summarize` with body `{"session_id": "..."}`
 - `backend/auth/brains.py` — the per-account brain registry: path, key, store,
   retriever, orchestrator, sandbox root. `brain_path()` is the single source for
   where `user-<id>.db` lives.
+- `backend/email/` — P5 outbound email: the SMTP sender and HTML sanitizer, the
+  per-brain `email_outbox` with retry, and the two automatic notifications.
+  `docs/EMAIL.md` is the operator's page; the tool is registered only when
+  `EMAIL_ENABLED` and SMTP are configured.
 - `docs/IDENTITY.md` — the operator's map of sign-in, keys, per-user brains, the
   scheduler escrow, lifecycle, and moving an install.
 - `backend/memory/store.py` — MemoryStore CRUD over SQLite; `export_brain`/`import_brain`.

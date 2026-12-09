@@ -26,6 +26,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 from assistant.backend.config import settings
 from assistant.backend.db.sqlcipher import open_checked_db
+from assistant.backend.email.notifications import (
+    notify_agent_alert,
+    notify_task_failure,
+)
+from assistant.backend.email.outbox import drain_outbox
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.orchestrator import SCHEDULED_TASK_ALERT_PREFIX, Orchestrator
 from assistant.backend.pipeline.transcript import strip_response_footers
@@ -185,6 +190,7 @@ async def execute_and_record_task(
     task_name: str,
     task_prompt: str,
     owner_user_id: int,
+    email_notify: bool = True,
 ) -> tuple[bool, str]:
     """Run a scheduled task and record all memory artifacts.
 
@@ -270,6 +276,14 @@ async def execute_and_record_task(
                     "Task '%s' raised an agent alert: %s",
                     task_name, agent_alert_title,
                 )
+                if email_notify:
+                    await notify_agent_alert(
+                        store,
+                        owner_user_id,
+                        agent_alert_title,
+                        agent_alert_message,
+                        task_name,
+                    )
             except Exception as e:
                 logger.warning("Failed to create agent alert: %s", e)
 
@@ -303,6 +317,10 @@ async def execute_and_record_task(
         #
         # `task_failure` rather than `task_result`, so the two are distinguishable
         # in the brain and a future reader can see the distinction was deliberate.
+        if email_notify:
+            await notify_task_failure(
+                store, owner_user_id, task_name, str(exc)
+            )
         try:
             await store.create_alert(
                 user_id=owner_user_id,
@@ -597,6 +615,13 @@ async def _scheduler_loop(
                 ):
                     await _run_summarization(store, orchestrator)
                     state["summarization"] = datetime.now(UTC)
+
+                # Outbound mail queued by the tool or by an alert. Bounded per
+                # cycle; a transport failure stays in the outbox and retries.
+                try:
+                    await drain_outbox(store)
+                except Exception as exc:
+                    logger.warning("Outbox drain failed: %s", exc)
 
                 due = await store.get_due_scheduled_tasks()
                 if due:

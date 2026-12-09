@@ -15,6 +15,21 @@ from assistant.backend.pipeline.search import WebSearchTool
 
 
 @pytest.fixture(autouse=True)
+def _reset_active_brain():
+    """Each test starts and ends with no per-request brain binding.
+
+    In the app `activate_brain` is scoped to one asyncio task and dies with it.
+    Under pytest the same context can outlive a test, so a leaked binding would
+    point a later test's tools at the previous test's store.
+    """
+    from assistant.backend.pipeline.tool_executor import activate_brain
+
+    activate_brain(None, None)
+    yield
+    activate_brain(None, None)
+
+
+@pytest.fixture(autouse=True)
 def _auth_off_by_default(monkeypatch):
     """Run the suite in the open rollout, whatever the host `.env` says.
 

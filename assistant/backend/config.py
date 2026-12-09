@@ -103,6 +103,26 @@ class Settings(BaseSettings):
     # login. Each environment sets its own name.
     session_cookie_name: str = "session"
 
+    # P5: outbound email. Off by default; every send is a deliberate egress.
+    # SMTP credentials live here (.env) only, never in the database.
+    email_enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    # starttls (587) | ssl (465) | none. `none` is refused unless the host is
+    # loopback, so a plaintext password cannot cross a network.
+    smtp_tls: str = "starttls"
+    email_to: str = ""
+    # Extra recipients the send_email tool may name, comma separated. EMAIL_TO is
+    # always allowed. A prompt-injected task cannot mail an arbitrary address.
+    email_allowed_recipients: str = ""
+    # Which automatic notifications email: task_failure, agent_alert.
+    email_notify_events: str = "task_failure,agent_alert"
+    email_max_attempts: int = 5
+    email_timeout: float = 30.0
+
     # Web search settings (always enabled - core requirement)
     search_base_url: str = "http://127.0.0.1:8080"    # SearXNG default
     search_timeout: float = 90.0

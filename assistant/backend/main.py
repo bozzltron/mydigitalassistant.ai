@@ -734,6 +734,85 @@ async def get_settings() -> dict:
     }
 
 
+# --- P5: email -------------------------------------------------------------
+# Sending is a deliberate egress; these routes exist so the CLI and a future
+# settings page can test the SMTP configuration and see the outbox without
+# opening the database.
+
+_email_test_times: dict[int, float] = {}
+
+
+@app.post("/email/test")
+async def email_test(
+    to: str | None = None,
+    store: MemoryStore = _Depends(get_store),
+    _account=_Depends(current_account),
+):
+    """Send one test message to the household address (or an allowlisted one)."""
+    from assistant.backend.email import (
+        EmailDisabledError,
+        EmailError,
+        EmailInvalidError,
+        EmailNotConfiguredError,
+        EmailRecipientNotAllowedError,
+        send_message,
+    )
+    from assistant.backend.email.outbox import record_sent
+
+    if not settings.email_enabled:
+        raise HTTPException(
+            status_code=400, detail="Email is disabled (EMAIL_ENABLED=false)."
+        )
+    recipient = (to or settings.email_to or "").strip()
+    if not recipient:
+        raise HTTPException(
+            status_code=400, detail="Set EMAIL_TO in .env (or pass ?to=)."
+        )
+
+    key = _account.id if _account is not None else 0
+    now = time.time()
+    if now - _email_test_times.get(key, 0) < 30:
+        raise HTTPException(
+            status_code=429, detail="One test send per 30 seconds."
+        )
+    _email_test_times[key] = now
+
+    try:
+        sent_to = await send_message(
+            recipient,
+            "MyDigitalAssistant test email",
+            "This is a test message from your assistant. If you can read this, "
+            "SMTP is configured correctly.",
+        )
+    except (
+        EmailDisabledError,
+        EmailNotConfiguredError,
+        EmailRecipientNotAllowedError,
+        EmailInvalidError,
+    ) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmailError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    owner = _account.id if _account is not None else None
+    try:
+        await record_sent(store, sent_to, "MyDigitalAssistant test email", owner)
+    except Exception as exc:  # the mail left; the audit must not fail the request
+        logger.warning("test email sent but outbox audit failed: %s", exc)
+    return {"status": "sent", "to": sent_to}
+
+
+@app.get("/email/outbox")
+async def email_outbox(
+    limit: int = 50,
+    store: MemoryStore = _Depends(get_store),
+):
+    """The signed-in account's recent sends and failures (no message bodies)."""
+    from assistant.backend.email.outbox import list_rows
+
+    return {"rows": await list_rows(store, limit=max(1, min(limit, 200)))}
+
+
 # --- Map: a GeoJSON file in the sandbox (docs/MAPS.md) ---
 
 # An ordinary sandbox file at the sandbox root, so the agent reaches it with the
@@ -2766,6 +2845,7 @@ async def run_task_now(
         task_name=task_name,
         task_prompt=task_prompt,
         owner_user_id=owner_user_id,
+        email_notify=False,
     )
     
     summary = result[:2000] if result else ""

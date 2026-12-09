@@ -19,6 +19,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from pydantic import BaseModel, Field
 
+from assistant.backend.config import settings
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.context_budget import content_char_limit
 from assistant.backend.pipeline.llm_client import (
@@ -545,6 +546,32 @@ class DownloadFileArgs(BaseModel):
     )
 
 
+class SendEmailArgs(BaseModel):
+    subject: str = Field(..., description="Subject line")
+    body: str = Field(
+        ...,
+        description=(
+            "Plain-text body. Always required — every mail client can read it, "
+            "and it is the part that is sent when `html` is also given."
+        ),
+    )
+    html: str | None = Field(
+        None,
+        description=(
+            "Optional formatted version (headings, lists, tables, links). Sent as "
+            "the HTML alternative; the plain-text body is still included. Use only "
+            "when the user asks for formatting."
+        ),
+    )
+    to: str | None = Field(
+        None,
+        description=(
+            "Recipient address. Defaults to the household address. Must be the "
+            "household address or one in EMAIL_ALLOWED_RECIPIENTS."
+        ),
+    )
+
+
 class ReadFileArgs(BaseModel):
     path: str | None = Field(
         None,
@@ -970,6 +997,19 @@ def builtin_tools(
             DownloadFileArgs,
         ),
         _make_def(
+            "send_email",
+            (
+                "Send an email on the user's behalf. Use only when the user asks "
+                "to send something (or a scheduled task's instruction says to). "
+                "`body` is plain text and always required; add `html` only when "
+                "the user asks for formatting, and it will be sent alongside a "
+                "text version. The recipient defaults to the household address "
+                "and other addresses must be allowlisted. Say plainly whether the "
+                "message was sent or queued for retry."
+            ),
+            SendEmailArgs,
+        ),
+        _make_def(
             "run_scheduled_task",
             "Execute a scheduled task by name immediately (run_now).",
             RunScheduledTaskArgs,
@@ -999,6 +1039,16 @@ def builtin_tools(
             FinalizeArgs,
         ),
     ]
+
+    # Gate send_email on email being enabled and SMTP being configured. The
+    # executor still refuses a call, but the model should not see a tool the
+    # deployment cannot use.
+    if not (
+        settings.email_enabled
+        and settings.smtp_host.strip()
+        and (settings.smtp_from.strip() or settings.smtp_user.strip())
+    ):
+        tools = [t for t in tools if t["function"]["name"] != "send_email"]
 
     # Gate web_search on search_tool being enabled
     if search_tool is not None and getattr(search_tool, "enabled", False):

@@ -241,6 +241,27 @@ CREATE INDEX IF NOT EXISTS idx_wm_access_count ON working_memory(access_count);
 
 -- An alert is a frame of type 'alert', not a table. See store.ALERT_FRAME_TYPE
 -- and assistant/AGENTS.md, "The presence rule".
+
+-- P5: outbound email, per brain. A row is written before the send and updated
+-- after, so a failed send is visible and retried. The body lives in the
+-- account's encrypted brain, not in a side file.
+CREATE TABLE IF NOT EXISTS email_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_user_id INTEGER,
+    recipient TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    html TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    sent_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_outbox_due
+    ON email_outbox(status, next_attempt_at);
 """
 
 

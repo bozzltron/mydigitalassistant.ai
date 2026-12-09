@@ -121,3 +121,29 @@ def test_an_unwritable_session_file_fails_clearly_and_revokes(tmp_path, monkeypa
         _client(handler).login("alice", "alice-password")
 
     assert paths == ["/auth/login", "/auth/logout"]
+
+
+def test_email_test_calls_the_backend_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASSISTANT_SESSION_FILE", str(tmp_path / "sessions.json"))
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        return httpx.Response(200, json={"status": "sent", "to": "me@test"})
+
+    result = _client(handler).email_test("me@test")
+
+    assert result["to"] == "me@test"
+    assert seen["path"] == "/email/test"
+
+
+def test_email_test_reports_the_server_error(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("ASSISTANT_SESSION_FILE", str(tmp_path / "sessions.json"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"detail": "Email is disabled."})
+
+    with pytest.raises(RuntimeError, match="disabled"):
+        _client(handler).email_test()

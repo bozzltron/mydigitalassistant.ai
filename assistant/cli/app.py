@@ -124,6 +124,14 @@ class BackendClient:
         r.raise_for_status()
         return r.json()
 
+    def email_test(self, to: str | None = None) -> dict:
+        params = {"to": to} if to else {}
+        r = self.client.post("/email/test", params=params)
+        if r.status_code >= 400:
+            detail = r.json().get("detail", f"HTTP {r.status_code}")
+            raise RuntimeError(detail)
+        return r.json()
+
     def list_frames(self, type: str | None = None) -> list[dict]:
         r = self.client.get("/memory/frames", params={"type": type} if type else {})
         r.raise_for_status()
@@ -939,6 +947,16 @@ def cmd_db_reembed(args: argparse.Namespace, client: BackendClient) -> None:
         sys.exit(1)
 
 
+def cmd_email_test(args: argparse.Namespace, client: BackendClient) -> None:
+    """Send one test message through the backend's SMTP configuration."""
+    try:
+        result = client.email_test(args.to)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        console.print(f"[red]Test send failed: {exc}[/red]")
+        raise SystemExit(1) from exc
+    console.print(f"[green]Test email sent to {result['to']}.[/green]")
+
+
 def cmd_login(args: argparse.Namespace, client: BackendClient) -> None:
     """Sign in and save the session cookie for later commands."""
     name = args.name or Prompt.ask("Name")
@@ -1159,6 +1177,14 @@ def main() -> None:
     p_db_reembed.set_defaults(func=cmd_db_reembed)
 
     # status
+    p_email = subparsers.add_parser("email", help="Outbound email (P5)")
+    email_sub = p_email.add_subparsers(dest="email_command", required=True)
+    p_email_test = email_sub.add_parser(
+        "test", help="Send one test message using the backend's SMTP config"
+    )
+    p_email_test.add_argument("--to", help="Recipient (default: EMAIL_TO)")
+    p_email_test.set_defaults(func=cmd_email_test)
+
     p_login = subparsers.add_parser(
         "login", help="Sign in (needed when AUTH_ENABLED=true)"
     )
