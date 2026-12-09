@@ -201,3 +201,56 @@ async def test_a_failing_alert_does_not_lose_the_failed_row(
     await drain_outbox(store)  # must not raise
 
     assert (await list_rows(store))[0]["status"] == "failed"
+
+
+async def test_the_outbox_worker_drains_a_due_row(store, monkeypatch):
+    """Mail runs on its own worker; this is the path that actually sends it."""
+    import asyncio
+
+    from assistant.backend.scheduler import runner
+
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+
+    async def fake_send(to, subject, body, html=None):
+        return to
+
+    monkeypatch.setattr("assistant.backend.email.outbox.send_message", fake_send)
+    await enqueue(store, "me@test", "Worker", "Body")
+
+    brain = runner.ScheduledBrain(
+        label="owner", store=store, orchestrator=None, activate=lambda: None
+    )
+
+    async def provide():
+        return [brain]
+
+    monkeypatch.setattr(runner, "SHUTDOWN", False)
+    task = asyncio.create_task(runner._outbox_worker(provide))
+    try:
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if (await list_rows(store))[0]["status"] == "sent":
+                break
+        monkeypatch.setattr(runner, "SHUTDOWN", True)
+        await asyncio.wait_for(task, timeout=5)
+    finally:
+        task.cancel()
+
+    assert (await list_rows(store))[0]["status"] == "sent"
+
+
+def test_the_task_loop_does_not_drain_the_outbox():
+    """Structural pin: the drain moved to its own worker (r-02).
+
+    A slow SMTP host must not delay due tasks, so `_scheduler_loop` must not
+    await the drain, and `start_scheduler` must run both.
+    """
+    import inspect
+
+    from assistant.backend.scheduler import runner
+
+    assert "drain_outbox" not in inspect.getsource(runner._scheduler_loop)
+    assert "_outbox_worker" in inspect.getsource(runner.start_scheduler)

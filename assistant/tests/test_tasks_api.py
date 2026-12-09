@@ -241,7 +241,16 @@ def test_run_now_does_not_queue_an_email(client, stub_llm, monkeypatch):
     monkeypatch.setattr(settings, "email_notify_events", "agent_alert")
 
     client.post("/tasks/create", json={"name": "deals", "prompt": "look for deals"})
-    stub_llm.chat_reply = "Report.\n\nALERT: Restock\nSold out in minutes."
+    # The test orchestrator's real run returns "web search is unavailable" with
+    # this stub, which would make the assertion vacuous. Return an ALERT report
+    # directly, so the only thing that keeps the outbox empty is the route's
+    # `email_notify=False`.
+    orchestrator = app.dependency_overrides[get_orchestrator]()
+
+    async def alerting_run(prompt, user_id, task_name, use_max=False):
+        return "Report.\n\nALERT: Restock\nSold out in minutes."
+
+    monkeypatch.setattr(orchestrator, "run_scheduled_task", alerting_run)
 
     r = client.post("/tasks/run-now/deals")
     assert r.status_code == 200
