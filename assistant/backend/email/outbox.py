@@ -157,6 +157,10 @@ async def drain_outbox(store: MemoryStore, limit: int = 5) -> int:
     stop the cycle: the row is retried with backoff, and after the final attempt
     it becomes `failed` and raises an alert for that account.
     """
+    if not settings.email_enabled or not settings.smtp_host.strip():
+        # Turning email off must not fail or alert on mail queued while it was on;
+        # the rows stay pending until it is enabled again.
+        return 0
     attempted = 0
     for row in await due(store, limit=limit):
         attempted += 1

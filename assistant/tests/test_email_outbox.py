@@ -56,7 +56,7 @@ async def test_failures_back_off_then_become_failed(store, monkeypatch):
     assert "connection refused" in listed[0]["last_error"]
 
 
-async def test_drain_sends_due_rows_and_marks_them(store, monkeypatch):
+async def test_drain_sends_due_rows_and_marks_them(store, email_on, monkeypatch):
     sent: list[tuple[str, str]] = []
 
     async def fake_send(to, subject, body, html=None):
@@ -74,7 +74,7 @@ async def test_drain_sends_due_rows_and_marks_them(store, monkeypatch):
     assert {r["status"] for r in await list_rows(store)} == {"sent"}
 
 
-async def test_a_row_that_never_sends_raises_a_visible_alert(store, monkeypatch):
+async def test_a_row_that_never_sends_raises_a_visible_alert(store, email_on, monkeypatch):
     monkeypatch.setattr(settings, "email_max_attempts", 1)
 
     async def failing_send(to, subject, body, html=None):
@@ -124,3 +124,13 @@ async def test_notifications_do_nothing_when_email_is_off(store, monkeypatch):
     await notifications.notify_agent_alert(store, user.id, "Restock", "text")
 
     assert await list_rows(store) == []
+
+
+async def test_draining_is_a_noop_when_email_is_off(store, monkeypatch):
+    """Queued mail waits; disabling email must not fail it or raise alerts."""
+    await enqueue(store, "me@test", "Later", "Body")
+    monkeypatch.setattr(settings, "email_enabled", False)
+
+    assert await drain_outbox(store) == 0
+
+    assert (await list_rows(store))[0]["status"] == "pending"
