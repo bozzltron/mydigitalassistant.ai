@@ -11,11 +11,17 @@ import logging
 
 from assistant.backend.config import settings
 from assistant.backend.email.outbox import enqueue
+from assistant.backend.email.sender import configured
 from assistant.backend.memory.store import MemoryStore
 
 logger = logging.getLogger(__name__)
 
 MAX_BODY_CHARS = 5000
+
+
+def _subject(text: str) -> str:
+    """One line: a task name or model-written title may contain a newline."""
+    return " ".join((text or "").split())[:200] or "Notification"
 
 
 def _events() -> set[str]:
@@ -28,9 +34,7 @@ def _events() -> set[str]:
 
 def enabled_for(event: str) -> bool:
     return bool(
-        settings.email_enabled
-        and settings.smtp_host.strip()
-        and (settings.smtp_from.strip() or settings.smtp_user.strip())
+        configured()
         and settings.email_to.strip()
         and event.lower() in _events()
     )
@@ -46,7 +50,7 @@ async def _enqueue(
         await enqueue(
             store,
             settings.email_to.strip(),
-            subject[:200],
+            _subject(subject),
             body[:MAX_BODY_CHARS],
             owner_user_id=owner_user_id,
         )
@@ -65,7 +69,7 @@ async def notify_task_failure(
     await _enqueue(
         store,
         owner_user_id,
-        f"Task failed: {task_name}",
+        f"Task failed: {_subject(task_name)}",
         (
             f"Your scheduled task '{task_name}' failed to run:\n\n{error}\n\n"
             "It will try again on its next scheduled run."

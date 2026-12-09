@@ -19,7 +19,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from pydantic import BaseModel, Field
 
-from assistant.backend.config import settings
+from assistant.backend.email.sender import configured as email_configured
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.context_budget import content_char_limit
 from assistant.backend.pipeline.llm_client import (
@@ -1043,11 +1043,7 @@ def builtin_tools(
     # Gate send_email on email being enabled and SMTP being configured. The
     # executor still refuses a call, but the model should not see a tool the
     # deployment cannot use.
-    if not (
-        settings.email_enabled
-        and settings.smtp_host.strip()
-        and (settings.smtp_from.strip() or settings.smtp_user.strip())
-    ):
+    if not email_configured():
         tools = [t for t in tools if t["function"]["name"] != "send_email"]
 
     # Gate web_search on search_tool being enabled

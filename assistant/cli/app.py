@@ -128,7 +128,10 @@ class BackendClient:
         params = {"to": to} if to else {}
         r = self.client.post("/email/test", params=params)
         if r.status_code >= 400:
-            detail = r.json().get("detail", f"HTTP {r.status_code}")
+            try:
+                detail = r.json().get("detail", f"HTTP {r.status_code}")
+            except ValueError:
+                detail = r.text.strip()[:300] or f"HTTP {r.status_code}"
             raise RuntimeError(detail)
         return r.json()
 

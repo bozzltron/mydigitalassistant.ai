@@ -78,7 +78,8 @@ never emails: the presence rule. Both are toggleable with `EMAIL_NOTIFY_EVENTS`.
 
 Every send writes a row to the account's `email_outbox` (in its brain):
 
-- `pending` rows are drained by the per-account scheduler, at most five per cycle;
+- `pending` rows are drained by the per-account scheduler, at most five per cycle
+  (with `SCHEDULER_ENABLED=false` a queued retry waits until it is enabled);
 - a failure backs off 1m → 5m → 15m → 1h → 6h, up to `EMAIL_MAX_ATTEMPTS`;
 - after the last attempt the row becomes `failed` **and** raises an in-app
   `email_failure` alert, so it is not silent;

@@ -226,3 +226,24 @@ class TestOwnership:
         # Each sees the name they gave it, not an internal handle.
         assert client.get("/tasks/list").json()[0]["name"] == "morning"
         assert their_client.get("/tasks/list").json()[0]["name"] == "morning"
+
+
+def test_run_now_does_not_queue_an_email(client, stub_llm, monkeypatch):
+    """A run the user just triggered is not something they were away for.
+
+    This pins `email_notify=False` at the route: if it were dropped, the default
+    (True) would enqueue an email for the alert in this stub's report.
+    """
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from", "Assistant <assistant@test>")
+    monkeypatch.setattr(settings, "email_to", "me@test")
+    monkeypatch.setattr(settings, "email_notify_events", "agent_alert")
+
+    client.post("/tasks/create", json={"name": "deals", "prompt": "look for deals"})
+    stub_llm.chat_reply = "Report.\n\nALERT: Restock\nSold out in minutes."
+
+    r = client.post("/tasks/run-now/deals")
+    assert r.status_code == 200
+
+    assert client.get("/email/outbox").json()["rows"] == []

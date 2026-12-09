@@ -147,3 +147,19 @@ def test_email_test_reports_the_server_error(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="disabled"):
         _client(handler).email_test()
+
+
+def test_email_test_survives_a_non_json_error_body(tmp_path, monkeypatch):
+    """A proxy's HTML error page must read as an error, not a JSON traceback."""
+    import pytest
+
+    monkeypatch.setenv("ASSISTANT_SESSION_FILE", str(tmp_path / "sessions.json"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            502, text="<html><body>Bad gateway</body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+    with pytest.raises(RuntimeError, match="Bad gateway"):
+        _client(handler).email_test()

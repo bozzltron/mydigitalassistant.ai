@@ -7,6 +7,7 @@ from assistant.backend.email.outbox import list_rows
 from assistant.backend.email.sender import (
     EmailError,
     EmailRecipientNotAllowedError,
+    EmailTimeoutError,
 )
 from assistant.backend.pipeline.tool_executor import (
     activate_brain,
@@ -104,3 +105,17 @@ async def test_an_explicit_recipient_is_passed_through(active_store, monkeypatch
     )
 
     assert seen == ["partner@test"]
+
+
+async def test_a_timeout_is_reported_and_not_queued(active_store, monkeypatch):
+    async def timeout_send(to, subject, body, html=None):
+        raise EmailTimeoutError("may have been delivered")
+
+    monkeypatch.setattr("assistant.backend.email.send_message", timeout_send)
+
+    result = await execute_send_email({"subject": "Hello", "body": "Body"}, "1")
+
+    assert not result.success
+    assert "not retried" in result.error
+    rows = await list_rows(active_store)
+    assert rows[0]["status"] == "failed", "a timeout is not a pending retry"

@@ -702,9 +702,10 @@ async def execute_send_email(
         EmailInvalidError,
         EmailNotConfiguredError,
         EmailRecipientNotAllowedError,
+        EmailTimeoutError,
         send_message,
     )
-    from assistant.backend.email.outbox import enqueue, record_sent
+    from assistant.backend.email.outbox import enqueue, record_failed, record_sent
 
     store = _current_store()
     if store is None:
@@ -729,6 +730,17 @@ async def execute_send_email(
     ) as exc:
         # A refusal the user can act on: do not queue, do not retry.
         return ToolResult(success=False, error=str(exc))
+    except EmailTimeoutError as exc:
+        # Ambiguous: it may have been delivered. A retry could send a second copy,
+        # so record it as failed and tell the model plainly.
+        try:
+            await record_failed(store, to, subject, str(exc), owner)
+        except Exception as audit_exc:
+            logger.warning("timed-out email audit failed: %s", audit_exc)
+        return ToolResult(
+            success=False,
+            error=f"{exc}. It was not retried, so check the inbox before resending.",
+        )
     except Exception as exc:
         # Transport failure: queue it, and tell the model it was queued rather
         # than claiming a send that did not happen.

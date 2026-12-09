@@ -12,6 +12,7 @@ from assistant.backend.email.sender import (
     EmailInvalidError,
     EmailNotConfiguredError,
     EmailRecipientNotAllowedError,
+    EmailTimeoutError,
     is_allowed_recipient,
     send_message,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "EmailInvalidError",
     "EmailNotConfiguredError",
     "EmailRecipientNotAllowedError",
+    "EmailTimeoutError",
     "is_allowed_recipient",
     "send_message",
 ]

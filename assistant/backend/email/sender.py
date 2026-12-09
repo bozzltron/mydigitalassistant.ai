@@ -43,6 +43,10 @@ class EmailInvalidError(EmailError):
     """A header or body is invalid (newline injection, too large, bad address)."""
 
 
+class EmailTimeoutError(EmailError):
+    """The send did not finish in time; the message may already have been delivered."""
+
+
 def _no_newlines(value: str, field: str) -> str:
     if "\r" in value or "\n" in value:
         raise EmailInvalidError(f"{field} must not contain a line break")
@@ -117,19 +121,24 @@ def _build_message(to: str, subject: str, text: str, html: str | None) -> EmailM
     subject = _no_newlines(subject.strip(), "subject")
     if not subject:
         raise EmailInvalidError("subject is required")
+    if not text.strip():
+        raise EmailInvalidError("the plain-text body is required")
     if len(text) > MAX_TEXT_CHARS:
         raise EmailInvalidError(f"text body exceeds {MAX_TEXT_CHARS} characters")
     message = EmailMessage()
-    message["From"] = _sender()
-    message["To"] = to
-    message["Subject"] = subject
-    # The text part is always present; HTML is an alternative, never a replacement.
-    message.set_content(text)
-    if html:
-        cleaned = sanitize_html(html)
-        if len(cleaned) > MAX_HTML_CHARS:
-            raise EmailInvalidError(f"HTML body exceeds {MAX_HTML_CHARS} characters")
-        message.add_alternative(cleaned, subtype="html")
+    try:
+        message["From"] = _sender()
+        message["To"] = to
+        message["Subject"] = subject
+        # The text part is always present; HTML is an alternative, never a replacement.
+        message.set_content(text)
+        if html:
+            cleaned = sanitize_html(html)
+            if len(cleaned) > MAX_HTML_CHARS:
+                raise EmailInvalidError(f"HTML body exceeds {MAX_HTML_CHARS} characters")
+            message.add_alternative(cleaned, subtype="html")
+    except UnicodeEncodeError as exc:
+        raise EmailInvalidError("the message contains characters the mail cannot encode") from exc
     return message
 
 
@@ -158,6 +167,11 @@ def _send_sync(to: str, subject: str, text: str, html: str | None) -> None:
         if settings.smtp_user:
             server.login(settings.smtp_user, settings.smtp_password)
         server.send_message(message)
+    except TimeoutError as exc:
+        # A timeout during DATA is ambiguous: the server may have accepted it.
+        raise EmailTimeoutError(
+            "the SMTP server did not answer in time; the message may have been delivered"
+        ) from exc
     finally:
         try:
             server.quit()
@@ -176,6 +190,14 @@ async def send_message(to: str, subject: str, text: str, html: str | None = None
         raise EmailDisabledError("email is disabled (EMAIL_ENABLED=false)")
     if not settings.smtp_host.strip():
         raise EmailNotConfiguredError("SMTP_HOST is not set")
+    if not (settings.smtp_from.strip() or settings.smtp_user.strip()):
+        raise EmailNotConfiguredError("SMTP_FROM (or SMTP_USER) is not set")
+    # Cap before parsing: sanitizing a multi-megabyte body on the event loop is
+    # the expensive part, and the cap is cheaper than the parse.
+    if len(text) > MAX_TEXT_CHARS:
+        raise EmailInvalidError(f"text body exceeds {MAX_TEXT_CHARS} characters")
+    if html and len(html) > MAX_HTML_CHARS:
+        raise EmailInvalidError(f"HTML body exceeds {MAX_HTML_CHARS} characters")
     recipient = normalize_address(to)
     if not is_allowed_recipient(recipient):
         raise EmailRecipientNotAllowedError(
@@ -191,7 +213,9 @@ async def send_message(to: str, subject: str, text: str, html: str | None = None
             timeout=settings.email_timeout + 5,
         )
     except TimeoutError as exc:
-        raise EmailError("the SMTP server did not answer in time") from exc
+        raise EmailTimeoutError(
+            "the SMTP server did not answer in time; the message may have been delivered"
+        ) from exc
     except EmailError:
         raise
     except Exception as exc:

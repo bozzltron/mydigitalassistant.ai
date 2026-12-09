@@ -616,13 +616,6 @@ async def _scheduler_loop(
                     await _run_summarization(store, orchestrator)
                     state["summarization"] = datetime.now(UTC)
 
-                # Outbound mail queued by the tool or by an alert. Bounded per
-                # cycle; a transport failure stays in the outbox and retries.
-                try:
-                    await drain_outbox(store)
-                except Exception as exc:
-                    logger.warning("Outbox drain failed: %s", exc)
-
                 due = await store.get_due_scheduled_tasks()
                 if due:
                     logger.info(
@@ -682,6 +675,36 @@ async def _wait_for_poll(seconds: float = POLL_SECONDS) -> None:
     _WAKE = False
 
 
+OUTBOX_POLL_SECONDS = 30
+
+
+async def _outbox_worker(
+    provide_brains: Callable[[], Awaitable[list[ScheduledBrain]]],
+) -> None:
+    """Drain each account's outbox on its own clock.
+
+    Separate from the task loop on purpose: a slow or blackholed SMTP host must
+    not delay every account's due tasks. It uses a plain sleep rather than the
+    shared wake flag, which belongs to the task loop.
+    """
+    while not SHUTDOWN:
+        try:
+            for brain in await provide_brains():
+                if SHUTDOWN:
+                    break
+                brain.activate()
+                await drain_outbox(brain.store)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Outbox worker error: %s", exc)
+        sleeps = int(OUTBOX_POLL_SECONDS / _POLL_SLICE)
+        for _ in range(sleeps):
+            if SHUTDOWN:
+                return
+            await asyncio.sleep(_POLL_SLICE)
+
+
 async def start_scheduler(
     provide_brains: Callable[[], Awaitable[list[ScheduledBrain]]],
 ) -> None:
@@ -691,7 +714,14 @@ async def start_scheduler(
     brain when auth is off). Signal handlers are set in the lifespan (main
     thread), not here.
     """
+    tasks = [
+        asyncio.create_task(_scheduler_loop(provide_brains)),
+        asyncio.create_task(_outbox_worker(provide_brains)),
+    ]
     try:
-        await _scheduler_loop(provide_brains)
+        await asyncio.gather(*tasks)
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         logger.info("Scheduler loop stopped")

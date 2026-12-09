@@ -48,6 +48,10 @@ export default defineConfig({
         target: 'http://assistant:8000',
         changeOrigin: true,
       },
+      '/email': {
+        target: 'http://assistant:8000',
+        changeOrigin: true,
+      },
       '/settings': {
         target: 'http://assistant:8000',
         changeOrigin: true,

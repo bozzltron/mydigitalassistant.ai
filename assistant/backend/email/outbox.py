@@ -14,7 +14,11 @@ from datetime import UTC, datetime, timedelta
 
 from assistant.backend.config import settings
 from assistant.backend.db.sqlcipher import open_checked_db
-from assistant.backend.email.sender import EmailError, send_message
+from assistant.backend.email.sender import (
+    EmailError,
+    EmailTimeoutError,
+    send_message,
+)
 from assistant.backend.memory.store import MemoryStore
 
 logger = logging.getLogger(__name__)
@@ -84,6 +88,25 @@ async def record_sent(
         return int(cursor.lastrowid)
 
 
+async def record_failed(
+    store: MemoryStore,
+    to: str,
+    subject: str,
+    error: str,
+    owner_user_id: int | None = None,
+) -> int:
+    """Record an inline send that timed out ambiguously; it is not retried."""
+    async with _open(store) as db:
+        cursor = await db.execute(
+            "INSERT INTO email_outbox "
+            "(owner_user_id, recipient, subject, body, html, status, attempts, "
+            "last_error) VALUES (?, ?, ?, '', NULL, 'failed', 1, ?)",
+            (owner_user_id, to, subject, error[:1000]),
+        )
+        await db.commit()
+        return int(cursor.lastrowid)
+
+
 async def due(store: MemoryStore, limit: int = 5) -> list[OutboxRow]:
     now = _now().isoformat()
     async with _open(store) as db:
@@ -101,8 +124,8 @@ async def due(store: MemoryStore, limit: int = 5) -> list[OutboxRow]:
 async def mark_sent(store: MemoryStore, row_id: int) -> None:
     async with _open(store) as db:
         await db.execute(
-            "UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL "
-            "WHERE id = ?",
+            "UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL, "
+            "body = '', html = NULL WHERE id = ?",
             (_now().isoformat(), row_id),
         )
         await db.commit()
@@ -122,8 +145,12 @@ async def mark_failed(store: MemoryStore, row_id: int, error: str) -> tuple[int,
         attempts = int(rows[0][0]) if rows else 1
         final = attempts >= max(1, settings.email_max_attempts)
         if final:
+            # The audit keeps the recipient/subject/error; the content does not
+            # need to live in the brain forever.
             await db.execute(
-                "UPDATE email_outbox SET status = 'failed' WHERE id = ?", (row_id,)
+                "UPDATE email_outbox SET status = 'failed', body = '', html = NULL "
+                "WHERE id = ?",
+                (row_id,),
             )
         else:
             next_at = (_now() + timedelta(seconds=_backoff(attempts))).isoformat()
@@ -133,6 +160,38 @@ async def mark_failed(store: MemoryStore, row_id: int, error: str) -> tuple[int,
             )
         await db.commit()
         return attempts, final
+
+
+async def mark_final(store: MemoryStore, row_id: int, error: str) -> None:
+    """Mark a row failed without a retry (an ambiguous timeout)."""
+    async with _open(store) as db:
+        await db.execute(
+            "UPDATE email_outbox SET attempts = attempts + 1, status = 'failed', "
+            "body = '', html = NULL, last_error = ?, next_attempt_at = NULL "
+            "WHERE id = ?",
+            (error[:1000], row_id),
+        )
+        await db.commit()
+
+
+async def _alert_final(
+    store: MemoryStore, row: OutboxRow, attempts: int, error: Exception | str
+) -> None:
+    if row.owner_user_id is None:
+        return
+    try:
+        await store.create_alert(
+            user_id=row.owner_user_id,
+            type="email_failure",
+            title="Email could not be sent",
+            message=(
+                f"To {row.recipient}: {row.subject}\n"
+                f"After {attempts} attempts: {error}"
+            ),
+            severity="warning",
+        )
+    except Exception as alert_exc:  # an alert must not stop the drain
+        logger.warning("Email failure alert failed: %s", alert_exc)
 
 
 async def list_rows(store: MemoryStore, limit: int = 50) -> list[dict]:
@@ -166,6 +225,18 @@ async def drain_outbox(store: MemoryStore, limit: int = 5) -> int:
         attempted += 1
         try:
             await send_message(row.recipient, row.subject, row.body, row.html)
+        except EmailTimeoutError as exc:
+            # Ambiguous: the server may have accepted the message. Retrying would
+            # risk a duplicate, so this row is final and the user is told.
+            await mark_final(
+                store,
+                row.id,
+                f"timed out; it may have been delivered and was not retried: {exc}",
+            )
+            logger.warning("Email to %s timed out; not retried", row.recipient)
+            await _alert_final(
+                store, row, row.attempts + 1, f"timed out; it may have been delivered: {exc}"
+            )
         except EmailError as exc:
             attempts, final = await mark_failed(store, row.id, str(exc))
             logger.warning(
@@ -175,20 +246,8 @@ async def drain_outbox(store: MemoryStore, limit: int = 5) -> int:
                 settings.email_max_attempts,
                 exc,
             )
-            if final and row.owner_user_id is not None:
-                try:
-                    await store.create_alert(
-                        user_id=row.owner_user_id,
-                        type="email_failure",
-                        title="Email could not be sent",
-                        message=(
-                            f"To {row.recipient}: {row.subject}\n"
-                            f"After {attempts} attempts: {exc}"
-                        ),
-                        severity="warning",
-                    )
-                except Exception as alert_exc:  # an alert must not stop the drain
-                    logger.warning("Email failure alert failed: %s", alert_exc)
+            if final:
+                await _alert_final(store, row, attempts, exc)
         else:
             await mark_sent(store, row.id)
             logger.info("Email sent to %s: %s", row.recipient, row.subject)

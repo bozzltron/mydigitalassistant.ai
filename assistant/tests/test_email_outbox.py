@@ -3,6 +3,7 @@
 import pytest
 
 from assistant.backend.config import settings
+from assistant.backend.db.sqlcipher import open_checked_db
 from assistant.backend.email import notifications
 from assistant.backend.email.outbox import (
     drain_outbox,
@@ -12,7 +13,7 @@ from assistant.backend.email.outbox import (
     mark_failed,
     mark_sent,
 )
-from assistant.backend.email.sender import EmailError
+from assistant.backend.email.sender import EmailError, EmailTimeoutError
 
 
 @pytest.fixture
@@ -134,3 +135,69 @@ async def test_draining_is_a_noop_when_email_is_off(store, monkeypatch):
     assert await drain_outbox(store) == 0
 
     assert (await list_rows(store))[0]["status"] == "pending"
+
+
+async def test_a_timeout_is_final_and_not_retried(store, email_on, monkeypatch):
+    """An ambiguous timeout must not send a second copy on the retry cycle."""
+    async def timeout_send(to, subject, body, html=None):
+        raise EmailTimeoutError("late; may have been delivered")
+
+    monkeypatch.setattr("assistant.backend.email.outbox.send_message", timeout_send)
+    user = await store.create_user("owner")
+    await enqueue(store, "me@test", "Maybe", "Body", owner_user_id=user.id)
+
+    await drain_outbox(store)
+
+    listed = await list_rows(store)
+    assert listed[0]["status"] == "failed"
+    assert listed[0]["attempts"] == 1
+    assert await due(store) == [], "a timeout must not be retried"
+    alerts = [a for a in await store.get_alerts(user.id) if a.type == "email_failure"]
+    assert any("may have been delivered" in a.message for a in alerts)
+
+
+async def test_sent_rows_do_not_keep_the_body(store, email_on, monkeypatch):
+    async def fake_send(to, subject, body, html=None):
+        return to
+
+    monkeypatch.setattr("assistant.backend.email.outbox.send_message", fake_send)
+    await enqueue(store, "me@test", "Hello", "Sensitive body", html="<p>x</p>")
+
+    await drain_outbox(store)
+
+    async with open_checked_db(store.db_path, key=store.key) as db:
+        rows = await db.execute_fetchall(
+            "SELECT status, body, html FROM email_outbox"
+        )
+    assert rows[0] == ("sent", "", None)
+
+
+async def test_a_notification_subject_cannot_carry_a_newline(store, email_on):
+    user = await store.create_user("owner")
+
+    await notifications.notify_task_failure(store, user.id, "a\nb", "boom")
+
+    row = (await list_rows(store))[0]
+    assert "\n" not in row["subject"]
+
+
+async def test_a_failing_alert_does_not_lose_the_failed_row(
+    store, email_on, monkeypatch
+):
+    """The alert is best-effort; the row is the durable record."""
+    monkeypatch.setattr(settings, "email_max_attempts", 1)
+
+    async def failing_send(to, subject, body, html=None):
+        raise EmailError("smtp is down")
+
+    async def broken_alert(*args, **kwargs):
+        raise RuntimeError("alert DB is down")
+
+    monkeypatch.setattr("assistant.backend.email.outbox.send_message", failing_send)
+    monkeypatch.setattr(store, "create_alert", broken_alert)
+    user = await store.create_user("owner")
+    await enqueue(store, "me@test", "Doomed", "Body", owner_user_id=user.id)
+
+    await drain_outbox(store)  # must not raise
+
+    assert (await list_rows(store))[0]["status"] == "failed"

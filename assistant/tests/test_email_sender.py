@@ -14,6 +14,7 @@ from assistant.backend.email.sender import (
     EmailInvalidError,
     EmailNotConfiguredError,
     EmailRecipientNotAllowedError,
+    EmailTimeoutError,
     is_allowed_recipient,
     send_message,
 )
@@ -189,3 +190,47 @@ async def test_a_subject_with_a_newline_is_refused(smtp):
 async def test_an_oversized_body_is_refused(smtp):
     with pytest.raises(EmailInvalidError):
         await send_message("me@test", "Hello", "x" * 100_001)
+
+
+async def test_the_html_cap_is_checked_before_sanitizing(smtp, monkeypatch):
+    called: list[str] = []
+
+    def spy(raw):
+        called.append(raw)
+        return raw
+
+    monkeypatch.setattr("assistant.backend.email.sender.sanitize_html", spy)
+
+    with pytest.raises(EmailInvalidError, match="HTML body"):
+        await send_message("me@test", "Hi", "Body", html="x" * 200_001)
+
+    assert called == [], "a huge body must be refused before the parser runs"
+
+
+async def test_a_lone_surrogate_is_a_clean_refusal(smtp):
+    with pytest.raises(EmailInvalidError):
+        await send_message("me@test", "Hi", "bad\ud800")
+
+
+async def test_an_empty_text_body_is_refused(smtp):
+    with pytest.raises(EmailInvalidError, match="plain-text body"):
+        await send_message("me@test", "Hi", "", html="<p>x</p>")
+
+
+async def test_a_missing_sender_identity_is_not_configured(smtp, monkeypatch):
+    monkeypatch.setattr(settings, "smtp_from", "")
+    monkeypatch.setattr(settings, "smtp_user", "")
+
+    with pytest.raises(EmailNotConfiguredError, match="SMTP_FROM"):
+        await send_message("me@test", "Hi", "Body")
+
+
+async def test_a_timeout_is_distinguished_from_other_failures(smtp, monkeypatch):
+    def hung(*args, **kwargs):
+        raise TimeoutError
+
+    # The worker thread reports a hung server as TimeoutError.
+    monkeypatch.setattr("assistant.backend.email.sender._send_sync", hung)
+
+    with pytest.raises(EmailTimeoutError):
+        await send_message("me@test", "Hi", "Body")
