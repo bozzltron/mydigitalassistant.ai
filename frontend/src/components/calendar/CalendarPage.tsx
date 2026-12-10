@@ -153,86 +153,95 @@ export default function CalendarPage() {
       <div class={styles.layout}>
         <main class={styles.main}>
           <Show when={view() === 'month'}>
-            <div class={styles.month} role="grid" aria-label={monthLabel(month())}>
-              <div class={styles.weekdays} role="row">
-                <For each={weekdayLabels()}>
-                  {(label) => (
-                    <div class={styles.weekday} role="columnheader">
-                      {label}
-                    </div>
-                  )}
-                </For>
-              </div>
-              <div class={styles.grid}>
-                <For each={weeks()}>
-                  {(week) => (
-                    <div class={styles.week} role="row">
-                      <For each={week}>
-                        {(cell) => (
-                          <div
-                            class={styles.day}
-                            classList={{
-                              [styles.outside!]: !cell.inMonth,
-                              [styles.today!]: cell.isToday,
-                            }}
-                            role="gridcell"
-                            aria-label={dayLabel(cell.date)}
-                            aria-current={cell.isToday ? 'date' : undefined}
-                          >
-                            <div class={styles.dayNumber}>{cell.date.getDate()}</div>
-                            <div class={styles.chips}>
-                              <For
-                                each={(byEvent().get(cell.key) ?? []).slice(
-                                  0,
-                                  MAX_EVENT_CHIPS
-                                )}
-                              >
-                                {(event) => (
-                                  <button
-                                    class={styles.eventChip}
-                                    classList={{
-                                      [styles.allDay!]: event.all_day,
-                                      [styles.recurring!]: event.recurring,
-                                    }}
-                                    title={`${event.summary} · ${eventTimeLabel(event)}`}
-                                    onClick={() => setSelected(event)}
-                                  >
-                                    {event.all_day ? '' : `${eventTimeLabel(event)} `}
-                                    {event.summary}
-                                    {event.recurring ? ' ↻' : ''}
+            {/* A month is tabular data: a real table gives screen readers row and
+                column navigation for free, where `role="grid"` would promise
+                arrow-key handling the page does not implement. */}
+            <div class={styles.month}>
+              <table class={styles.table}>
+                <caption class={styles.caption}>{monthLabel(month())}</caption>
+                <thead>
+                  <tr>
+                    <For each={weekdayLabels()}>
+                      {(label) => (
+                        <th scope="col" class={styles.weekday}>
+                          {label}
+                        </th>
+                      )}
+                    </For>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={weeks()}>
+                    {(week) => (
+                      <tr>
+                        <For each={week}>
+                          {(cell) => (
+                            <td
+                              class={styles.day}
+                              classList={{
+                                [styles.outside!]: !cell.inMonth,
+                                [styles.today!]: cell.isToday,
+                              }}
+                              aria-current={cell.isToday ? 'date' : undefined}
+                            >
+                              <div class={styles.dayNumber}>
+                                <span aria-hidden="true">{cell.date.getDate()}</span>
+                                <span class={styles.srOnly}>{dayLabel(cell.date)}</span>
+                              </div>
+                              <div class={styles.chips}>
+                                <For
+                                  each={(byEvent().get(cell.key) ?? []).slice(
+                                    0,
+                                    MAX_EVENT_CHIPS
+                                  )}
+                                >
+                                  {(event) => (
+                                    <button
+                                      class={styles.eventChip}
+                                      classList={{
+                                        [styles.allDay!]: event.all_day,
+                                        [styles.recurring!]: event.recurring,
+                                      }}
+                                      title={`${event.summary} · ${eventTimeLabel(event)}`}
+                                      onClick={() => setSelected(event)}
+                                    >
+                                      {event.all_day ? '' : `${eventTimeLabel(event)} `}
+                                      {event.summary}
+                                      {event.recurring ? ' ↻' : ''}
+                                    </button>
+                                  )}
+                                </For>
+                                <For
+                                  each={(byTask().get(cell.key) ?? []).slice(
+                                    0,
+                                    MAX_TASK_CHIPS
+                                  )}
+                                >
+                                  {(task) => (
+                                    <a
+                                      class={styles.taskChip}
+                                      classList={{ [styles.disabled!]: !task.enabled }}
+                                      href="/tasks"
+                                      title={`Scheduled task: ${task.name}`}
+                                    >
+                                      ◷ {task.name}
+                                    </a>
+                                  )}
+                                </For>
+                                <Show when={extraCount(cell.key) > 0}>
+                                  <button class={styles.more} onClick={() => setView('agenda')}>
+                                    +{extraCount(cell.key)} more
                                   </button>
-                                )}
-                              </For>
-                              <For
-                                each={(byTask().get(cell.key) ?? []).slice(
-                                  0,
-                                  MAX_TASK_CHIPS
-                                )}
-                              >
-                                {(task) => (
-                                  <a
-                                    class={styles.taskChip}
-                                    classList={{ [styles.disabled!]: !task.enabled }}
-                                    href="/tasks"
-                                    title={`Scheduled task: ${task.name}`}
-                                  >
-                                    ◷ {task.name}
-                                  </a>
-                                )}
-                              </For>
-                              <Show when={extraCount(cell.key) > 0}>
-                                <button class={styles.more} onClick={() => setView('agenda')}>
-                                  +{extraCount(cell.key)} more
-                                </button>
-                              </Show>
-                            </div>
-                          </div>
-                        )}
-                      </For>
-                    </div>
-                  )}
-                </For>
-              </div>
+                                </Show>
+                              </div>
+                            </td>
+                          )}
+                        </For>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
             </div>
           </Show>
 

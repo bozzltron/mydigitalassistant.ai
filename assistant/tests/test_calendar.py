@@ -306,3 +306,27 @@ END:VCALENDAR"""
         events, _ = parse_ics(text)
         # 09:00 Chicago is 15:00Z, so noon UTC is earlier.
         assert [event.summary for event in events] == ["Noon UTC", "Nine local"]
+
+
+    def test_an_all_day_event_sorts_at_local_midnight(self, monkeypatch):
+        from zoneinfo import ZoneInfo
+
+        from assistant.backend.pipeline import calendar as calendar_module
+
+        monkeypatch.setattr(calendar_module, "local_tz", lambda: ZoneInfo("America/Chicago"))
+        text = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:a
+SUMMARY:All day
+DTSTART;VALUE=DATE:20261210
+END:VEVENT
+BEGIN:VEVENT
+UID:b
+SUMMARY:Evening
+DTSTART;TZID=America/Chicago:20261209T200000
+END:VEVENT
+END:VCALENDAR"""
+        events, _ = parse_ics(text)
+        # 20:00 Chicago on the 9th (02:00Z on the 10th) precedes local midnight.
+        assert [event.summary for event in events] == ["Evening", "All day"]

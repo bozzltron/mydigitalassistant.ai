@@ -113,7 +113,11 @@ def _sort_key(event: CalendarEvent) -> datetime:
     """
     try:
         if event.all_day:
-            return datetime.combine(date.fromisoformat(event.start), time.min, tzinfo=UTC)
+            # An all-day event starts at the user's local midnight, not UTC's;
+            # a 20:00 local event the night before is earlier, not later.
+            return datetime.combine(
+                date.fromisoformat(event.start), time.min, tzinfo=local_tz()
+            ).astimezone(UTC)
         value = datetime.fromisoformat(event.start)
         if value.tzinfo is None:
             # A floating time is the user's local clock, not UTC. Treating it as

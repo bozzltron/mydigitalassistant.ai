@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CalendarPage from './CalendarPage'
 import { getCalendar } from '../../services/api'
-import { dateKey } from './calendarGrid'
+import { dateKey, monthLabel } from './calendarGrid'
 
 vi.mock('../../services/api', () => ({
   getCalendar: vi.fn(),
@@ -99,6 +99,19 @@ describe('CalendarPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/Standup/)).toBeTruthy()
     })
+  })
+
+  it('renders the month as a table a screen reader can navigate', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(calendar())
+
+    render(() => <CalendarPage />)
+    await screen.findByText(/No events yet/)
+
+    // A table, not `role="grid"`: the grid role promises arrow-key handling the
+    // page does not implement, while a table gives row and column navigation.
+    expect(screen.getByRole('table', { name: monthLabel(new Date()) })).toBeTruthy()
+    expect(screen.getAllByRole('columnheader')).toHaveLength(7)
+    expect(screen.getAllByRole('cell')).toHaveLength(42)
   })
 
   it('says when the file was truncated', async () => {

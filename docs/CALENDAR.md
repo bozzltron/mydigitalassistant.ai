@@ -58,7 +58,10 @@ calendar and is refused by the reader.
 - Agenda: the next 30 days with at least one event or task.
 - Clicking an event opens a read-only detail panel (time, location, description).
 - Tasks link to `/tasks`; they are not duplicated into the ICS.
-- The page is keyboard-navigable; event chips are buttons, task chips are links.
+- The month is a real `<table>` (weekday column headers, a caption naming the
+  month), so a screen reader gets row and column navigation without custom key
+  handling. Event chips are buttons, task chips are links, and both are reached
+  with Tab.
 
 ## Limits (this pass)
 
@@ -66,6 +69,9 @@ calendar and is refused by the reader.
 - **No recurrence expansion.** A weekly event shows once with a ↻ marker.
 - **One calendar file.** Multiple files and a picker are a later pass.
 - **Browser-local time.** Timed events are rendered in the browser's zone; all-day
-  dates are parsed as local dates so they never shift.
+  dates are parsed as local dates so they never shift. A floating time (no TZID) is
+  the user's local clock.
+- **A single event spans at most a year** on the grid; a longer all-day span is cut
+  at 366 days.
 - **No Proton Calendar sync.** The ICS is the store; exporting to Proton is a later,
   one-way option (see the portfolio, P7).
