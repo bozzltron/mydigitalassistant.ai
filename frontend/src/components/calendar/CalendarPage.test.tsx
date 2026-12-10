@@ -7,6 +7,7 @@ import { dateKey, monthLabel } from './calendarGrid'
 
 vi.mock('../../services/api', () => ({
   getCalendar: vi.fn(),
+  getAssistantName: vi.fn().mockResolvedValue({ name: 'Carl' }),
   getSettings: vi.fn().mockResolvedValue({ maps_enabled: false }),
 }))
 
@@ -24,6 +25,16 @@ function calendar(overrides: Partial<Awaited<ReturnType<typeof getCalendar>>> = 
 
 describe('CalendarPage', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('shows the assistant name in the header, not the page name', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(calendar())
+
+    render(() => <CalendarPage />)
+
+    await waitFor(() => {
+      expect(document.querySelector('.page-header h1')?.textContent).toBe('Carl')
+    })
+  })
 
   it('shows the empty state when there are no events or tasks', async () => {
     vi.mocked(getCalendar).mockResolvedValue(calendar())

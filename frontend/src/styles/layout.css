@@ -13,11 +13,11 @@
   flex-shrink: 0;
 }
 
+/* Size, weight and colour come from base.css `header h1`, the same rule the
+   chat bar's title uses, so every top bar reads identically. Only the layout
+   bits belong here. */
 .page-header h1 {
   margin: 0;
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--accent);
   white-space: nowrap;
 }
 

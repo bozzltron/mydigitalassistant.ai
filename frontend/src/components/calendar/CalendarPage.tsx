@@ -6,6 +6,7 @@ import {
 } from '../../services/api'
 import { debug } from '../../services/logger'
 import PageHeader from '../ui/PageHeader'
+import { useAssistantName } from '../../hooks/useAssistantName'
 import {
   addMonths,
   agendaDays,
@@ -32,6 +33,7 @@ const MAX_TASK_CHIPS = 2
  * The page path is `/schedule` because `/calendar` is the API path.
  */
 export default function CalendarPage() {
+  const agentName = useAssistantName()
   const [data, setData] = createSignal<CalendarResponse | null>(null)
   const [month, setMonth] = createSignal(new Date())
   const [view, setView] = createSignal<'month' | 'agenda'>('month')
@@ -85,7 +87,7 @@ export default function CalendarPage() {
   return (
     <div class="page-shell">
       <PageHeader
-        title="Calendar"
+        title={agentName()}
         left={
           <>
             <button

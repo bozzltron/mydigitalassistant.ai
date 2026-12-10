@@ -1,6 +1,6 @@
-import { createSignal, For, onMount } from 'solid-js'
+import { For } from 'solid-js'
 import PageHeader from '../ui/PageHeader'
-import { getAssistantName } from '../../services/api'
+import { useAssistantName } from '../../hooks/useAssistantName'
 import creditsData from '../../generated/credits.json'
 
 interface CreditEntry {
@@ -30,13 +30,7 @@ const data = creditsData as CreditsData
 export default function CreditsPage() {
   // Same top-left identity as every other page: the assistant's own name, not
   // the page's title. The content says what the page is.
-  const [agentName, setAgentName] = createSignal('Assistant')
-
-  onMount(() => {
-    void getAssistantName()
-      .then((nameData) => setAgentName(nameData.name || 'Assistant'))
-      .catch(() => {})
-  })
+  const agentName = useAssistantName()
 
   const sections: Array<[string, CreditEntry[]]> = [
     ['The interface', data.frontend],

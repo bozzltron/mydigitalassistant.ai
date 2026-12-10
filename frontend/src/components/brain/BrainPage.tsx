@@ -14,6 +14,7 @@ import { TYPE_COLORS, formatBytes } from './brainLib'
 import { getFrames, getDbSize } from '../../services/api'
 import { actingUser } from '../../services/actingUser'
 import PageHeader from '../ui/PageHeader'
+import { useAssistantName } from '../../hooks/useAssistantName'
 
 function initialViewMode(): '2d' | '3d' {
   try {
@@ -37,7 +38,7 @@ export default function BrainPage() {
   const [isSearching, setIsSearching] = createSignal(false)
   const [searchError, setSearchError] = createSignal<string | null>(null)
   const [showSearchPanel, setShowSearchPanel] = createSignal(false)
-  const [agentName, setAgentName] = createSignal('Brain Observatory')
+  const agentName = useAssistantName('Brain Observatory')
   const [width, setWidth] = createSignal(800)
   const [height, setHeight] = createSignal(600)
   const [conflictsByFrame, setConflictsByFrame] = createSignal<Record<number, BrainConflict[]>>({})
@@ -111,19 +112,8 @@ export default function BrainPage() {
     }
   }
 
-  const loadAgentName = async () => {
-    try {
-      const res = await fetch('/assistant/name')
-      const data = await res.json()
-      setAgentName(data.name || 'Brain Observatory')
-    } catch {
-      // ignore
-    }
-  }
-
   onMount(() => {
     loadBrainData()
-    loadAgentName()
   })
 
   const handleNodeClick = (node: GraphNode) => {
