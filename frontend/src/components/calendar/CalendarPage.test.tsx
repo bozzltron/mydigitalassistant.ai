@@ -106,7 +106,7 @@ describe('CalendarPage', () => {
 
     render(() => <CalendarPage />)
 
-    expect(await screen.findByText(/Showing the first 2,000 events/)).toBeTruthy()
+    expect(await screen.findByText(/Showing the first events/)).toBeTruthy()
   })
 
   it('reports a malformed calendar as an error', async () => {

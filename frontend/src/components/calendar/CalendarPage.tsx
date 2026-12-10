@@ -140,7 +140,7 @@ export default function CalendarPage() {
 
       <Show when={data()?.truncated}>
         <p class={styles.notice}>
-          Showing the first 2,000 events; the calendar file has more.
+          Showing the first events; the calendar file has more.
         </p>
       </Show>
 

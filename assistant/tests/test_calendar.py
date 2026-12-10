@@ -282,3 +282,27 @@ END:VCALENDAR"""
         events, truncated = parse_ics(text)
         assert truncated is True
         assert [event.summary for event in events] == ["Early", "Middle"]
+
+
+    def test_a_floating_time_uses_the_local_zone(self, monkeypatch):
+        from zoneinfo import ZoneInfo
+
+        from assistant.backend.pipeline import calendar as calendar_module
+
+        monkeypatch.setattr(calendar_module, "local_tz", lambda: ZoneInfo("America/Chicago"))
+        text = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:a
+SUMMARY:Nine local
+DTSTART:20261210T090000
+END:VEVENT
+BEGIN:VEVENT
+UID:b
+SUMMARY:Noon UTC
+DTSTART:20261210T120000Z
+END:VEVENT
+END:VCALENDAR"""
+        events, _ = parse_ics(text)
+        # 09:00 Chicago is 15:00Z, so noon UTC is earlier.
+        assert [event.summary for event in events] == ["Noon UTC", "Nine local"]

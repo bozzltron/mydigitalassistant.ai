@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 
+from assistant.backend.timeutil import local_tz
+
 MAX_EVENTS = 2000
 
 
@@ -114,7 +116,9 @@ def _sort_key(event: CalendarEvent) -> datetime:
             return datetime.combine(date.fromisoformat(event.start), time.min, tzinfo=UTC)
         value = datetime.fromisoformat(event.start)
         if value.tzinfo is None:
-            value = value.replace(tzinfo=UTC)
+            # A floating time is the user's local clock, not UTC. Treating it as
+            # UTC put a Chicago 09:00 (15:00Z) before a 12:00Z event.
+            value = value.replace(tzinfo=local_tz())
         return value.astimezone(UTC)
     except ValueError:
         return datetime.min.replace(tzinfo=UTC)
