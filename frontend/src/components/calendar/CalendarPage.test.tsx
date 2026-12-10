@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CalendarPage from './CalendarPage'
 import { getCalendar } from '../../services/api'
@@ -112,6 +113,41 @@ describe('CalendarPage', () => {
     expect(screen.getByRole('table', { name: monthLabel(new Date()) })).toBeTruthy()
     expect(screen.getAllByRole('columnheader')).toHaveLength(7)
     expect(screen.getAllByRole('cell')).toHaveLength(42)
+  })
+
+  it('reaches an event chip with Tab and opens it with Enter', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCalendar).mockResolvedValue(
+      calendar({
+        events: [
+          {
+            uid: 'one',
+            summary: 'Standup',
+            description: 'Daily sync',
+            location: null,
+            start: `${today}T09:00:00`,
+            end: `${today}T09:30:00`,
+            all_day: false,
+            recurring: false,
+          },
+        ],
+      })
+    )
+
+    render(() => <CalendarPage />)
+    const chip = await screen.findByRole('button', { name: /Standup/ })
+
+    // Walk the real tab order rather than focusing the chip directly, so a chip
+    // that stops being a focusable control fails here.
+    let reached = false
+    for (let i = 0; i < 40 && !reached; i += 1) {
+      await user.tab()
+      reached = document.activeElement === chip
+    }
+    expect(reached).toBe(true)
+
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText('Daily sync')).toBeTruthy()
   })
 
   it('says when the file was truncated', async () => {
