@@ -5,30 +5,6 @@
    is fixed to the top, and only the content area scrolls. Without this the page
    grew past the window and `body { overflow: hidden }` clipped it — the agenda
    was unreachable on a short viewport. */
-.page {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background: var(--bg);
-  color: var(--text);
-}
-
-.header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  flex-shrink: 0;
-  padding: 0.75rem 1.5rem;
-}
-
-.header h1 {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--accent);
-}
-
 /* Everything under the header. Column flex so the month can stretch to the
    remaining height and the agenda can scroll inside it. */
 .content {
@@ -37,13 +13,6 @@
   display: flex;
   flex-direction: column;
   padding: var(--space-lg) 1.5rem;
-}
-
-.controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  flex-wrap: wrap;
 }
 
 .monthLabel {
@@ -184,9 +153,9 @@
 }
 
 .weekday {
-  padding: 0.45rem 0.25rem;
+  padding: 0.25rem;
   text-align: center;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -198,7 +167,7 @@
 .day {
   /* A floor, not a fixed height: the table is 100% tall, so the six rows share
      whatever vertical space the viewport leaves. */
-  height: 4.5rem;
+  height: 4rem;
   padding: 0.35rem;
   border-top: 1px solid var(--border);
   border-right: 1px solid var(--border);
@@ -434,7 +403,7 @@
   }
 
   .day {
-    height: 4rem;
+    height: 3.5rem;
   }
 
   .eventChip {

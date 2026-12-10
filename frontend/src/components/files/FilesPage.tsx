@@ -3,7 +3,7 @@ import { useSearchParams } from '@solidjs/router';
 import { FileGrid } from './FileGrid';
 import { UploadZone } from './UploadZone';
 import { FileViewer } from './FileViewer';
-import PageMenu from '../ui/PageMenu';
+import PageHeader from '../ui/PageHeader';
 
 export default function FilesPage() {
   const [selectedFileId, setSelectedFileId] = createSignal<string | null>(null);
@@ -18,12 +18,8 @@ export default function FilesPage() {
   });
 
   return (
-    <div class="files-page">
-      <div class="files-header">
-        <h1>Files</h1>
-        {/* Every page carries the same menu, so Tasks is one click from here. */}
-        <PageMenu />
-      </div>
+    <div class="files-page page-shell">
+      <PageHeader title="Files" />
 
       <div class="files-content">
         <div class="files-main">

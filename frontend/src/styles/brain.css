@@ -1,45 +1,8 @@
 /* Brain Observatory Styles - Dark Theme */
 
-.brain-page {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background-color: var(--bg);
-  color: var(--text);
-  font-family: var(--font);
-}
-
-.brain-header {
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1.25rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  z-index: 10;
-}
-
-.brain-header h1 {
-  font-size: 0.9rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
 /* The header's controls and the page menu share the right edge, as on every
    other page: the menu is the last item, never sandwiched between the title and
    the controls. */
-.brain-header .header-right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 1rem;
-  flex: 1;
-  min-width: 0;
-}
-
 .header-controls {
   display: flex;
   align-items: center;
@@ -827,7 +790,7 @@
   top: var(--tip-y, 0px);
 }
 
-.brain-header .refresh-btn {
+.header-controls .refresh-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;

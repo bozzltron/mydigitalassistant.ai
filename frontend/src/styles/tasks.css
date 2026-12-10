@@ -2,31 +2,6 @@
    reuses the design system's base classes and defines nothing that files.css already
    owns — `designSystem.test.ts` fails a bare class defined in two stylesheets. */
 
-.tasks-page {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background: var(--bg);
-  color: var(--text);
-}
-
-.tasks-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1.5rem;
-  flex-shrink: 0;
-}
-
-.tasks-header h1 {
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--accent);
-  margin: 0;
-}
-
 .tasks-status {
   margin-left: auto;
   font-size: 0.85rem;

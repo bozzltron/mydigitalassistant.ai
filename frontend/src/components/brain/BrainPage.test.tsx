@@ -141,15 +141,15 @@ describe('BrainPage', () => {
     render(() => <BrainPage />)
 
     const header = await waitFor(() => {
-      const h = document.querySelector('.brain-header')
+      const h = document.querySelector('.page-header')
       expect(h).not.toBeNull()
       return h!
     })
-    const title = header.querySelector('h1')!
-    const right = title.nextElementSibling as HTMLElement | null
-    expect(right?.classList.contains('header-right')).toBe(true)
-    // The menu is the last item in that right-hand group, not between the title
-    // and the controls.
+    // Left group: the title. Right group: the controls, with the menu last.
+    const left = header.querySelector('.header-left')!
+    expect(left.querySelector('h1')?.textContent).toBeTruthy()
+    const right = header.querySelector('.header-right') as HTMLElement | null
+    expect(right).not.toBeNull()
     expect(right!.lastElementChild?.querySelector('[aria-label="Pages"]')).not.toBeNull()
   })
 
@@ -168,7 +168,7 @@ describe('BrainPage', () => {
     render(() => <BrainPage />)
 
     await waitFor(() => {
-      expect(document.getElementById('agent-name')?.textContent).toBe('Echo')
+      expect(document.querySelector('.page-header h1')?.textContent).toBe('Echo')
     })
 
     await waitFor(() => {

@@ -5,7 +5,7 @@ import {
   type CalendarResponse,
 } from '../../services/api'
 import { debug } from '../../services/logger'
-import PageMenu from '../ui/PageMenu'
+import PageHeader from '../ui/PageHeader'
 import {
   addMonths,
   agendaDays,
@@ -83,54 +83,56 @@ export default function CalendarPage() {
     }).format(date)
 
   return (
-    <div class={styles.page}>
-      <header class={styles.header}>
-        <h1>Calendar</h1>
-        <div class={styles.controls}>
-          <button
-            class={styles.iconButton}
-            aria-label="Previous month"
-            onClick={() => setMonth(addMonths(month(), -1))}
-          >
-            ‹
-          </button>
-          <span class={styles.monthLabel} aria-live="polite">
-            {monthLabel(month())}
-          </span>
-          <button
-            class={styles.iconButton}
-            aria-label="Next month"
-            onClick={() => setMonth(addMonths(month(), 1))}
-          >
-            ›
-          </button>
-          <button class={styles.textButton} onClick={() => setMonth(new Date())}>
-            Today
-          </button>
-          <div class={styles.viewToggle} role="group" aria-label="Calendar view">
+    <div class="page-shell">
+      <PageHeader
+        title="Calendar"
+        left={
+          <>
             <button
-              class={styles.toggleButton}
-              classList={{ [styles.active!]: view() === 'month' }}
-              aria-pressed={view() === 'month'}
-              onClick={() => setView('month')}
+              class={styles.iconButton}
+              aria-label="Previous month"
+              onClick={() => setMonth(addMonths(month(), -1))}
             >
-              Month
+              ‹
             </button>
+            <span class={styles.monthLabel} aria-live="polite">
+              {monthLabel(month())}
+            </span>
             <button
-              class={styles.toggleButton}
-              classList={{ [styles.active!]: view() === 'agenda' }}
-              aria-pressed={view() === 'agenda'}
-              onClick={() => setView('agenda')}
+              class={styles.iconButton}
+              aria-label="Next month"
+              onClick={() => setMonth(addMonths(month(), 1))}
             >
-              Agenda
+              ›
             </button>
-          </div>
-          <button class={styles.textButton} onClick={() => void load()} disabled={loading()}>
-            {loading() ? 'Loading…' : 'Refresh'}
+            <button class={styles.textButton} onClick={() => setMonth(new Date())}>
+              Today
+            </button>
+          </>
+        }
+      >
+        <div class={styles.viewToggle} role="group" aria-label="Calendar view">
+          <button
+            class={styles.toggleButton}
+            classList={{ [styles.active!]: view() === 'month' }}
+            aria-pressed={view() === 'month'}
+            onClick={() => setView('month')}
+          >
+            Month
+          </button>
+          <button
+            class={styles.toggleButton}
+            classList={{ [styles.active!]: view() === 'agenda' }}
+            aria-pressed={view() === 'agenda'}
+            onClick={() => setView('agenda')}
+          >
+            Agenda
           </button>
         </div>
-        <PageMenu />
-      </header>
+        <button class={styles.textButton} onClick={() => void load()} disabled={loading()}>
+          {loading() ? 'Loading…' : 'Refresh'}
+        </button>
+      </PageHeader>
 
       <div class={styles.content}>
         <Show when={error()}>

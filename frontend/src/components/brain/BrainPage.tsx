@@ -13,7 +13,7 @@ import type {
 import { TYPE_COLORS, formatBytes } from './brainLib'
 import { getFrames, getDbSize } from '../../services/api'
 import { actingUser } from '../../services/actingUser'
-import PageMenu from '../ui/PageMenu'
+import PageHeader from '../ui/PageHeader'
 
 function initialViewMode(): '2d' | '3d' {
   try {
@@ -233,11 +233,9 @@ export default function BrainPage() {
   })
 
   return (
-    <div class="brain-page">
-      <header class="brain-header">
-        <h1 id="agent-name">{agentName()}</h1>
-        <div class="header-right">
-          <div class="header-controls">
+    <div class="page-shell">
+      <PageHeader title={agentName()}>
+        <div class="header-controls">
             <div class="legend">
               <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.person }} />person</div>
               <div class="legend-item"><div class="legend-dot" style={{ '--dot-color': TYPE_COLORS.concept }} />concept</div>
@@ -286,10 +284,8 @@ export default function BrainPage() {
                 {touring() ? 'Stop Tour' : 'Tour'}
               </button>
             </Show>
-          </div>
-          <PageMenu />
         </div>
-      </header>
+      </PageHeader>
 
       <Show when={error()}>
         <div class="error-banner">{error()}</div>

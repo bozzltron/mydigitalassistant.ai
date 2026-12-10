@@ -1,5 +1,5 @@
 import { createSignal, For, onMount } from 'solid-js'
-import PageMenu from '../ui/PageMenu'
+import PageHeader from '../ui/PageHeader'
 import { getAssistantName } from '../../services/api'
 import creditsData from '../../generated/credits.json'
 
@@ -46,11 +46,8 @@ export default function CreditsPage() {
   ]
 
   return (
-    <div class="credits-page">
-      <header class="credits-header">
-        <h1 id="agent-name">{agentName()}</h1>
-        <PageMenu />
-      </header>
+    <div class="page-shell">
+      <PageHeader title={agentName()} />
 
       <main class="credits-content">
         <p class="credits-intro">

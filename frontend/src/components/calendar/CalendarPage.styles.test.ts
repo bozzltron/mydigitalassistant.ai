@@ -16,6 +16,7 @@ import { join } from 'node:path'
 //    with no slot.
 
 const CSS = readFileSync(join(__dirname, 'CalendarPage.module.css'), 'utf8')
+const LAYOUT = readFileSync(join(__dirname, '../../styles/layout.css'), 'utf8')
 const TSX = readFileSync(join(__dirname, 'CalendarPage.tsx'), 'utf8')
 // Comments name the element they removed; match code only.
 const TSX_CODE = TSX.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -27,11 +28,15 @@ function rule(selector: string): string {
 }
 
 describe('calendar page layout', () => {
-  it('fills the viewport instead of a fixed column', () => {
-    const page = rule('.page')
-    expect(page).toMatch(/height:\s*100vh/)
-    expect(page).toMatch(/display:\s*flex/)
-    expect(page).not.toMatch(/max-width/)
+  it('fills the viewport through the shared page shell', () => {
+    // The page used to be a `max-width: 1200px` column with no height, and
+    // `body { overflow: hidden }` clipped the agenda below the fold.
+    expect(TSX_CODE).toContain('class="page-shell"')
+    const shell = LAYOUT.match(/\.page-shell \{([^}]*)\}/s)
+    expect(shell).not.toBeNull()
+    expect(shell![1]).toMatch(/height:\s*100vh/)
+    expect(shell![1]).toMatch(/display:\s*flex/)
+    expect(CSS).not.toMatch(/max-width:\s*1200px/)
   })
 
   it('stretches the month table over the remaining height', () => {

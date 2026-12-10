@@ -1,4 +1,44 @@
 /* Layout - App structure and main containers */
+
+/* The bar every page wears (components/ui/PageHeader). Left group: title plus
+   any page-level controls. Right group: page actions, then the page menu at the
+   far edge. Defined once here; pages used to restate it six times. */
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: 0.75rem 1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* The page root: a full-height column with the header pinned and the content
+   area below it. Six pages restated these five declarations. */
+.page-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .app-layout {
   display: flex;
   flex-direction: column;

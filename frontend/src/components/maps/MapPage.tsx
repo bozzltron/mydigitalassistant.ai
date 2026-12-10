@@ -3,7 +3,7 @@ import { getMap, getSettings, listMapFiles, putMap } from '../../services/api'
 import { debug } from '../../services/logger'
 import type { MapFeatureCollection, MapStyle } from '../../types'
 import { describeFeature, emptyCollection, pointFeature } from '../../utils/mapLib'
-import PageMenu from '../ui/PageMenu'
+import PageHeader from '../ui/PageHeader'
 import MapCanvas from './MapCanvas'
 
 const STYLE_KEY = 'map_style'
@@ -173,72 +173,76 @@ export default function MapPage() {
   }
 
   return (
-    <div class="map-page">
+    <div class="page-shell">
       <Show
         when={enabled()}
         fallback={
-          <div class="map-disabled">
+          <div class="map-off">
             {/* The menu belongs on the page in both states. With maps off this page had
                 no way to reach any other one — and maps are off by default in prod, so
                 that was the *normal* case, not the edge. */}
-            <PageMenu />
+            <PageHeader title="Map" />
+            <div class="map-disabled">
             <Show when={enabled() === null}>
               <p>Loading…</p>
             </Show>
             <Show when={enabled() === false}>
-              <h1>Maps are off</h1>
+              <h2>Maps are off</h2>
               <p>
                 Enabling maps fetches a basemap from OpenFreeMap, so your browser contacts
                 their servers directly. Set <code>MAPS_ENABLED=true</code> to turn it on.
               </p>
             </Show>
+            </div>
           </div>
         }
       >
-        <header class="map-toolbar">
-          <h1>Map</h1>
-          <label class="map-field">
-            Map
-            <select
-              value={file()}
-              onChange={(e) => void switchFile(e.currentTarget.value)}
-            >
-              <For each={files()}>{(f) => <option value={f}>{f}</option>}</For>
-            </select>
-          </label>
-          <label class="map-field">
-            Basemap
-            <select
-              value={styleId()}
-              onChange={(e) => {
-                setStyleId(e.currentTarget.value)
-                if (typeof localStorage !== 'undefined') {
-                  localStorage.setItem(STYLE_KEY, e.currentTarget.value)
-                }
-              }}
-            >
-              <For each={styles()}>{(s) => <option value={s.id}>{s.label}</option>}</For>
-            </select>
-          </label>
-          <Show when={activeStyle()?.supports3d}>
-            <label class="map-field">
-              Pitch
-              <input
-                type="range"
-                min="0"
-                max="60"
-                value={pitch()}
-                onInput={(e) => setPitch(Number(e.currentTarget.value))}
-              />
-            </label>
-          </Show>
+        <PageHeader
+          title="Map"
+          left={
+            <>
+              <label class="map-field">
+                Map
+                <select
+                  value={file()}
+                  onChange={(e) => void switchFile(e.currentTarget.value)}
+                >
+                  <For each={files()}>{(f) => <option value={f}>{f}</option>}</For>
+                </select>
+              </label>
+              <label class="map-field">
+                Basemap
+                <select
+                  value={styleId()}
+                  onChange={(e) => {
+                    setStyleId(e.currentTarget.value)
+                    if (typeof localStorage !== 'undefined') {
+                      localStorage.setItem(STYLE_KEY, e.currentTarget.value)
+                    }
+                  }}
+                >
+                  <For each={styles()}>{(s) => <option value={s.id}>{s.label}</option>}</For>
+                </select>
+              </label>
+              <Show when={activeStyle()?.supports3d}>
+                <label class="map-field">
+                  Pitch
+                  <input
+                    type="range"
+                    min="0"
+                    max="60"
+                    value={pitch()}
+                    onInput={(e) => setPitch(Number(e.currentTarget.value))}
+                  />
+                </label>
+              </Show>
+            </>
+          }
+        >
           <span class="map-status" aria-live="polite">
             {saving() ? 'Saving…' : error()}
           </span>
-          {/* Far right, like every other page's header — `.map-status` carries the
-              `margin-left: auto`, so the menu lands past it. */}
-          <PageMenu />
-        </header>
+        </PageHeader>
 
         <div class="map-body">
           <div class="map-stage">

@@ -3,7 +3,7 @@ import { createTask, deleteTask, getTasks, runTaskNow, updateTask } from '../../
 import { debug } from '../../services/logger'
 import type { Task } from '../../types/task'
 import { taskNextRunLabel, taskStateLabel, taskSubtitle } from '../../utils/taskLib'
-import PageMenu from '../ui/PageMenu'
+import PageHeader from '../ui/PageHeader'
 import { TaskForm } from './TaskForm'
 import { PromptImprover } from './PromptImprover'
 
@@ -162,17 +162,15 @@ export default function TasksPage() {
   }
 
   return (
-    <div class="tasks-page">
-      <div class="tasks-header">
-        <h1>Tasks</h1>
+    <div class="page-shell">
+      <PageHeader title="Tasks">
         <button class="topbar-btn" onClick={() => setCreating((v) => !v)}>
           {creating() ? 'Cancel' : '＋ New task'}
         </button>
         <span class="tasks-status" aria-live="polite">
           {busy() ? 'Saving…' : error()}
         </span>
-        <PageMenu />
-      </div>
+      </PageHeader>
 
       <div class="tasks-content">
         <div class="tasks-main">
