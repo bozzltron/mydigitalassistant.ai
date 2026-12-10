@@ -44,6 +44,13 @@ describe('calendar page layout', () => {
     expect(rule('.table')).toMatch(/height:\s*100%/)
   })
 
+  it('pins the weekday band to 16px', () => {
+    // Left to padding + line-height it measured 28px, then 22px; both read as a
+    // second header under the page bar. 1rem minus the row's 1px border is 16px
+    // total, measured in Chrome and WebKit.
+    expect(rule('.weekday')).toMatch(/height:\s*calc\(1rem - 1px\)/)
+  })
+
   it('names the month table without a caption (a caption slot broke WebKit)', () => {
     expect(TSX_CODE).toContain('aria-label={monthLabel(month())}')
     expect(TSX_CODE).not.toContain('<caption')

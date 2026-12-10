@@ -157,13 +157,15 @@
 }
 
 .weekday {
-  /* A label band, not a row of content: 22px read as a second header under the
-     page bar. 16px is the label plus its border. */
-  padding: 0.1rem 0.25rem;
+  /* A label band, not a row of content. Pinned to 16px rather than left to
+     emerge from padding + line-height, so a font or engine change cannot grow
+     it back into a second header. */
+  height: calc(1rem - 1px); /* the row's 1px bottom border makes it 16px total */
+  padding: 0 0.25rem;
   text-align: center;
   font-size: 0.65rem;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: calc(1rem - 1px);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-dim);
