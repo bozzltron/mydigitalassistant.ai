@@ -101,6 +101,14 @@ describe('CalendarPage', () => {
     })
   })
 
+  it('says when the file was truncated', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(calendar({ truncated: true }))
+
+    render(() => <CalendarPage />)
+
+    expect(await screen.findByText(/Showing the first 2,000 events/)).toBeTruthy()
+  })
+
   it('reports a malformed calendar as an error', async () => {
     vi.mocked(getCalendar).mockRejectedValue(
       new Error('calendar.ics is not a valid iCalendar file')

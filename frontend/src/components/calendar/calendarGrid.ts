@@ -94,8 +94,8 @@ export function eventEnd(event: CalendarEvent): Date | null {
 
 /**
  * The local day keys an event occupies. All-day `DTEND` is exclusive; a timed
- * event that ends after midnight occupies each day it touches. Bounded to 60
- * days so a bad `DTEND` cannot spin.
+ * event that ends after midnight occupies each day it touches. Bounded to a
+ * year so a bad `DTEND` cannot spin, while a long holiday still renders.
  */
 export function eventDayKeys(event: CalendarEvent): string[] {
   const start = startOfDay(eventStart(event))
@@ -107,7 +107,7 @@ export function eventDayKeys(event: CalendarEvent): string[] {
   }
   const keys: string[] = []
   let cursor = start
-  for (let i = 0; i < 60 && cursor <= last; i += 1) {
+  for (let i = 0; i < 366 && cursor <= last; i += 1) {
     keys.push(dateKey(cursor))
     cursor = addDays(cursor, 1)
   }

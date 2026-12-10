@@ -8,7 +8,7 @@ an `RRULE` event is returned once with `recurring: true`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time
 
 MAX_EVENTS = 2000
 
@@ -63,34 +63,58 @@ def parse_ics(text: str) -> tuple[list[CalendarEvent], bool]:
 
     events: list[CalendarEvent] = []
     for index, component in enumerate(calendar.walk("VEVENT")):
-        start_prop = component.get("DTSTART")
-        start = start_prop.dt if start_prop is not None else None
-        if start is None:
-            # An event without a start cannot be placed on a calendar; skip it
-            # rather than inventing a date.
-            continue
-        end_prop = component.get("DTEND")
-        end = end_prop.dt if end_prop is not None else None
-        if end is None:
-            duration = component.get("DURATION")
-            if duration is not None:
-                end = start + duration.dt
-        all_day = isinstance(start, date) and not isinstance(start, datetime)
-        uid = _text(component, "UID") or f"event-{index}"
-        events.append(
-            CalendarEvent(
-                uid=uid,
-                summary=_text(component, "SUMMARY") or "(untitled)",
-                description=_text(component, "DESCRIPTION"),
-                location=_text(component, "LOCATION"),
-                start=_iso(start) or "",
-                end=_iso(end),
-                all_day=all_day,
-                recurring=component.get("RRULE") is not None,
+        try:
+            start_prop = component.get("DTSTART")
+            start = start_prop.dt if start_prop is not None else None
+            if start is None:
+                # An event without a start cannot be placed on a calendar; skip
+                # it rather than inventing a date.
+                continue
+            end_prop = component.get("DTEND")
+            end = end_prop.dt if end_prop is not None else None
+            if end is None:
+                duration = component.get("DURATION")
+                if duration is not None:
+                    end = start + duration.dt
+            all_day = isinstance(start, date) and not isinstance(start, datetime)
+            uid = _text(component, "UID") or f"event-{index}"
+            events.append(
+                CalendarEvent(
+                    uid=uid,
+                    summary=_text(component, "SUMMARY") or "(untitled)",
+                    description=_text(component, "DESCRIPTION"),
+                    location=_text(component, "LOCATION"),
+                    start=_iso(start) or "",
+                    end=_iso(end),
+                    all_day=all_day,
+                    recurring=component.get("RRULE") is not None,
+                )
             )
-        )
-        if len(events) >= MAX_EVENTS:
-            return events, True
+        except Exception as exc:
+            # A bad property (month 13, a TEXT-typed DTSTART, a broken DURATION)
+            # surfaces from `icalendar` as a subclass of Exception rather than a
+            # parse error. One bad line must be a 422 naming the file, not a 500.
+            raise CalendarParseError(
+                f"event {index} has an invalid property: {exc}"
+            ) from exc
 
-    events.sort(key=lambda event: event.start)
-    return events, False
+    events.sort(key=_sort_key)
+    truncated = len(events) > MAX_EVENTS
+    return events[:MAX_EVENTS], truncated
+
+
+def _sort_key(event: CalendarEvent) -> datetime:
+    """Actual instant, so mixed offsets order correctly.
+
+    Sorting the ISO strings puts a `-06:00` 09:00 event before a `12:00Z` event
+    that is really earlier; that is what the first version did.
+    """
+    try:
+        if event.all_day:
+            return datetime.combine(date.fromisoformat(event.start), time.min, tzinfo=UTC)
+        value = datetime.fromisoformat(event.start)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)

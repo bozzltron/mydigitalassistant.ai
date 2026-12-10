@@ -131,9 +131,15 @@ async def client(store, stub_llm, stub_search):
 
 @pytest.fixture(autouse=True)
 def _clean_calendar_file():
-    CALENDAR_PATH.unlink(missing_ok=True)
+    def clean() -> None:
+        if CALENDAR_PATH.is_dir():
+            CALENDAR_PATH.rmdir()
+        else:
+            CALENDAR_PATH.unlink(missing_ok=True)
+
+    clean()
     yield
-    CALENDAR_PATH.unlink(missing_ok=True)
+    clean()
 
 
 class TestCalendarApi:
@@ -204,3 +210,75 @@ class TestCalendarApi:
         api, _ = client
         r = api.raw.get("/calendar")
         assert r.status_code == 422
+
+
+class TestMalformedInputs:
+    async def test_a_malformed_property_is_a_422_naming_the_file(self, client):
+        api, _ = client
+        CALENDAR_PATH.write_text(
+            """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:bad
+SUMMARY:Bad date
+DTSTART:20261301T090000
+END:VEVENT
+END:VCALENDAR""",
+            encoding="utf-8",
+        )
+        r = api.get("/calendar")
+        assert r.status_code == 422
+        assert "calendar.ics" in r.json()["detail"]
+
+    async def test_a_directory_named_calendar_is_a_422(self, client):
+        api, _ = client
+        CALENDAR_PATH.mkdir()
+        r = api.get("/calendar")
+        assert r.status_code == 422
+        assert "could not be read" in r.json()["detail"]
+
+
+class TestOrdering:
+    def test_events_sort_by_instant_not_by_string(self):
+        text = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:a
+SUMMARY:Nine Chicago
+DTSTART;TZID=America/Chicago:20261210T090000
+END:VEVENT
+BEGIN:VEVENT
+UID:b
+SUMMARY:Noon UTC
+DTSTART:20261210T120000Z
+END:VEVENT
+END:VCALENDAR"""
+        events, _ = parse_ics(text)
+        # 09:00-06:00 is 15:00Z, so the noon UTC event is earlier.
+        assert [event.summary for event in events] == ["Noon UTC", "Nine Chicago"]
+
+    def test_the_cap_keeps_the_earliest_events(self, monkeypatch):
+        from assistant.backend.pipeline import calendar as calendar_module
+
+        monkeypatch.setattr(calendar_module, "MAX_EVENTS", 2)
+        text = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:a
+SUMMARY:Late
+DTSTART:20261210T120000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:b
+SUMMARY:Early
+DTSTART:20261210T090000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:c
+SUMMARY:Middle
+DTSTART:20261210T100000Z
+END:VEVENT
+END:VCALENDAR"""
+        events, truncated = parse_ics(text)
+        assert truncated is True
+        assert [event.summary for event in events] == ["Early", "Middle"]

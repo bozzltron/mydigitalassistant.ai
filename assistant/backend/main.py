@@ -881,13 +881,17 @@ async def get_calendar(
     expansion is a later pass.
     """
     from assistant.backend.pipeline.calendar import CalendarParseError, parse_ics
-    from assistant.backend.pipeline.filesystem import read_sandbox_file
+    from assistant.backend.pipeline.filesystem import SandboxError, read_sandbox_file
 
     name = _calendar_filename(file)
     try:
         text = read_sandbox_file(name)
     except FileNotFoundError:
         text = ""
+    except (OSError, ValueError, SandboxError) as exc:
+        raise HTTPException(
+            status_code=422, detail=f"{name} could not be read: {exc}"
+        ) from exc
 
     try:
         events, truncated = parse_ics(text) if text.strip() else ([], False)

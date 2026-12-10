@@ -138,6 +138,12 @@ export default function CalendarPage() {
         </div>
       </Show>
 
+      <Show when={data()?.truncated}>
+        <p class={styles.notice}>
+          Showing the first 2,000 events; the calendar file has more.
+        </p>
+      </Show>
+
       <Show when={isEmpty()}>
         <p class={styles.empty}>
           No events yet — ask the assistant to add one to <code>calendar.ics</code>.
