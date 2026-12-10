@@ -869,6 +869,9 @@ Endpoint: `POST /summarize` with body `{"session_id": "..."}`
   `EMAIL_ENABLED` and SMTP are configured.
 - `docs/IDENTITY.md` — the operator's map of sign-in, keys, per-user brains, the
   scheduler escrow, lifecycle, and moving an install.
+- `backend/pipeline/calendar.py` — iCalendar parsing for P7. The `.ics` file in the
+  sandbox is the source of truth; `GET /calendar` returns events plus the scheduled
+  tasks projected from memory. `docs/CALENDAR.md` is the operator's page.
 - `backend/memory/store.py` — MemoryStore CRUD over SQLite; `export_brain`/`import_brain`.
 - `backend/memory/consolidate.py` — merges near-duplicate frames onto a survivor (unions
   slots, redirects associations, tombstones losers); runs via the scheduler and

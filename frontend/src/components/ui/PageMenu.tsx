@@ -5,6 +5,7 @@ import { authUser, logout } from '../../state/auth'
 import styles from './PageMenu.module.css'
 import {
   BrainIcon,
+  CalendarIcon,
   ChatIcon,
   FolderIcon,
   GearIcon,
@@ -83,6 +84,7 @@ export default function PageMenu(props: {
     // and therefore this component — so it is never stale.
     links.push({ id: 'chat', label: 'Chat', href: '/', icon: ChatIcon })
     links.push({ id: 'tasks', label: 'Tasks', href: '/tasks', icon: TaskIcon })
+    links.push({ id: 'calendar', label: 'Calendar', href: '/schedule', icon: CalendarIcon })
     links.push({ id: 'files', label: 'Files', href: '/files', icon: FolderIcon })
     if (mapsEnabled()) {
       links.push({ id: 'maps', label: 'Maps', href: '/maps', icon: MapIcon })

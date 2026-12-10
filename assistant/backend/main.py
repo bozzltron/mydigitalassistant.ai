@@ -813,6 +813,108 @@ async def email_outbox(
     return {"rows": await list_rows(store, limit=max(1, min(limit, 200)))}
 
 
+# --- Calendar: an iCalendar file in the sandbox (P7) ---
+# The `.ics` file is the source of truth. The page is `/schedule`, not `/calendar`:
+# a page route and an API path must not share a path (the `/map` vs `/maps` rule).
+
+_CALENDAR_FILE = "calendar.ics"
+
+
+class CalendarEventResponse(BaseModel):
+    uid: str
+    summary: str
+    description: str | None = None
+    location: str | None = None
+    start: str
+    end: str | None = None
+    all_day: bool
+    recurring: bool
+
+
+class CalendarTaskResponse(BaseModel):
+    id: int
+    name: str
+    next_run: str | None = None
+    last_run: str | None = None
+    enabled: bool = True
+
+
+class CalendarResponse(BaseModel):
+    file: str
+    events: list[CalendarEventResponse]
+    tasks: list[CalendarTaskResponse]
+    truncated: bool = False
+
+
+def _calendar_filename(file: str | None) -> str:
+    """The `.ics` file a request names, or the default.
+
+    `read_sandbox_file` already guards traversal; this refuses a name that could
+    escape at the boundary, where the refusal can say which rule broke.
+    """
+    if not file:
+        return _CALENDAR_FILE
+    if (
+        not file.lower().endswith(".ics")
+        or file.startswith("/")
+        or file.startswith(".")
+        or "\\" in file
+        or ".." in Path(file).parts
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"a calendar file must be a sandbox-relative .ics path, not {file!r}",
+        )
+    return file
+
+
+@app.get("/calendar", response_model=CalendarResponse)
+async def get_calendar(
+    user_id: int,
+    file: str | None = None,
+    store: MemoryStore = _Depends(get_store),
+):
+    """The calendar as JSON: events from the `.ics`, tasks projected from memory.
+
+    A missing file is an empty calendar, not an error; a malformed one is a 422
+    naming the file. Recurring events are returned once with `recurring: true`;
+    expansion is a later pass.
+    """
+    from assistant.backend.pipeline.calendar import CalendarParseError, parse_ics
+    from assistant.backend.pipeline.filesystem import read_sandbox_file
+
+    name = _calendar_filename(file)
+    try:
+        text = read_sandbox_file(name)
+    except FileNotFoundError:
+        text = ""
+
+    try:
+        events, truncated = parse_ics(text) if text.strip() else ([], False)
+    except CalendarParseError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{name} is not a valid iCalendar file: {exc}",
+        ) from exc
+
+    tasks = await store.get_scheduled_tasks(owner_user_id=user_id)
+    return CalendarResponse(
+        file=name,
+        events=[CalendarEventResponse(**event.__dict__) for event in events],
+        tasks=[
+            CalendarTaskResponse(
+                id=task["id"],
+                name=task["name"],
+                next_run=task.get("next_run"),
+                last_run=task.get("last_run"),
+                enabled=bool(task.get("enabled", True)),
+            )
+            for task in tasks
+        ],
+        truncated=truncated,
+    )
+
+
 # --- Map: a GeoJSON file in the sandbox (docs/MAPS.md) ---
 
 # An ordinary sandbox file at the sandbox root, so the agent reaches it with the

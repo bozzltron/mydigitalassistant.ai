@@ -635,6 +635,45 @@ export async function putMap(
   })
 }
 
+/** A calendar event parsed from `calendar.ics` (P7). */
+export interface CalendarEvent {
+  uid: string
+  summary: string
+  description: string | null
+  location: string | null
+  /** ISO date (`YYYY-MM-DD`) for an all-day event, ISO datetime otherwise. */
+  start: string
+  end: string | null
+  all_day: boolean
+  recurring: boolean
+}
+
+/** A scheduled task, projected into the calendar as its own layer. */
+export interface CalendarTask {
+  id: number
+  name: string
+  next_run: string | null
+  last_run: string | null
+  enabled: boolean
+}
+
+export interface CalendarResponse {
+  file: string
+  events: CalendarEvent[]
+  tasks: CalendarTask[]
+  truncated: boolean
+}
+
+/**
+ * The calendar: events from `calendar.ics` in the sandbox, plus the scheduled
+ * tasks projected from memory. A missing file is an empty calendar.
+ */
+export async function getCalendar(file?: string): Promise<CalendarResponse> {
+  const query = new URLSearchParams({ user_id: String(actingUser()) })
+  if (file) query.set('file', file)
+  return api<CalendarResponse>(`/calendar?${query}`)
+}
+
 /**
  * Scheduled tasks. A task is memory, so the page reads and writes the same
  * `scheduled_task` frames chat does — a task created here is visible to "list my

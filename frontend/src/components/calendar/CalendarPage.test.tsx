@@ -1,0 +1,114 @@
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import CalendarPage from './CalendarPage'
+import { getCalendar } from '../../services/api'
+import { dateKey } from './calendarGrid'
+
+vi.mock('../../services/api', () => ({
+  getCalendar: vi.fn(),
+  getSettings: vi.fn().mockResolvedValue({ maps_enabled: false }),
+}))
+
+const today = dateKey(new Date())
+
+function calendar(overrides: Partial<Awaited<ReturnType<typeof getCalendar>>> = {}) {
+  return {
+    file: 'calendar.ics',
+    events: [],
+    tasks: [],
+    truncated: false,
+    ...overrides,
+  }
+}
+
+describe('CalendarPage', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('shows the empty state when there are no events or tasks', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(calendar())
+
+    render(() => <CalendarPage />)
+
+    expect(await screen.findByText(/No events yet/)).toBeTruthy()
+  })
+
+  it('renders events and tasks and opens event details', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(
+      calendar({
+        events: [
+          {
+            uid: 'one',
+            summary: 'Standup',
+            description: 'Daily sync',
+            location: 'Room 1',
+            start: `${today}T09:00:00`,
+            end: `${today}T09:30:00`,
+            all_day: false,
+            recurring: false,
+          },
+        ],
+        tasks: [
+          {
+            id: 1,
+            name: 'briefing',
+            next_run: `${today}T08:00:00`,
+            last_run: null,
+            enabled: true,
+          },
+        ],
+      })
+    )
+
+    render(() => <CalendarPage />)
+
+    const chip = await screen.findByRole('button', { name: /Standup/ })
+    expect(screen.getByRole('link', { name: /briefing/ })).toHaveAttribute(
+      'href',
+      '/tasks'
+    )
+
+    fireEvent.click(chip)
+
+    expect(await screen.findByText('Daily sync')).toBeTruthy()
+    expect(screen.getByText('Room 1')).toBeTruthy()
+  })
+
+  it('switches to the agenda view', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(
+      calendar({
+        events: [
+          {
+            uid: 'one',
+            summary: 'Standup',
+            description: null,
+            location: null,
+            start: `${today}T09:00:00`,
+            end: `${today}T09:30:00`,
+            all_day: false,
+            recurring: false,
+          },
+        ],
+      })
+    )
+
+    render(() => <CalendarPage />)
+    await screen.findByRole('button', { name: /Standup/ })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agenda' }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Standup/)).toBeTruthy()
+    })
+  })
+
+  it('reports a malformed calendar as an error', async () => {
+    vi.mocked(getCalendar).mockRejectedValue(
+      new Error('calendar.ics is not a valid iCalendar file')
+    )
+
+    render(() => <CalendarPage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/not a valid iCalendar/)
+  })
+})

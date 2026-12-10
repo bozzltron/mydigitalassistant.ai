@@ -36,6 +36,15 @@ export const BrainIcon = (props: { class?: string }) => (
   </Icon>
 )
 
+export const CalendarIcon = (props: { class?: string }) => (
+  <Icon class={props.class}>
+    <rect x="3" y="4" width="18" height="18" rx="2" />
+    <line x1="16" y1="2" x2="16" y2="6" />
+    <line x1="8" y1="2" x2="8" y2="6" />
+    <line x1="3" y1="10" x2="21" y2="10" />
+  </Icon>
+)
+
 export const MapIcon = (props: { class?: string }) => (
   <Icon class={props.class}>
     <path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z" />
