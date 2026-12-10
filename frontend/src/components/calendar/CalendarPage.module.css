@@ -12,7 +12,9 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--space-lg) 1.5rem;
+  /* 12px above, not 24: the weekday band already separates the grid from the
+     bar, and the doubled gap read as a second header. */
+  padding: 0.75rem 1.5rem var(--space-lg);
 }
 
 .monthLabel {
@@ -34,8 +36,10 @@
 }
 
 .iconButton {
-  width: 2rem;
-  height: 2rem;
+  /* 1.625rem + border = 28px; with the 29px page-menu button this keeps the
+     bar at 54px, the height every other page's header measures. */
+  width: 1.625rem;
+  height: 1.625rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -44,7 +48,7 @@
 }
 
 .textButton {
-  padding: 0.4rem 0.7rem;
+  padding: 0.25rem 0.7rem;
 }
 
 .iconButton:hover,
@@ -68,7 +72,7 @@
 .toggleButton {
   border: 0;
   border-radius: 0;
-  padding: 0.4rem 0.7rem;
+  padding: 0.25rem 0.7rem;
   color: var(--text-dim);
   background: transparent;
 }
