@@ -132,194 +132,198 @@ export default function CalendarPage() {
         <PageMenu />
       </header>
 
-      <Show when={error()}>
-        <div class={styles.error} role="alert">
-          {error()}
-        </div>
-      </Show>
+      <div class={styles.content}>
+        <Show when={error()}>
+          <div class={styles.error} role="alert">
+            {error()}
+          </div>
+        </Show>
 
-      <Show when={data()?.truncated}>
-        <p class={styles.notice}>
-          Showing the first events; the calendar file has more.
-        </p>
-      </Show>
+        <Show when={data()?.truncated}>
+          <p class={styles.notice}>
+            Showing the first events; the calendar file has more.
+          </p>
+        </Show>
 
-      <Show when={isEmpty()}>
-        <p class={styles.empty}>
-          No events yet — ask the assistant to add one to <code>calendar.ics</code>.
-        </p>
-      </Show>
+        <Show when={isEmpty()}>
+          <p class={styles.empty}>
+            No events yet — ask the assistant to add one to <code>calendar.ics</code>.
+          </p>
+        </Show>
 
-      <div class={styles.layout}>
-        <main class={styles.main}>
-          <Show when={view() === 'month'}>
-            {/* A month is tabular data: a real table gives screen readers row and
-                column navigation for free, where `role="grid"` would promise
-                arrow-key handling the page does not implement. */}
-            <div class={styles.month}>
-              <table class={styles.table}>
-                <caption class={styles.caption}>{monthLabel(month())}</caption>
-                <thead>
-                  <tr>
-                    <For each={weekdayLabels()}>
-                      {(label) => (
-                        <th scope="col" class={styles.weekday}>
-                          {label}
-                        </th>
+        <div class={styles.layout}>
+          <main class={styles.main}>
+            <Show when={view() === 'month'}>
+              {/* A month is tabular data: a real table gives screen readers row and
+                  column navigation for free, where `role="grid"` would promise
+                  arrow-key handling the page does not implement. */}
+              <div class={styles.month}>
+                {/* `aria-label`, not a `<caption>`: a positioned caption made
+                    WebKit reserve a ~300px caption slot and push the first week
+                    down. */}
+                <table class={styles.table} aria-label={monthLabel(month())}>
+                  <thead>
+                    <tr>
+                      <For each={weekdayLabels()}>
+                        {(label) => (
+                          <th scope="col" class={styles.weekday}>
+                            {label}
+                          </th>
+                        )}
+                      </For>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={weeks()}>
+                      {(week) => (
+                        <tr>
+                          <For each={week}>
+                            {(cell) => (
+                              <td
+                                class={styles.day}
+                                classList={{
+                                  [styles.outside!]: !cell.inMonth,
+                                  [styles.today!]: cell.isToday,
+                                }}
+                                aria-current={cell.isToday ? 'date' : undefined}
+                              >
+                                <div class={styles.dayNumber}>
+                                  <span aria-hidden="true">{cell.date.getDate()}</span>
+                                  <span class={styles.srOnly}>{dayLabel(cell.date)}</span>
+                                </div>
+                                <div class={styles.chips}>
+                                  <For
+                                    each={(byEvent().get(cell.key) ?? []).slice(
+                                      0,
+                                      MAX_EVENT_CHIPS
+                                    )}
+                                  >
+                                    {(event) => (
+                                      <button
+                                        class={styles.eventChip}
+                                        classList={{
+                                          [styles.allDay!]: event.all_day,
+                                          [styles.recurring!]: event.recurring,
+                                        }}
+                                        title={`${event.summary} · ${eventTimeLabel(event)}`}
+                                        onClick={() => setSelected(event)}
+                                      >
+                                        {event.all_day ? '' : `${eventTimeLabel(event)} `}
+                                        {event.summary}
+                                        {event.recurring ? ' ↻' : ''}
+                                      </button>
+                                    )}
+                                  </For>
+                                  <For
+                                    each={(byTask().get(cell.key) ?? []).slice(
+                                      0,
+                                      MAX_TASK_CHIPS
+                                    )}
+                                  >
+                                    {(task) => (
+                                      <a
+                                        class={styles.taskChip}
+                                        classList={{ [styles.disabled!]: !task.enabled }}
+                                        href="/tasks"
+                                        title={`Scheduled task: ${task.name}`}
+                                      >
+                                        ◷ {task.name}
+                                      </a>
+                                    )}
+                                  </For>
+                                  <Show when={extraCount(cell.key) > 0}>
+                                    <button class={styles.more} onClick={() => setView('agenda')}>
+                                      +{extraCount(cell.key)} more
+                                    </button>
+                                  </Show>
+                                </div>
+                              </td>
+                            )}
+                          </For>
+                        </tr>
                       )}
                     </For>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={weeks()}>
-                    {(week) => (
-                      <tr>
-                        <For each={week}>
-                          {(cell) => (
-                            <td
-                              class={styles.day}
-                              classList={{
-                                [styles.outside!]: !cell.inMonth,
-                                [styles.today!]: cell.isToday,
-                              }}
-                              aria-current={cell.isToday ? 'date' : undefined}
-                            >
-                              <div class={styles.dayNumber}>
-                                <span aria-hidden="true">{cell.date.getDate()}</span>
-                                <span class={styles.srOnly}>{dayLabel(cell.date)}</span>
-                              </div>
-                              <div class={styles.chips}>
-                                <For
-                                  each={(byEvent().get(cell.key) ?? []).slice(
-                                    0,
-                                    MAX_EVENT_CHIPS
-                                  )}
-                                >
-                                  {(event) => (
-                                    <button
-                                      class={styles.eventChip}
-                                      classList={{
-                                        [styles.allDay!]: event.all_day,
-                                        [styles.recurring!]: event.recurring,
-                                      }}
-                                      title={`${event.summary} · ${eventTimeLabel(event)}`}
-                                      onClick={() => setSelected(event)}
-                                    >
-                                      {event.all_day ? '' : `${eventTimeLabel(event)} `}
-                                      {event.summary}
-                                      {event.recurring ? ' ↻' : ''}
-                                    </button>
-                                  )}
-                                </For>
-                                <For
-                                  each={(byTask().get(cell.key) ?? []).slice(
-                                    0,
-                                    MAX_TASK_CHIPS
-                                  )}
-                                >
-                                  {(task) => (
-                                    <a
-                                      class={styles.taskChip}
-                                      classList={{ [styles.disabled!]: !task.enabled }}
-                                      href="/tasks"
-                                      title={`Scheduled task: ${task.name}`}
-                                    >
-                                      ◷ {task.name}
-                                    </a>
-                                  )}
-                                </For>
-                                <Show when={extraCount(cell.key) > 0}>
-                                  <button class={styles.more} onClick={() => setView('agenda')}>
-                                    +{extraCount(cell.key)} more
-                                  </button>
-                                </Show>
-                              </div>
-                            </td>
-                          )}
-                        </For>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
-
-          <Show when={view() === 'agenda'}>
-            <Show
-              when={agenda().length > 0}
-              fallback={<p class={styles.empty}>Nothing scheduled in the next 30 days.</p>}
-            >
-              <div class={styles.agenda}>
-                <For each={agenda()}>
-                  {(day) => (
-                    <section class={styles.agendaDay}>
-                      <h2>{dayHeading(day.date)}</h2>
-                      <For each={day.events}>
-                        {(event) => (
-                          <button
-                            class={styles.agendaItem}
-                            onClick={() => setSelected(event)}
-                          >
-                            <span class={styles.agendaTime}>{eventTimeLabel(event)}</span>
-                            <span class={styles.agendaTitle}>
-                              {event.summary}
-                              {event.recurring ? ' ↻' : ''}
-                            </span>
-                          </button>
-                        )}
-                      </For>
-                      <For each={day.tasks}>
-                        {(task) => (
-                          <a
-                            class={styles.agendaItem}
-                            classList={{ [styles.disabled!]: !task.enabled }}
-                            href="/tasks"
-                          >
-                            <span class={styles.agendaTime}>{taskTimeLabel(task)}</span>
-                            <span class={styles.agendaTitle}>◷ {task.name}</span>
-                          </a>
-                        )}
-                      </For>
-                    </section>
-                  )}
-                </For>
+                  </tbody>
+                </table>
               </div>
             </Show>
-          </Show>
-        </main>
 
-        <Show when={selected()}>
-          {(event) => (
-            <aside class={styles.details} aria-live="polite">
-              <div class={styles.detailsHeader}>
-                <h2>{event().summary}</h2>
-                <button
-                  class={styles.close}
-                  aria-label="Close event details"
-                  onClick={() => setSelected(null)}
-                >
-                  ×
-                </button>
-              </div>
-              <p class={styles.when}>{eventWhenLabel(event())}</p>
-              <Show when={event().location}>
-                <p class={styles.meta}>
-                  <span class={styles.metaLabel}>Where</span> {event().location}
-                </p>
+            <Show when={view() === 'agenda'}>
+              <Show
+                when={agenda().length > 0}
+                fallback={<p class={styles.empty}>Nothing scheduled in the next 30 days.</p>}
+              >
+                <div class={styles.agenda}>
+                  <For each={agenda()}>
+                    {(day) => (
+                      <section class={styles.agendaDay}>
+                        <h2>{dayHeading(day.date)}</h2>
+                        <For each={day.events}>
+                          {(event) => (
+                            <button
+                              class={styles.agendaItem}
+                              onClick={() => setSelected(event)}
+                            >
+                              <span class={styles.agendaTime}>{eventTimeLabel(event)}</span>
+                              <span class={styles.agendaTitle}>
+                                {event.summary}
+                                {event.recurring ? ' ↻' : ''}
+                              </span>
+                            </button>
+                          )}
+                        </For>
+                        <For each={day.tasks}>
+                          {(task) => (
+                            <a
+                              class={styles.agendaItem}
+                              classList={{ [styles.disabled!]: !task.enabled }}
+                              href="/tasks"
+                            >
+                              <span class={styles.agendaTime}>{taskTimeLabel(task)}</span>
+                              <span class={styles.agendaTitle}>◷ {task.name}</span>
+                            </a>
+                          )}
+                        </For>
+                      </section>
+                    )}
+                  </For>
+                </div>
               </Show>
-              <Show when={event().description}>
-                <p class={styles.description}>{event().description}</p>
-              </Show>
-              <Show when={event().recurring}>
-                <p class={styles.note}>
-                  Recurring event — shown once until recurrence expansion lands.
-                </p>
-              </Show>
-              <p class={styles.source}>From {data()?.file}</p>
-            </aside>
-          )}
-        </Show>
+            </Show>
+          </main>
+
+          <Show when={selected()}>
+            {(event) => (
+              <aside class={styles.details} aria-live="polite">
+                <div class={styles.detailsHeader}>
+                  <h2>{event().summary}</h2>
+                  <button
+                    class={styles.close}
+                    aria-label="Close event details"
+                    onClick={() => setSelected(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <p class={styles.when}>{eventWhenLabel(event())}</p>
+                <Show when={event().location}>
+                  <p class={styles.meta}>
+                    <span class={styles.metaLabel}>Where</span> {event().location}
+                  </p>
+                </Show>
+                <Show when={event().description}>
+                  <p class={styles.description}>{event().description}</p>
+                </Show>
+                <Show when={event().recurring}>
+                  <p class={styles.note}>
+                    Recurring event — shown once until recurrence expansion lands.
+                  </p>
+                </Show>
+                <p class={styles.source}>From {data()?.file}</p>
+              </aside>
+            )}
+          </Show>
+        </div>
       </div>
     </div>
   )

@@ -1,10 +1,15 @@
 /* The calendar page: a month grid and an agenda over the same events, plus the
    task layer. Read-only in this pass; the `.ics` is the source of truth. */
 
+/* Page shell matches /files and /tasks: the page owns the viewport, the header
+   is fixed to the top, and only the content area scrolls. Without this the page
+   grew past the window and `body { overflow: hidden }` clipped it — the agenda
+   was unreachable on a short viewport. */
 .page {
-  padding: var(--space-lg);
-  max-width: 1200px;
-  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
   color: var(--text);
 }
 
@@ -13,13 +18,25 @@
   align-items: center;
   gap: var(--space-md);
   flex-wrap: wrap;
-  margin-bottom: var(--space-lg);
+  flex-shrink: 0;
+  padding: 0.75rem 1.5rem;
 }
 
 .header h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: 1.1rem;
   font-weight: 600;
+  color: var(--accent);
+}
+
+/* Everything under the header. Column flex so the month can stretch to the
+   remaining height and the agenda can scroll inside it. */
+.content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-lg) 1.5rem;
 }
 
 .controls {
@@ -123,40 +140,35 @@
 
 .layout {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: var(--space-lg);
+  flex: 1;
+  min-height: 0;
 }
 
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .month {
+  flex: 1;
+  min-height: 0;
+  display: flex;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: auto;
   background: var(--surface);
 }
 
 .table {
   width: 100%;
+  height: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-}
-
-.caption {
-  /* The visible month label is in the header; the caption names the table for
-     screen readers without repeating it on screen. */
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
 }
 
 .srOnly {
@@ -184,7 +196,9 @@
 }
 
 .day {
-  height: 7.5rem;
+  /* A floor, not a fixed height: the table is 100% tall, so the six rows share
+     whatever vertical space the viewport leaves. */
+  height: 4.5rem;
   padding: 0.35rem;
   border-top: 1px solid var(--border);
   border-right: 1px solid var(--border);
@@ -282,6 +296,9 @@
 }
 
 .agenda {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
@@ -318,7 +335,10 @@
 }
 
 .agendaTime {
-  flex: 0 0 5.5rem;
+  /* Wide enough for "3:00 PM – 3:30 PM" on one line; it used to wrap after the
+     first time and read as two separate entries. */
+  flex: 0 0 9rem;
+  white-space: nowrap;
   color: var(--text-dim);
   font-size: 0.8rem;
 }
@@ -329,8 +349,11 @@
 
 .details {
   flex: 0 0 20rem;
+  align-self: flex-start;
+  max-height: 100%;
+  overflow-y: auto;
   position: sticky;
-  top: var(--space-lg);
+  top: 0;
   padding: var(--space-md);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -366,6 +389,7 @@
 .when {
   color: var(--accent);
   font-size: 0.85rem;
+  line-height: 1.45;
 }
 
 .meta {
@@ -410,7 +434,7 @@
   }
 
   .day {
-    height: 5.5rem;
+    height: 4rem;
   }
 
   .eventChip {

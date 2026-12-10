@@ -58,10 +58,14 @@ calendar and is refused by the reader.
 - Agenda: the next 30 days with at least one event or task.
 - Clicking an event opens a read-only detail panel (time, location, description).
 - Tasks link to `/tasks`; they are not duplicated into the ICS.
-- The month is a real `<table>` (weekday column headers, a caption naming the
-  month), so a screen reader gets row and column navigation without custom key
-  handling. Event chips are buttons, task chips are links, and both are reached
-  with Tab.
+- The page owns the viewport like `/files` and `/tasks`: the header is fixed to
+  the top, the month stretches over the remaining height, and the agenda scrolls
+  inside it.
+- The month is a real `<table>`, named by `aria-label` (not a `<caption>`: a
+  positioned caption made WebKit reserve a ~300px slot above the first week) and
+  with weekday column headers, so a screen reader gets row and column navigation
+  without custom key handling. Event chips are buttons, task chips are links, and
+  both are reached with Tab.
 
 ## Limits (this pass)
 
