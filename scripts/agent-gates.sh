@@ -80,7 +80,10 @@ if [ "$MODE" = "full" ]; then
   # exists before the commit does. `.githooks/pre-push` reads this stamp so an
   # unverified tree cannot be published. Only a clean tree is certified — otherwise the
   # stamp would vouch for content that is not what will be committed.
-  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+  # Untracked files are excluded on purpose: the stamp is a hash of HEAD^{tree},
+  # and an untracked file is not in that tree — nor in the push it certifies.
+  # Including them made an unrelated scratch file block every stamp.
+  if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     echo "gates: PASS (full) — tree is dirty, NOT stamped; commit, then re-run to certify"
     exit 0
   fi
