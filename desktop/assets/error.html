@@ -11,28 +11,79 @@
         background: #0f1113; color: #e6e6e6;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       }
-      main { max-width: 40rem; }
+      main { max-width: 44rem; width: 100%; }
       h1 { font-size: 1.1rem; color: #f47070; margin: 0 0 0.75rem; }
-      p { color: #9aa0a6; line-height: 1.5; margin: 0 0 0.75rem; }
+      p { color: #9aa0a6; line-height: 1.5; margin: 0 0 0.85rem; }
+      /* The failure text is multi-line (message, container, compose path). */
+      #detail { white-space: pre-line; }
       pre {
-        white-space: pre-wrap; background: #171a1c; border: 1px solid #2a2f33;
-        border-radius: 8px; padding: 0.85rem; font-size: 0.8rem; color: #cfd3d6;
+        white-space: pre-wrap; word-break: break-word; background: #171a1c;
+        border: 1px solid #2a2f33; border-radius: 8px; padding: 0.85rem;
+        font-size: 0.78rem; line-height: 1.45; color: #cfd3d6;
+        max-height: 14rem; overflow: auto; margin: 0 0 0.85rem;
       }
       code { background: #171a1c; padding: 0.1rem 0.3rem; border-radius: 4px; }
+      .row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 1rem; }
+      button {
+        font: inherit; font-size: 0.9rem; padding: 0.45rem 0.9rem; cursor: pointer;
+        color: #0f1113; background: #14b8a6; border: 0; border-radius: 6px; font-weight: 600;
+      }
+      button:hover { background: #2dd4bf; }
+      .links { display: flex; gap: 1rem; flex-wrap: wrap; margin: 0 0 0.85rem; }
+      .links a { color: #14b8a6; text-decoration: none; font-size: 0.85rem; }
+      .links a:hover { text-decoration: underline; }
+      .hint { font-size: 0.82rem; color: #6f767c; }
     </style>
   </head>
   <body>
     <main>
       <h1>The backend is not available</h1>
-      <p>
-        The window is fine — Docker is not. This app reads the backend's Docker
-        healthcheck, so the message below is what Docker reported.
-      </p>
-      <pre id="detail"></pre>
-      <p>
-        Start Docker Desktop if it is closed, then <strong>File → Reload</strong>.
-        Nothing leaves this machine.
+      <p id="detail"></p>
+
+      <div class="row">
+        <button id="retry" type="button">Check again</button>
+        <span class="hint">Nothing leaves this machine. Docker only runs containers you start here.</span>
+      </div>
+
+      <p id="tail-label">Docker said:</p>
+      <div id="tail-wrap" hidden><pre id="tail"></pre></div>
+
+      <p>No Docker yet? Any of these works — this app never installs Docker itself:</p>
+      <div class="links">
+        <a href="#" data-url="https://www.docker.com/products/docker-desktop/">Docker Desktop</a>
+        <a href="#" data-url="https://orbstack.dev/">OrbStack (macOS)</a>
+        <a href="#" data-url="https://docs.docker.com/engine/install/">Docker Engine (Linux)</a>
+      </div>
+
+      <p class="hint">
+        Then press <strong>Check again</strong>, or <strong>File → Reload</strong>.
       </p>
     </main>
+
+    <script>
+      const api = window.desktop
+      document.getElementById('retry').addEventListener('click', async () => {
+        const button = document.getElementById('retry')
+        button.disabled = true
+        button.textContent = 'Checking…'
+        try {
+          await api?.retry()
+        } finally {
+          button.disabled = false
+          button.textContent = 'Check again'
+        }
+      })
+      for (const link of document.querySelectorAll('.links a')) {
+        link.addEventListener('click', (event) => {
+          event.preventDefault()
+          void api?.openExternal(link.dataset.url)
+        })
+      }
+      void api?.target().then((target) => {
+        if (!target) return
+        document.getElementById('tail-label').textContent =
+          `Docker said (container ${target.container}, compose ${target.compose}):`
+      })
+    </script>
   </body>
 </html>

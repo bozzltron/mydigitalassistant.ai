@@ -13,6 +13,11 @@
       }
       .mark { font-size: 1.05rem; font-weight: 600; color: #14b8a6; }
       #status { color: #9aa0a6; font-size: 0.85rem; }
+      /* Docker's own output while it works — bounded by the main process. */
+      #tail {
+        max-width: 34rem; max-height: 9rem; overflow: auto; white-space: pre-wrap;
+        font-size: 0.72rem; color: #6f767c; margin: 0.25rem 0 0;
+      }
       .spinner {
         width: 22px; height: 22px; border-radius: 50%;
         border: 2px solid #2a2f33; border-top-color: #14b8a6;
@@ -26,5 +31,6 @@
     <div class="spinner" role="status" aria-label="Starting"></div>
     <div class="mark">MyDigitalAssistant</div>
     <div id="status">Starting the assistant…</div>
+    <pre id="tail"></pre>
   </body>
 </html>

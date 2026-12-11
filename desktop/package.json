@@ -17,6 +17,7 @@
     "electron-builder": "^26.0.0"
   },
   "dependencies": {
+    "dockerode": "^5.0.1",
     "electron-updater": "^6.6.0"
   },
   "build": {
@@ -28,8 +29,10 @@
     },
     "files": [
       "main.js",
+      "preload.js",
       "lib/**",
-      "assets/**"
+      "assets/**",
+      "resources/icon.png"
     ],
     "mac": {
       "target": [

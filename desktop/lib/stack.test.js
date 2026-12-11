@@ -1,7 +1,30 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { createStack, parseHealth, describeStatus } = require('./stack')
+const { createStack, parseHealth, describe, isRetryable, STATES } = require('./stack')
+
+/** A stand-in for the dockerode client, so the tests never touch a socket. */
+function fakeDocker({ health, error } = {}) {
+  const calls = []
+  return {
+    calls,
+    getContainer(name) {
+      calls.push(name)
+      return {
+        inspect: async () => {
+          if (error) throw error
+          return { State: { Health: { Status: health } } }
+        },
+      }
+    },
+  }
+}
+
+function notFound() {
+  const err = new Error('(HTTP code 404) no such container')
+  err.statusCode = 404
+  return err
+}
 
 test('parseHealth only accepts the three real Docker states', () => {
   assert.equal(parseHealth('healthy\n'), 'healthy')
@@ -11,32 +34,42 @@ test('parseHealth only accepts the three real Docker states', () => {
   assert.equal(parseHealth('gone'), 'unknown')
 })
 
-test('a missing container is reported as missing, not as a Docker failure', async () => {
+test('every state has a message and a retry verdict', () => {
+  for (const [name, state] of Object.entries(STATES)) {
+    assert.ok(state.message.length > 0, name)
+    assert.equal(typeof state.retryable, 'boolean', name)
+    assert.equal(describe(name), state.message)
+    assert.equal(isRetryable(name), state.retryable)
+  }
+  // An unknown state is described, never empty.
+  assert.ok(describe('nonsense').length > 0)
+})
+
+test('a missing container reads as missing through the engine API', async () => {
   const stack = createStack({
     container: 'x',
     composeFile: 'compose.yml',
     cwd: '.',
-    run: async () => {
-      const err = new Error('exit 1')
-      err.stderr = 'Error: No such object: x'
-      throw err
-    },
+    docker: fakeDocker({ error: notFound() }),
   })
   assert.equal(await stack.status(), 'missing')
 })
 
-test('a dead Docker daemon is distinct from a missing container', async () => {
-  const stack = createStack({
-    container: 'x',
-    composeFile: 'compose.yml',
-    cwd: '.',
-    run: async () => {
-      const err = new Error('exit 1')
-      err.stderr = 'Cannot connect to the Docker daemon'
-      throw err
-    },
-  })
-  assert.equal(await stack.status(), 'docker-unavailable')
+test('an unreachable daemon is distinct from a missing container', async () => {
+  const errors = [
+    new Error('connect ENOENT /var/run/docker.sock'),
+    new Error('connect ECONNREFUSED /var/run/docker.sock'),
+    new Error('connect EACCES permission denied'),
+  ]
+  for (const error of errors) {
+    const stack = createStack({
+      container: 'x',
+      composeFile: 'compose.yml',
+      cwd: '.',
+      docker: fakeDocker({ error }),
+    })
+    assert.equal(await stack.status(), 'docker-unavailable')
+  }
 })
 
 test('an already healthy stack is not started again', async () => {
@@ -45,35 +78,38 @@ test('an already healthy stack is not started again', async () => {
     container: 'x',
     composeFile: 'compose.yml',
     cwd: '.',
-    run: async (_cmd, args) => {
-      calls.push(args.join(' '))
-      return { stdout: 'healthy\n' }
+    docker: fakeDocker({ health: 'healthy' }),
+    run: async () => {
+      calls.push('run')
+      return { stdout: '' }
     },
   })
   const result = await stack.ensure()
   assert.equal(result.started, false)
   assert.equal(result.seconds, 0)
-  assert.equal(calls.length, 1, 'only the inspect ran')
+  assert.equal(calls.length, 0, 'no compose command was run')
 })
 
-test('a stopped stack is started and polled until healthy', async () => {
-  const calls = []
+test('a stopped stack is started and polled until healthy, with progress reported', async () => {
   const health = ['missing', 'starting', 'starting', 'healthy']
+  const seen = []
   const stack = createStack({
     container: 'x',
     composeFile: 'compose.yml',
     cwd: '.',
     sleep: async () => {},
+    docker: {
+      getContainer: () => ({
+        inspect: async () => {
+          const next = health.shift() ?? 'healthy'
+          if (next === 'missing') throw notFound()
+          return { State: { Health: { Status: next } } }
+        },
+      }),
+    },
     run: async (_cmd, args) => {
-      calls.push(args.join(' '))
-      if (args[0] === 'compose') return { stdout: '' }
-      const next = health.shift() ?? 'healthy'
-      if (next === 'missing') {
-        const err = new Error('exit 1')
-        err.stderr = 'Error: No such object: x'
-        throw err
-      }
-      return { stdout: next }
+      seen.push(args.join(' '))
+      return { stdout: 'Container x Started\n' }
     },
   })
 
@@ -82,8 +118,9 @@ test('a stopped stack is started and polled until healthy', async () => {
 
   assert.equal(result.status, 'healthy')
   assert.equal(result.started, true)
-  assert.ok(calls.some((c) => c.startsWith('compose -f compose.yml up -d')), 'compose up was run')
+  assert.ok(seen.some((c) => c.startsWith('compose -f compose.yml up -d')), 'compose up was run')
   assert.ok(phases.includes('starting'), 'the UI was told it was starting')
+  assert.match(stack.output, /Container x Started/, 'docker output is kept as a tail')
 })
 
 test('a stack that never gets healthy times out with a message', async () => {
@@ -94,39 +131,56 @@ test('a stack that never gets healthy times out with a message', async () => {
     intervalMs: 1,
     timeoutMs: 5,
     sleep: async () => new Promise((r) => setTimeout(r, 2)),
-    run: async (_cmd, args) => {
-      if (args[0] === 'compose') return { stdout: '' }
-      return { stdout: 'starting\n' }
-    },
+    docker: fakeDocker({ health: 'starting' }),
+    run: async () => ({ stdout: '' }),
   })
   const result = await stack.ensure()
   assert.equal(result.status, 'timeout')
-  assert.match(result.error, /did not become healthy/)
+  assert.equal(describe(result.status), STATES.timeout.message)
 })
 
-test('a failed compose up surfaces stderr instead of hanging', async () => {
+test('a failed compose up surfaces stderr and keeps it in the tail', async () => {
   const stack = createStack({
     container: 'x',
     composeFile: 'compose.yml',
     cwd: '.',
-    run: async (_cmd, args) => {
-      if (args[0] === 'compose') {
-        const err = new Error('exit 1')
-        err.stderr = 'no such file: compose.yml'
-        throw err
-      }
+    docker: fakeDocker({ error: notFound() }),
+    run: async () => {
       const err = new Error('exit 1')
-      err.stderr = 'Error: No such object: x'
+      err.stderr = 'no such file: compose.yml'
       throw err
     },
   })
   const result = await stack.ensure()
   assert.equal(result.status, 'failed')
   assert.match(result.error, /compose\.yml/)
+  assert.match(stack.output, /compose\.yml/, 'the failure is visible without a terminal')
 })
 
-test('describeStatus never returns an empty message', () => {
-  for (const status of ['healthy', 'starting', 'unhealthy', 'missing', 'docker-unavailable', 'unknown']) {
-    assert.ok(describeStatus(status).length > 0, status)
-  }
+test('the output tail is bounded', async () => {
+  const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n')
+  const stack = createStack({
+    container: 'x',
+    composeFile: 'compose.yml',
+    cwd: '.',
+    docker: fakeDocker({ health: 'healthy' }),
+    run: async () => ({ stdout: lines }),
+  })
+  await stack.stop()
+  const held = stack.output.split('\n')
+  assert.equal(held.length, 40)
+  assert.match(stack.output, /line 199$/)
+})
+
+test('docker being unavailable is reported, not guessed at', async () => {
+  const stack = createStack({
+    container: 'x',
+    composeFile: 'compose.yml',
+    cwd: '.',
+    docker: fakeDocker({ error: new Error('connect ENOENT /var/run/docker.sock') }),
+    run: async () => assert.fail('compose must not run when Docker is down'),
+  })
+  const result = await stack.ensure()
+  assert.equal(result.status, 'docker-unavailable')
+  assert.match(result.error, /Docker is not running/)
 })

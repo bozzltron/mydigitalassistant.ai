@@ -1,87 +1,151 @@
 // Docker lifecycle for the desktop shell.
 //
-// The backend is a Compose project. The shell reads Docker's own healthcheck
-// rather than polling the app URL: no TLS, no auth, and "starting" is a real
-// state to show instead of a timeout.
+// Two rules from what the container-manager apps do:
+//
+//   - read the engine through its API (`dockerode`), not by parsing CLI text;
+//   - name the backend's states in one table, so the UI, the tray and the error
+//     page cannot each invent their own wording.
+//
+// `docker compose up` still goes through the CLI: Compose is a CLI concept, and
+// re-implementing it is how a shell grows a second, worse Compose.
 
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
+const Docker = require('dockerode')
 
 const runFile = promisify(execFile)
 
 /** Docker reports `healthy`, `unhealthy`, `starting`, or nothing at all. */
-function parseHealth(stdout) {
-  const value = String(stdout || '').trim()
-  if (value === 'healthy' || value === 'unhealthy' || value === 'starting') return value
+function parseHealth(value) {
+  const text = String(value || '').trim()
+  if (text === 'healthy' || text === 'unhealthy' || text === 'starting') return text
   return 'unknown'
 }
 
-function describeStatus(status) {
-  switch (status) {
-    case 'healthy':
-      return 'Backend is running.'
-    case 'starting':
-      return 'Backend is starting…'
-    case 'unhealthy':
-      return 'The backend is running but unhealthy. Check `docker logs`.'
-    case 'missing':
-      return 'The backend container does not exist yet.'
-    default:
-      return 'Docker did not report a health status.'
-  }
+/**
+ * The backend states, in one place.
+ *
+ * `retryable` means the UI should offer "Check again"; `actionable` means the
+ * user has something to do (start Docker, fix the container).
+ */
+const STATES = {
+  healthy: {
+    message: 'Backend is running.',
+    retryable: false,
+    actionable: false,
+  },
+  starting: {
+    message: 'Backend is starting…',
+    retryable: true,
+    actionable: false,
+  },
+  unhealthy: {
+    message: 'The backend is running but unhealthy. Check its logs.',
+    retryable: true,
+    actionable: true,
+  },
+  missing: {
+    message: 'The backend container has not been created yet.',
+    retryable: true,
+    actionable: true,
+  },
+  'docker-unavailable': {
+    message: 'Docker is not running, or this user cannot reach it.',
+    retryable: true,
+    actionable: true,
+  },
+  failed: {
+    message: 'The backend could not be started.',
+    retryable: true,
+    actionable: true,
+  },
+  timeout: {
+    message: 'The backend did not become healthy in time.',
+    retryable: true,
+    actionable: true,
+  },
+  unknown: {
+    message: 'Docker did not report a health status.',
+    retryable: true,
+    actionable: true,
+  },
 }
+
+function describe(state) {
+  return (STATES[state] || STATES.unknown).message
+}
+
+function isRetryable(state) {
+  return (STATES[state] || STATES.unknown).retryable
+}
+
+const TAIL_LINES = 40
 
 function createStack({
   container,
   composeFile,
   cwd,
+  docker = new Docker(),
   run = runFile,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   timeoutMs = 120_000,
   intervalMs = 1000,
 } = {}) {
+  // The last lines of Docker's own output, so a failed pull explains itself
+  // without a terminal. Bounded: this is a UI hint, not a log store.
+  let tail = []
+
+  function remember(text) {
+    const lines = String(text || '')
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .filter(Boolean)
+    tail = [...tail, ...lines].slice(-TAIL_LINES)
+  }
+
   async function status() {
     try {
-      const { stdout } = await run('docker', [
-        'inspect',
-        '--format',
-        '{{.State.Health.Status}}',
-        container,
-      ])
-      return parseHealth(stdout)
+      const info = await docker.getContainer(container).inspect()
+      return parseHealth(info?.State?.Health?.Status)
     } catch (err) {
-      // A missing container and a missing Docker daemon both land here; the
-      // message differs, and the caller decides what to show.
-      const text = String(err.stderr || err.message || '')
-      if (/No such (object|container)/i.test(text)) return 'missing'
-      return 'docker-unavailable'
+      if (err?.statusCode === 404) return 'missing'
+      const text = String(err?.message || err)
+      if (/ENOENT|ECONNREFUSED|socket hang up|permission denied/i.test(text)) {
+        return 'docker-unavailable'
+      }
+      return 'unknown'
     }
   }
 
   /**
    * Bring the stack up if it is not already healthy.
    *
-   * Returns `{ status, started, seconds, error }`. `started` is false when it
-   * was already healthy, so the UI can skip the splash.
+   * Returns `{ status, started, seconds, error }`; `started` is false when it was
+   * already healthy, so the splash can be skipped.
    */
   async function ensure({ onStatus = () => {}, timeout = timeoutMs } = {}) {
     const before = await status()
     if (before === 'healthy') return { status: before, started: false, seconds: 0 }
+
     if (before === 'docker-unavailable') {
-      return { status: before, started: false, seconds: 0, error: 'Docker is not running.' }
+      return { status: before, started: false, seconds: 0, error: describe(before) }
     }
 
     const startedAt = Date.now()
-    onStatus({ phase: 'starting', message: describeStatus(before) })
+    onStatus({ phase: 'starting', message: describe(before) })
 
     try {
-      await run('docker', ['compose', '-f', composeFile, 'up', '-d'], { cwd })
+      const { stdout, stderr } = await run('docker', ['compose', '-f', composeFile, 'up', '-d'], {
+        cwd,
+      })
+      remember(`${stdout || ''}${stderr || ''}`)
     } catch (err) {
+      remember(`${err?.stdout || ''}${err?.stderr || err?.message || ''}`)
       return {
         status: 'failed',
         started: true,
         seconds: (Date.now() - startedAt) / 1000,
-        error: String(err.stderr || err.message || 'docker compose failed').trim(),
+        error: String(err?.stderr || err?.message || 'docker compose failed').trim(),
       }
     }
 
@@ -90,7 +154,7 @@ function createStack({
       if (now === 'healthy') {
         return { status: now, started: true, seconds: (Date.now() - startedAt) / 1000 }
       }
-      onStatus({ phase: 'starting', message: describeStatus(now) })
+      onStatus({ phase: 'starting', message: describe(now) })
       await sleep(intervalMs)
     }
 
@@ -104,14 +168,27 @@ function createStack({
 
   async function stop() {
     try {
-      await run('docker', ['compose', '-f', composeFile, 'stop'], { cwd })
+      const { stdout, stderr } = await run('docker', ['compose', '-f', composeFile, 'stop'], {
+        cwd,
+      })
+      remember(`${stdout || ''}${stderr || ''}`)
       return { stopped: true }
     } catch (err) {
-      return { stopped: false, error: String(err.stderr || err.message || '').trim() }
+      remember(`${err?.stderr || err?.message || ''}`)
+      return { stopped: false, error: String(err?.stderr || err?.message || '').trim() }
     }
   }
 
-  return { status, ensure, stop, describe: describeStatus }
+  return {
+    status,
+    ensure,
+    stop,
+    describe,
+    isRetryable,
+    get output() {
+      return tail.join('\n')
+    },
+  }
 }
 
-module.exports = { createStack, parseHealth, describeStatus }
+module.exports = { createStack, parseHealth, describe, isRetryable, STATES }

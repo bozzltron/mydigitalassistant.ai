@@ -6,7 +6,7 @@
 // container.
 
 const path = require('node:path')
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron')
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
 
 const { createStack } = require('./lib/stack')
@@ -28,7 +28,10 @@ const stack = createStack({
 
 let mainWindow = null
 let updater = null
+let tray = null
 let booting = false
+let lastStatus = 'unknown'
+let currentTail = '' 
 
 function log(message) {
   // Deliberately local only: no telemetry, and no log shipping.
@@ -48,6 +51,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
     },
   })
 
@@ -83,12 +87,32 @@ async function showSplash(text) {
   await setSplashText(text)
 }
 
+async function showSplashTail(text) {
+  if (!mainWindow) return
+  try {
+    await mainWindow.webContents.executeJavaScript(
+      `(() => { const el = document.getElementById('tail'); if (el) el.textContent = ${JSON.stringify(
+        text
+      )}; })()`
+    )
+  } catch {
+    // Splash already replaced by the app.
+  }
+}
+
 async function showFailure(message) {
   if (!mainWindow) return
+  currentTail = stack.output
   await mainWindow.loadFile(path.join(ASSETS, 'error.html'))
   try {
     await mainWindow.webContents.executeJavaScript(
-      `document.getElementById('detail').textContent = ${JSON.stringify(message)}`
+      `(() => {
+        document.getElementById('detail').textContent = ${JSON.stringify(message)};
+        const tail = document.getElementById('tail');
+        if (tail) tail.textContent = ${JSON.stringify(currentTail)};
+        const showTail = document.getElementById('tail-wrap');
+        if (showTail) showTail.hidden = ${JSON.stringify(!currentTail)};
+      })()`
     )
   } catch {
     // The page failed to load too; the window is still better than nothing.
@@ -102,10 +126,15 @@ async function boot() {
     await showSplash('Starting the assistant…')
 
     const result = await stack.ensure({
-      onStatus: ({ message }) => void setSplashText(message),
+      onStatus: ({ message }) => {
+        void setSplashText(message)
+        void showSplashTail(stack.output)
+      },
     })
 
     if (result.status !== 'healthy') {
+      lastStatus = result.status
+      updateTray()
       log(`backend not healthy: ${result.status}`)
       await showFailure(
         [
@@ -120,6 +149,8 @@ async function boot() {
       return
     }
 
+    lastStatus = 'healthy'
+    updateTray()
     if (result.started) log(`backend started in ${result.seconds.toFixed(1)}s`)
     await mainWindow.loadURL(APP_URL)
 
@@ -181,21 +212,100 @@ async function stopBackend() {
   })
   if (response !== 0) return
   const result = await stack.stop()
+  if (result.stopped) {
+    lastStatus = 'missing'
+    updateTray()
+  }
   await dialog.showMessageBox({
     type: result.stopped ? 'info' : 'error',
     message: result.stopped ? 'Backend stopped.' : `Could not stop: ${result.error}`,
   })
 }
 
+
+/**
+ * The stack outlives the window (the browser shares it), so its state needs a
+ * surface that is not a window. Rancher and Podman Desktop both use the tray
+ * for exactly this.
+ */
+function updateTray() {
+  if (!tray) return
+  const state = lastStatus
+  tray.setToolTip(`MyDigitalAssistant — ${stack.describe(state)}`)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: stack.describe(state), enabled: false },
+      { type: 'separator' },
+      { label: 'Show window', click: () => showWindow() },
+      {
+        label: 'Backend details…',
+        click: () =>
+          void dialog.showMessageBox({
+            type: 'info',
+            title: 'Backend',
+            message: stack.describe(state),
+            detail: [
+              `State: ${state}`,
+              `Container: ${CONTAINER}`,
+              `Compose: ${COMPOSE_FILE}`,
+              '',
+              stack.output || '(no Docker output yet)',
+            ].join('\n'),
+          }),
+      },
+      { type: 'separator' },
+      { label: 'Check for updates…', click: () => void checkForUpdatesInteractive() },
+      { label: 'Stop backend…', click: () => void stopBackend() },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ])
+  )
+}
+
+function createTray() {
+  const icon = nativeImage
+    .createFromPath(path.join(__dirname, 'resources', 'icon.png'))
+    .resize({ width: 16, height: 16 })
+  tray = new Tray(icon)
+  tray.on('click', () => showWindow())
+  updateTray()
+}
+
+function showWindow() {
+  if (!mainWindow) {
+    createWindow()
+    void boot()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function registerIpc() {
+  ipcMain.handle('backend:retry', async () => {
+    await boot()
+    return lastStatus
+  })
+  ipcMain.handle('shell:open-external', async (_event, url) => {
+    // Only http(s): the local pages must not be able to launch anything else.
+    if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return false
+    await shell.openExternal(url)
+    return true
+  })
+  ipcMain.handle('app:target', () => ({ url: APP_URL, container: CONTAINER, compose: COMPOSE_FILE }))
+}
+
+async function checkForUpdatesInteractive() {
+  if (!updater) return
+  const state = await updater.check({ interactive: true })
+  if (state.phase === 'available') await promptUpdate(state)
+}
+
 function buildMenu() {
   const updateItem = {
     label: 'Check for Updates…',
-    click: () => {
-      if (!updater) return
-      void updater.check({ interactive: true }).then((state) => {
-        if (state.phase === 'available') void promptUpdate(state)
-      })
-    },
+    click: () => void checkForUpdatesInteractive(),
   }
 
   const template = [
@@ -290,7 +400,9 @@ if (!app.requestSingleInstanceLock()) {
       log,
     })
     buildMenu()
+    registerIpc()
     createWindow()
+    createTray()
     await boot()
   })
 

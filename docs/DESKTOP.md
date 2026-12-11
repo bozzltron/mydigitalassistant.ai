@@ -113,11 +113,16 @@ were load-bearing. They are not: the shell has no Node code beyond spawning
 update check; the assistant itself is unchanged behind it.
 
 - **Window** on `https://localhost:8444/` (prod). `APP_URL` overrides it.
-- **Docker**: reads the container's healthcheck, runs `docker compose up -d`
-  when it is down, shows a splash while it waits, and a page that names the
-  failure (and the compose path) when Docker is missing. Quitting leaves the
-  stack running, because the browser path shares it; `File → Stop Backend…` is
-  the deliberate stop.
+- **Docker**: reads the engine through its API (`dockerode`), not by parsing CLI
+  text, and runs `docker compose up -d` when the container is not healthy. The
+  states live in one table (`healthy`, `starting`, `unhealthy`, `missing`,
+  `docker-unavailable`, `failed`, `timeout`) that the splash, the error page and
+  the tray all read. A bounded (`40`-line) tail of Docker's own output travels
+  with the failure, so a broken pull explains itself without a terminal. The
+  error page offers the three installers and a **Check again** button; the app
+  never installs Docker itself. Quitting leaves the stack running, because the
+  browser path shares it; `File → Stop Backend…` and the tray are the deliberate
+  stop.
 - **Updates**: `electron-updater` against `UPDATE_FEED_URL`. Unset — the default —
   means the app makes no update request at all, and the menu says so. Set, it
   checks once at launch and from the menu, then: available → prompt → download
@@ -125,6 +130,11 @@ update check; the assistant itself is unchanged behind it.
   macOS), the download is revealed in Finder instead of failing silently.
 - **Menu**: Reload, Open in Browser, Stop Backend, the standard edit roles (the
   webview needs them for copy/paste), and Check for Updates.
+- **Tray**: the backend's state and a details dialog (state, container, compose
+  path, Docker's output), Check for updates, Stop backend, Show window. The stack
+  outlives the window, so its status needs a surface that is not a window.
+- **Preload**: one narrow bridge (`retry`, `openExternal`, `target`) used only by
+  the two local pages. The SPA loaded over HTTPS gets nothing from it.
 
 Measured artifacts from `npm run dist:mac` on this host:
 
@@ -134,7 +144,7 @@ Measured artifacts from `npm run dist:mac` on this host:
 | `.dmg` | 108 MB |
 | `.zip` (what the updater downloads) | 105 MB |
 
-Tests: 15 `node --test` cases over the two modules with logic — Docker health
+Tests: 17 `node --test` cases over the two modules with logic — Docker health
 and start/timeout/failure, and the update state machine including "no feed means
 no request". They run in `scripts/agent-gates.sh --desktop` and in `--full`.
 
