@@ -1,5 +1,38 @@
 # MyDigitalAssistant.ai — release notes
 
+## v0.11.23-alpha
+
+**A desktop app that owns the Docker stack, a calendar view over the file the agent
+writes, and settings you can reach from any page.**
+
+- **There is a desktop app.** An Electron shell wraps the UI that already exists and
+  owns three things: the window, the backend's lifecycle, and the update check. It
+  reads the container's health through the Docker API (`dockerode`), starts the Compose
+  stack when it is down, and shows what Docker said when something fails — including a
+  bounded tail of its own output. Published as `desktop-v0.1.0` for macOS, Windows and
+  Linux, with the backend image on GHCR for both `amd64` and `arm64`.
+- **The install needs no checkout.** The app carries its Compose file, `Caddyfile` and
+  SearXNG config as resources and provisions them on first run, keeping the project name
+  so the existing brain volume resolves. It never rewrites `.env` (that is where
+  `DB_KEY` lives), and if a brain exists without a key it refuses to start rather than
+  create a second, empty one beside it.
+- **The calendar is a read-only view** at `/schedule` over `calendar.ics` in the
+  sandbox, plus the scheduled tasks projected from memory. A month table and an agenda,
+  no calendar package; recurring events are returned once with a badge.
+- **Settings is on every page.** The menu item was behind the chat page's controls,
+  because the panel lives in its top bar — so leaving the chat made Settings vanish.
+  It is now a link to `/?settings=1` from any page, and the desktop app has it in the app
+  menu (⌘,) and the tray.
+- **Plain mode could not open a brain.** `connect_plain` forwarded `key` to
+  `sqlite3.connect`, so any caller holding a `None` key raised
+  `TypeError: 'key' is an invalid keyword argument` — broken since the per-account
+  brains landed, and invisible to the encrypted suite because `DB_KEY` sends the same
+  call down the other branch. The plain half of CI now catches it.
+- **The gate certifies deterministically.** Two ways it could stall forever — a lingering
+  `aiosqlite` worker thread after pytest's summary, and CI services running pytest with
+  no per-test ceiling — are both closed, and an untracked scratch file can no longer
+  block the tree stamp it has nothing to do with.
+
 ## v0.11.22-alpha
 
 **HTML as a real file format, imagery the model places from candidates it was given, and

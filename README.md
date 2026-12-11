@@ -4,9 +4,10 @@ A privacy-first cognitive digital assistant that remembers, learns, and
 error-corrects. All inference runs locally through Ollama; nothing leaves your
 machine unless you explicitly opt into an external search backend.
 
-**Current release: [`v0.11.22-alpha`](docs/RELEASE_NOTES.md)** — the head of the release
-notes. Alpha software, built for a single household, not hardened for untrusted
-multi-user input or exposure beyond localhost.
+**Current alpha: `v0.11.23-alpha`** — what is in it is in
+[`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md). Alpha software, built for a
+single household, not hardened for untrusted multi-user input or exposure beyond
+localhost.
 
 ## What it is
 
@@ -27,13 +28,24 @@ Learning happens entirely in that memory layer. The model weights stay frozen.
   sources, and applied through a belief-revision ladder.
 - **Search locally** — web search defaults to a local SearXNG instance. Results
   are retrieval-only unless they pass extraction as corroborated facts.
+- **Read the web** — `fetch_url` fetches and extracts a page, honouring
+  `robots.txt`; see [`docs/FETCHING.md`](docs/FETCHING.md).
 - **Schedule** — "add an AI briefing to my mornings" creates a real task in
   memory; each daily run's output is ordinary memory you can ask about later.
+- **See the calendar** — `/schedule` reads an iCalendar file the agent writes,
+  plus the scheduled tasks; see [`docs/CALENDAR.md`](docs/CALENDAR.md).
+- **Reach you** — outbound email notifications over SMTP, opt-in; replies are not
+  read. See [`docs/EMAIL.md`](docs/EMAIL.md).
+- **One brain per person** — household members sign in locally and each account's
+  memory is its own database, encrypted with that account's key when `DB_KEY` is
+  set; see [`docs/IDENTITY.md`](docs/IDENTITY.md).
 - **Talk** — hands-free voice mode with silence detection and local
   transcription.
 - **Export** — download any conversation as a plain-text transcript.
 - **See it** — a Brain Observatory graph and a trace panel showing what was
   searched, learned, and conflicted.
+- **Sit on the desktop** — an Electron app that owns the Docker stack and opens
+  the same UI; see [`docs/DESKTOP.md`](docs/DESKTOP.md).
 
 Architecture and the memory model are documented in
 [`assistant/AGENTS.md`](assistant/AGENTS.md).
@@ -53,11 +65,15 @@ docker compose exec assistant python -m assistant.scripts.verify_security
 - **Brave Search is the only permitted external backend**, and only with
   explicit opt-in (`BRAVE_ENABLED=true` + `BRAVE_API_KEY`). When enabled,
   sanitized query text and your IP are sent to Brave; nothing else.
-- **No telemetry, analytics, or phone-home code.**
-- **Localhost-only binding.** The only published port is Caddy on
-  `127.0.0.1:8443`.
-- **The brain is a local SQLite database**, optionally encrypted at rest with
-  SQLCipher (`DB_KEY`).
+- **No telemetry, analytics, or phone-home code.** The desktop app makes no
+  update request unless you set `UPDATE_FEED_URL`.
+- **Every published port binds loopback.** Caddy (`8443` dev, `8444` prod), the
+  Vite dev server (`5174`) and SearXNG (`8080` dev, `8081` prod) are all
+  `127.0.0.1` only; Caddy is the single surface that serves the app.
+- **The brain is a local SQLite database**, encrypted at rest when `DB_KEY` is
+  set. With household sign-in each account gets its own brain and its own key, so
+  one member's key cannot open another's — but only when `DB_KEY` is set: with it
+  unset the files are plain SQLite, separated by account but not cryptographically.
 - **Secrets live in `.env`** (gitignored); only `.env.example` is committed.
 
 ## Requirements
@@ -117,7 +133,35 @@ docker compose exec assistant python -m assistant.scripts.verify_security
   the chat model's reload (~20–30 s) after a Max turn. See
   `docs/MODEL_SELECTION.md` for the measurements.
 
-## First run
+## Install
+
+Two ways in. Both need the requirements above; the desktop app needs no checkout.
+
+### Desktop app
+
+Download the latest installer from the
+[releases page](https://github.com/bozzltron/mydigitalassistant.ai/releases):
+`.dmg` (Apple Silicon), `.exe` (Windows) or `.AppImage` (Linux).
+
+The build is **unsigned** — no Developer ID — so the first launch is
+right-click → Open on macOS, and a SmartScreen warning on Windows. On first run
+the app copies its bundled Compose stack into its application-data directory,
+starts it, waits for the container's healthcheck, then opens the UI at
+`https://localhost:8444`.
+
+- It never installs Docker; if Docker is missing it links the three installers and
+  offers **Check again**.
+- Backend images come from `ghcr.io/bozzltron/mydigitalassistant.ai`.
+- `UPDATE_FEED_URL` is unset by default, so no update request is made. Point it at
+  a directory hosting `latest-mac.yml` / `latest.yml` / `latest-linux.yml` to turn
+  checks on.
+- Quitting leaves the backend running (the browser path shares it); **Stop
+  Backend** in the menu and the tray stop it deliberately.
+
+Operator detail, including the first-run `.env` and the brain-volume guard, is in
+[`docs/DESKTOP.md`](docs/DESKTOP.md).
+
+### From source
 
 1. **Create your config** and set at least your timezone (inside Docker an unset
    `TZ` means UTC, so "9am" would not be your morning):
@@ -129,11 +173,17 @@ docker compose exec assistant python -m assistant.scripts.verify_security
    # optional: set DB_KEY=$(openssl rand -hex 32) to encrypt the brain at rest
    ```
 
-2. **Start the services:**
+2. **Start the services** — the development stack, which is what `docker compose`
+   means by default here:
 
    ```bash
    docker compose up -d
    ```
+
+   The production stack is `docker compose -f docker-compose.prod.yml up -d`
+   and serves `https://localhost:8444`; the difference matters for page and API
+   paths and for which session cookie you get. See
+   [`docs/DEPLOYMENT_MODES.md`](docs/DEPLOYMENT_MODES.md).
 
 3. **Open the assistant:** https://localhost:8443
 
@@ -147,7 +197,8 @@ docker compose exec assistant python -m assistant.scripts.verify_security
    curl http://127.0.0.1:8000/health       # backend directly, bare-metal only
    ```
 
-5. **Create a user** (the CLI runs in a container — no host Python needed):
+5. **Create a household member** (the CLI runs in a container — no host Python
+   needed), then sign in as them in the browser:
 
    ```bash
    ./assistant/bin/assistant users add alice
@@ -171,11 +222,17 @@ default. The ones you are most likely to touch:
 | Setting | Purpose | Default |
 |---|---|---|
 | `TZ` | Your local zone — makes the daily task clock mean your morning | host-local |
-| `DB_KEY` | SQLCipher key; unset means the DB is stored unencrypted | unset |
+| `DB_KEY` | Turns on encryption at rest; it must be set for the per-account key separation to apply | unset |
 | `CHAT_MODEL` / `UTILITY_MODEL` / `EMBEDDING_MODEL` | The role-based model fleet | `qwen3.5:9b` / `qwen3.5:4b` / `qwen3-embedding:0.6b` |
 | `DAILY_TASKS_TIME` | When the scheduled-task clock fires | `09:00` |
 | `BRAVE_ENABLED` + `BRAVE_API_KEY` | Opt into the external Brave search backend | off |
-| `SEARCH_BASE_URL` | Your local SearXNG instance | `http://127.0.0.1:8080` |
+| `SEARCH_BASE_URL` | SearXNG endpoint (Compose points it at the `searxng` service) | `http://127.0.0.1:8080` |
+| `EMAIL_ENABLED` + `SMTP_*` / `EMAIL_TO` | Outbound notifications | off |
+| `MAPS_ENABLED` | Basemap tiles, fetched from OpenFreeMap | off |
+
+The desktop app reads its own variables, documented in
+[`desktop/README.md`](desktop/README.md): `APP_URL`, `COMPOSE_FILE`,
+`BACKEND_CONTAINER`, `UPDATE_FEED_URL`.
 
 Model selection rationale lives in [`docs/MODEL_SELECTION.md`](docs/MODEL_SELECTION.md).
 
@@ -192,21 +249,30 @@ docker run -it --rm -v $(pwd):/app -v assistant-test-data:/app/data -w /app -e D
 container listens on 5173 and is published on 5174):
 
 ```bash
-cd frontend && npm run lint && npm run test
+cd frontend && npm run check   # lint + typecheck + tests
 ```
 
-**Full gate** — the one gate that runs before a commit. The steps live in the script, not
-in this file:
+**Desktop shell** — plain Node, no Electron needed for the logic:
+
+```bash
+cd desktop && npm test              # node --test lib/*.test.js
+cd desktop && npm start             # run the shell against the repo's stack
+cd desktop && npm run dist:mac      # build an installer
+```
+
+**Full gate** — the one gate that runs before a commit. The steps live in the
+script, not in this file:
 
 ```bash
 scripts/agent-gates.sh --full
 ```
 
-It runs evidence hygiene (`pii-guard.sh`), the ledger audit, `run_ci.sh` (dead-code check,
-frontend lint/test/build, critical-path tests, then the full backend suite in **plain and
-encrypted** DB modes), the security check, and finally stamps the tree it certified — the
-stamp `.githooks/pre-push` requires. That list is a reading aid: the script is the gate, so
-change it rather than a copy of it.
+It runs evidence hygiene (`pii-guard.sh`), the ledger audit, the desktop shell's
+tests, `run_ci.sh` (dead-code check, frontend lint/test/build, critical-path
+tests, then the full backend suite in **plain and encrypted** DB modes), the
+security check, and finally stamps the tree it certified — the stamp
+`.githooks/pre-push` requires. That list is a reading aid: the script is the gate,
+so change it rather than a copy of it.
 
 **Security verification** on its own:
 
@@ -225,17 +291,28 @@ assignment: [`docs/AGENTIC_WORKFLOW.md`](docs/AGENTIC_WORKFLOW.md).
 - [`docs/TODO.md`](docs/TODO.md) — open known issues (not fixed in this alpha)
 - [`docs/TESTING.md`](docs/TESTING.md) — testing strategy
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security model and verification
-- [`docs/MODEL_SELECTION.md`](docs/MODEL_SELECTION.md) — model fleet rationale
+- [`docs/IDENTITY.md`](docs/IDENTITY.md) — household sign-in, per-account brains, keys
+- [`docs/DESKTOP.md`](docs/DESKTOP.md) — the desktop app, packaging and updates
+- [`docs/CALENDAR.md`](docs/CALENDAR.md) — the calendar page and its ICS contract
+- [`docs/EMAIL.md`](docs/EMAIL.md) — outbound notifications
+- [`docs/SEARCH.md`](docs/SEARCH.md) — router, backends, relevance gate, extraction
+- [`docs/FETCHING.md`](docs/FETCHING.md) — `fetch_url` and robots policy
+- [`docs/MAPS.md`](docs/MAPS.md) — map files and tile fetching
 - [`docs/FILES.md`](docs/FILES.md) — file sandbox and document handling
-- [`docs/CONVERSATION_MODE_FLOW.md`](docs/CONVERSATION_MODE_FLOW.md) — voice mode
+- [`docs/MODEL_SELECTION.md`](docs/MODEL_SELECTION.md) — model fleet rationale
 - [`docs/DEPLOYMENT_MODES.md`](docs/DEPLOYMENT_MODES.md) — dev vs prod compose
 - [`docs/AGENTIC_WORKFLOW.md`](docs/AGENTIC_WORKFLOW.md) — agent runbooks (`ship-feature`, `self-improve`) and per-agent models
-- [`docs/audits/memory-health-2026-10-26.md`](docs/audits/memory-health-2026-10-26.md) — point-in-time memory audit (R1–R11)
 
 ## What this alpha is not
 
-- Not multi-user hardened — built for one household.
+- Not multi-user hardened — it is one household's app. Accounts are per-person
+  with their own brains, but there is no admin UI, no roles, and no defence
+  against a member who is hostile to the machine.
 - Not feature-frozen — interfaces and data shapes may change between alphas.
+- Not signed. Desktop builds open with right-click → Open on macOS until a
+  Developer ID exists, and silent auto-install is therefore unproven.
+- Updates are implemented but off: nothing is checked until you host a feed and
+  set `UPDATE_FEED_URL`.
 - The default tool path does not stream the answer token-by-token; you see
   progress stages, then the complete answer.
 
