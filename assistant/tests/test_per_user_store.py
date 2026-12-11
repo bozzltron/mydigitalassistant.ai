@@ -21,12 +21,12 @@ from assistant.backend.config import settings
 from assistant.backend.db.sqlcipher import open_checked_db
 from assistant.backend.memory.consolidate import run_consolidation
 from assistant.backend.memory.store import MemoryStore
-from assistant.tests.conftest import requires_db_key
 from assistant.backend.pipeline.tool_executor import (
     _current_store,
     activate_brain,
 )
 from assistant.backend.scheduler.runner import _backup_db
+from assistant.tests.conftest import requires_db_key
 
 
 class _Stub:
