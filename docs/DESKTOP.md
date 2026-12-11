@@ -13,8 +13,8 @@ still the smaller option at **11 MB / ~150 MB RAM** against Electron's
 **275 MB / ~500 MB RAM**, at the same start time.
 
 The numbers below were measured on this host on 2026-12-10 against the running
-prod stack (`https://localhost:8444`). Bars and falsifiers were pre-registered in
-`plans/2026-12-10-p6a-desktop.md` before any of it was built.
+prod stack (`https://localhost:8444`). Bars and falsifiers were fixed before any
+of it was built; this page is the record.
 
 ## Measurements
 

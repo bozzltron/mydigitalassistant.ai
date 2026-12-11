@@ -204,7 +204,15 @@ def _ensure_encryption_matches(database: str | Path, *, encrypted: bool) -> None
 
 
 def connect_plain(database: str | Path, **kwargs: Any) -> Any:
-    """Open a plain (unencrypted) SQLite connection."""
+    """Open a plain (unencrypted) SQLite connection.
+
+    `key` is accepted and discarded: callers hold a key that may be `None` (the
+    per-account brain path) and should not have to branch on encryption before
+    opening a connection. Passing it through made plain mode raise
+    `TypeError: 'key' is an invalid keyword argument for Connection()`, which the
+    plain CI suite caught and the encrypted suite never could.
+    """
+    kwargs.pop("key", None)
     return _sqlite3_connect(str(database), **kwargs)
 
 

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from assistant.backend.db.schema import init_db
+from assistant.backend.config import settings
 from assistant.backend.main import db_backup, db_restore
 from assistant.backend.memory.backup import (
     create_encrypted_backup,
@@ -26,8 +27,10 @@ from assistant.backend.memory.backup import (
 )
 from assistant.backend.memory.store import _POOL_SIZE, MemoryStore
 
+# One marker for the suite, and it reads settings (see conftest) rather than the
+# process environment.
 requires_db_key = pytest.mark.skipif(
-    not os.environ.get("DB_KEY"), reason="DB_KEY not set"
+    not settings.db_key, reason="DB_KEY not set (plain SQLite mode)"
 )
 
 

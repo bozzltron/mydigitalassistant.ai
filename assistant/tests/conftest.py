@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 
+from assistant.backend.config import settings
 from assistant.backend.db.schema import init_db
 from assistant.backend.memory.store import MemoryStore, close_all_connections
 from assistant.backend.pipeline.llm_client import ChatResponse, EmbeddingResponse, OllamaClient
@@ -399,3 +400,14 @@ class StubLLMClient(OllamaClient):
             embedding=deterministic_embedding(text),
             model=self.embedding_model,
         )
+
+
+# Encryption-dependent tests: a per-account brain is only encrypted when DB_KEY
+# is set, so asserting the at-rest guarantee in plain mode fails by design.
+#
+# Read the app's settings, not `os.environ`: the app loads `.env` through
+# pydantic, so a run without `-e DB_KEY` is encrypted while the environment looks
+# unset. The plain CI service sets `DB_KEY=` explicitly, which beats the file.
+requires_db_key = pytest.mark.skipif(
+    not settings.db_key, reason="DB_KEY not set (plain SQLite mode)"
+)
