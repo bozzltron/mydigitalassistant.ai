@@ -39,7 +39,8 @@
         "dmg",
         "zip"
       ],
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": false
     },
     "win": {
       "target": [
@@ -56,6 +57,12 @@
       {
         "provider": "generic",
         "url": "https://updates.invalid/mydigitalassistant/"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "resources/stack",
+        "to": "stack"
       }
     ]
   }

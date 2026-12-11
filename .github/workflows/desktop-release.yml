@@ -1,0 +1,86 @@
+name: desktop-release
+
+# Builds the desktop shell on all three platforms and attaches the artifacts —
+# including `latest*.yml`, which is what the updater reads — to a GitHub
+# Release. Tag with `desktop-v0.1.0`.
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: dist:mac
+            artifacts: dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
+          - os: windows-latest
+            script: dist:win
+            artifacts: dist/*.exe dist/*.blockmap dist/latest.yml
+          - os: ubuntu-latest
+            script: dist:linux
+            artifacts: dist/*.AppImage dist/*.blockmap dist/latest-linux.yml
+    runs-on: ${{ matrix.os }}
+    env:
+      # No Developer ID here: builds are unsigned and electron-builder must not
+      # look for an identity. Documented in docs/DESKTOP.md.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # The image the stack pulls; the workflow above publishes it on `v*` tags.
+      ASSISTANT_IMAGE: ghcr.io/${{ github.repository }}:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install
+        working-directory: desktop
+        run: npm ci
+
+      - name: Unit tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Build the installer
+        working-directory: desktop
+        run: npm run ${{ matrix.script }} -- --publish never
+
+      - name: Check the update manifest exists
+        shell: bash
+        working-directory: desktop
+        run: |
+          shopt -s nullglob
+          files=(dist/latest*.yml)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "electron-builder produced no latest*.yml — the updater would find nothing"
+            exit 1
+          fi
+          ls -l dist/latest*.yml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: ${{ matrix.artifacts }}
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --title "$tag" --notes "Desktop build $tag"
+          gh release upload "$tag" desktop/${{ matrix.artifacts }} --clobber

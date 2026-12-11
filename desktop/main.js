@@ -5,26 +5,82 @@
 // the assistant runs here — inference stays in Ollama, the brain stays in the
 // container.
 
+const fs = require('node:fs')
 const path = require('node:path')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
 
 const { createStack } = require('./lib/stack')
+const { checkOllama } = require('./lib/ollama')
+const { provisionStack } = require('./lib/provision')
 const { createUpdater, summarise, shouldAnnounceOnLaunch } = require('./lib/updates')
+
+const run = promisify(execFile)
 
 const APP_URL = process.env.APP_URL || 'https://localhost:8444/'
 const FEED_URL = process.env.UPDATE_FEED_URL || ''
 const CONTAINER = process.env.BACKEND_CONTAINER || 'assistant-backend'
-const COMPOSE_FILE =
-  process.env.COMPOSE_FILE || path.resolve(__dirname, '..', 'docker-compose.prod.yml')
-const COMPOSE_CWD = path.dirname(COMPOSE_FILE)
+const ENV_COMPOSE = process.env.COMPOSE_FILE || ''
+const BRAIN_VOLUME = 'mydigitalassistantai_assistant-data'
 
 const ASSETS = path.join(__dirname, 'assets')
-const stack = createStack({
-  container: CONTAINER,
-  composeFile: COMPOSE_FILE,
-  cwd: COMPOSE_CWD,
-})
+
+// Set by prepareBackend() before anything touches Docker.
+let stack = null
+let composeFile = ENV_COMPOSE || ''
+let composeCwd = ENV_COMPOSE ? path.dirname(ENV_COMPOSE) : ''
+let stackNote = ''
+let ollamaState = { ok: null, error: '' }
+
+async function volumeExists(name) {
+  try {
+    await run('docker', ['volume', 'inspect', name])
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Decide which stack this app runs, and provision it if needed.
+ *
+ * Order: an explicit COMPOSE_FILE, then a checkout (someone developing), then
+ * the stack bundled with the app, copied into the user's data directory.
+ */
+async function prepareBackend() {
+  if (ENV_COMPOSE) return
+  const repoCompose = path.resolve(__dirname, '..', 'docker-compose.prod.yml')
+  if (!app.isPackaged && fs.existsSync(repoCompose)) {
+    composeFile = repoCompose
+    composeCwd = path.dirname(repoCompose)
+    return
+  }
+
+  const sourceDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'stack')
+    : path.join(__dirname, 'resources', 'stack')
+  const targetDir = path.join(app.getPath('userData'), 'backend')
+  const result = await provisionStack({
+    sourceDir,
+    targetDir,
+    volumeExists,
+    brainVolume: BRAIN_VOLUME,
+  })
+  composeFile = result.composeFile
+  composeCwd = result.cwd
+  if (result.needsKey) {
+    stackNote = [
+      'A brain already exists in the ' + BRAIN_VOLUME + ' volume, but no DB_KEY was found.',
+      '',
+      'Starting without it would fail to open that brain — or, worse, create a second one beside it.',
+      '',
+      `Open ${path.join(targetDir, '.env')} and set DB_KEY to the key that brain was created with, then press Check again.`,
+    ].join('\n')
+  }
+  if (result.created) log(`provisioned the bundled stack at ${targetDir}`)
+}
 
 let mainWindow = null
 let updater = null
@@ -120,10 +176,15 @@ async function showFailure(message) {
 }
 
 async function boot() {
-  if (booting) return
+  if (booting || !stack) return
   booting = true
   try {
     await showSplash('Starting the assistant…')
+
+    if (stackNote) {
+      await showFailure(stackNote)
+      return
+    }
 
     const result = await stack.ensure({
       onStatus: ({ message }) => {
@@ -141,7 +202,7 @@ async function boot() {
           result.error || stack.describe(result.status),
           '',
           `Container: ${CONTAINER}`,
-          `Compose file: ${COMPOSE_FILE}`,
+          `Compose file: ${composeFile || '(not resolved yet)'}`,
           '',
           'Fix it, then File → Reload.',
         ].join('\n')
@@ -153,6 +214,19 @@ async function boot() {
     updateTray()
     if (result.started) log(`backend started in ${result.seconds.toFixed(1)}s`)
     await mainWindow.loadURL(APP_URL)
+
+    // The container can be healthy while Ollama is down: the app would load and
+    // every message would fail. Say so once, with the fix.
+    ollamaState = await checkOllama()
+    if (!ollamaState.ok) {
+      log(`ollama unavailable: ${ollamaState.error}`)
+      void dialog.showMessageBox({
+        type: 'warning',
+        title: 'Ollama is not available',
+        message: 'The window is up, but chat needs Ollama running on this machine.',
+        detail: `${ollamaState.error}\n\nStart Ollama (127.0.0.1:11434), then File → Reload.`,
+      })
+    }
 
     if (FEED_URL) {
       const state = await updater.check()
@@ -211,6 +285,7 @@ async function stopBackend() {
     detail: 'The window will show an error until the backend is started again.',
   })
   if (response !== 0) return
+  if (!stack) return
   const result = await stack.stop()
   if (result.stopped) {
     lastStatus = 'missing'
@@ -247,8 +322,9 @@ function updateTray() {
             detail: [
               `State: ${state}`,
               `Container: ${CONTAINER}`,
-              `Compose: ${COMPOSE_FILE}`,
+              `Compose: ${composeFile || '(not resolved yet)'}`,
               '',
+              ollamaState.ok === false ? `Ollama: ${ollamaState.error}` : '',
               stack.output || '(no Docker output yet)',
             ].join('\n'),
           }),
@@ -293,7 +369,7 @@ function registerIpc() {
     await shell.openExternal(url)
     return true
   })
-  ipcMain.handle('app:target', () => ({ url: APP_URL, container: CONTAINER, compose: COMPOSE_FILE }))
+  ipcMain.handle('app:target', () => ({ url: APP_URL, container: CONTAINER, compose: composeFile }))
 }
 
 async function checkForUpdatesInteractive() {
@@ -401,6 +477,8 @@ if (!app.requestSingleInstanceLock()) {
     })
     buildMenu()
     registerIpc()
+    await prepareBackend()
+    stack = createStack({ container: CONTAINER, composeFile, cwd: composeCwd })
     createWindow()
     createTray()
     await boot()

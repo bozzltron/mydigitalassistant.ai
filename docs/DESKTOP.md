@@ -148,10 +148,39 @@ Tests: 17 `node --test` cases over the two modules with logic — Docker health
 and start/timeout/failure, and the update state machine including "no feed means
 no request". They run in `scripts/agent-gates.sh --desktop` and in `--full`.
 
+### Standalone install (shipped 2026-12-10)
+
+The `.dmg` no longer needs a checkout:
+
+- `.github/workflows/desktop-images.yml` publishes the backend image to GHCR
+  (`ghcr.io/bozzltron/mydigitalassistant.ai`) on a `v*` tag.
+- the app carries its own stack (`desktop/resources/stack`: image-based compose
+  file, `Caddyfile`, the two SearXNG config files) as `extraResources`, **outside
+  the asar**, and copies it into `userData/backend/` on first run;
+- the copy keeps the **project name `mydigitalassistantai`**, so the existing
+  `assistant-data` volume — the brain — resolves instead of looking empty;
+- the bundled `Caddyfile` uses `tls internal`, so there are no certificate files
+  to generate on the machine;
+- `.env` is written once, with a generated `SEARXNG_SECRET`, and **never
+  overwritten** — it holds `DB_KEY`;
+- if a brain volume already exists and no `DB_KEY` is available, the app
+  **refuses to start** and names the file to edit, rather than creating a second,
+  empty brain beside the real one;
+- `.github/workflows/desktop-release.yml` builds mac/win/linux on a `desktop-v*`
+  tag, fails if electron-builder produced no `latest*.yml`, and attaches the
+  artifacts to the release with `gh`;
+
+### Ollama
+
+The container can be healthy while Ollama is down, so the shell probes
+`127.0.0.1:11434/api/tags` after the window loads and says what to start. A
+reachable Ollama with zero models is reported as its own case.
+
 Not done in P6b:
 
 - **Signing/notarization** — no Developer ID, so silent macOS auto-install is
-  unproven; the shipped path reveals the download instead.
+  unproven; the shipped path reveals the download instead. The CI sets
+  `CSC_IDENTITY_AUTO_DISCOVERY=false` so an unsigned build stays reproducible.
 - **Feed hosting** — the build now emits `latest-mac.yml` (version, sizes,
   sha512, relative URLs) next to the zip, so the feed is a static directory:
   upload both, point `UPDATE_FEED_URL` at it. Where that directory lives is a

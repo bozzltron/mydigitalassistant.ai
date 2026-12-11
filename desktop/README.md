@@ -38,12 +38,18 @@ right-click → Open; see `docs/DESKTOP.md`.
 | variable | default | meaning |
 |---|---|---|
 | `APP_URL` | `https://localhost:8444/` | what the window loads (dev: `https://localhost:8443/`) |
-| `COMPOSE_FILE` | `../docker-compose.prod.yml` | compose file the shell starts |
+| `COMPOSE_FILE` | unset | compose file to use; unset means a checkout's prod file, or the bundled stack when packaged |
 | `BACKEND_CONTAINER` | `assistant-backend` | container whose healthcheck it reads |
 | `UPDATE_FEED_URL` | unset | static directory with `latest-mac.yml`; unset = no update request ever |
 
-A packaged build has no repo next to it, so `COMPOSE_FILE` must point at the
-checkout (or at a compose file that does not need one).
+An installed build carries its own stack in `resources/stack` and provisions it
+into `userData/backend/` on first run: compose file, `Caddyfile`, SearXNG config,
+and a `.env` with a generated `SEARXNG_SECRET`. That `.env` is never rewritten —
+it holds `DB_KEY` — and if a brain volume exists without a key the app refuses to
+start rather than create a second, empty brain.
+
+Set `ASSISTANT_IMAGE` to override the image the bundled stack pulls
+(`ghcr.io/bozzltron/mydigitalassistant.ai:latest` by default).
 
 ## Tests
 
@@ -59,7 +65,9 @@ including "no feed means no request").
 
 ```
 main.js          window, menu, boot sequence, certificate scope
-lib/stack.js     Docker lifecycle
+lib/stack.js     Docker lifecycle and backend states
+lib/provision.js first-run copy of the bundled stack + .env
+lib/ollama.js    host Ollama probe
 lib/updates.js   update state machine
 assets/          splash and backend-error pages
 build/icon.png   app icon source

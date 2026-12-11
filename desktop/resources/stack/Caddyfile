@@ -1,0 +1,27 @@
+{
+    admin off
+    grace_period 1s
+}
+
+# `tls internal`: Caddy issues from its own local CA and keeps it in the
+# caddy-data volume, so an install needs no pre-generated certificate files.
+# The root CA is the file to trust once, if the browser warning is unwanted.
+https://localhost {
+    tls internal
+
+    # Prevent caching of index.html so SPA always loads fresh
+    @html path /index.html
+    header @html Cache-Control "no-cache, no-store, must-revalidate"
+    header @html Pragma "no-cache"
+    header @html Expires "0"
+
+    # Aggressive caching for hashed assets (immutable)
+    @assets path /assets/*
+    header @assets Cache-Control "public, max-age=31536000, immutable"
+
+    reverse_proxy assistant:8000 {
+        transport http {
+            response_header_timeout 300s
+        }
+    }
+}

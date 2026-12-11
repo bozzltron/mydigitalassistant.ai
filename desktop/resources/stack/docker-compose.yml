@@ -1,0 +1,119 @@
+# The stack a desktop install runs.
+#
+# Differences from the repo's docker-compose.prod.yml, and why:
+#
+#   - `assistant` pulls a published image instead of `build: .`, so an installed
+#     app needs no checkout.
+#   - the project name is kept (`mydigitalassistantai`) so the existing named
+#     volumes — the brain — resolve instead of looking empty.
+#   - Caddy uses `tls internal`, so there are no certificate files to generate.
+#   - no `cli` profile and no `autoheal`: both are operator tools that read the
+#     Docker socket, and an installed app has no use for them.
+name: mydigitalassistantai
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  assistant:
+    image: ${ASSISTANT_IMAGE:-ghcr.io/bozzltron/mydigitalassistant.ai:latest}
+    container_name: assistant-backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - DATABASE_PATH=/app/brain/assistant.db
+      - SESSION_COOKIE_NAME=session_prod
+      - DB_KEY=${DB_KEY}
+      - OLLAMA_URL=http://host.docker.internal:11434
+      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-600}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:--1}
+      - CHAT_MODEL=${CHAT_MODEL:-qwen3.5:9b}
+      - UTILITY_MODEL=${UTILITY_MODEL:-qwen3.5:4b}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      - CODER_MODEL=${CODER_MODEL:-}
+      - MATH_MODEL=${MATH_MODEL:-qwen3.5:4b}
+      - MATH_NUM_CTX=${MATH_NUM_CTX:-4096}
+      - MATH_KEEP_ALIVE=${MATH_KEEP_ALIVE:-10m}
+      - TOOLS_MODEL=${TOOLS_MODEL:-qwen3.5:9b}
+      - TOOLS_NUM_CTX=${TOOLS_NUM_CTX:-32768}
+      - TOOLS_KEEP_ALIVE=${TOOLS_KEEP_ALIVE:--1}
+      - CHAT_NUM_CTX=${CHAT_NUM_CTX:-32768}
+      - MAX_MODEL=${MAX_MODEL:-}
+      - MAX_NUM_CTX=${MAX_NUM_CTX:-32768}
+      - MAX_KEEP_ALIVE=${MAX_KEEP_ALIVE:-10m}
+      - BACKEND_HOST=0.0.0.0
+      - SEARCH_BASE_URL=http://searxng:8080
+      - BRAVE_ENABLED=${BRAVE_ENABLED:-false}
+      - BRAVE_API_KEY=${BRAVE_API_KEY:-}
+      - BRAVE_LLM_CONTEXT=${BRAVE_LLM_CONTEXT:-true}
+      - WHISPER_MODEL=base
+      - WHISPER_DEVICE=cpu
+      - SCHEDULER_ENABLED=${SCHEDULER_ENABLED:-true}
+      - DAILY_TASKS_TIME=${DAILY_TASKS_TIME:-09:00}
+      - DAILY_TASKS_TZ=${DAILY_TASKS_TZ:-}
+      - TZ=${TZ:-}
+      - TOOLS_ENABLED=${TOOLS_ENABLED:-true}
+      - MAPS_ENABLED=${MAPS_ENABLED_PROD:-${MAPS_ENABLED:-false}}
+    volumes:
+      - assistant-data:/app/brain
+      - ${SANDBOX_DIR_PROD:-${SANDBOX_DIR:-$HOME/Documents/Agent/Production}}:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["sh", "-c", "uvicorn assistant.backend.main:app --host $${BACKEND_HOST:-0.0.0.0} --port 8000"]
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - appnet
+
+  caddy:
+    image: caddy:alpine
+    container_name: caddy-prod
+    ports:
+      - "127.0.0.1:8444:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy-data:/data
+    depends_on:
+      assistant:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - appnet
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng-prod
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8081
+      - "SEARXNG_SECRET=${SEARXNG_SECRET:?SEARXNG_SECRET is required; the desktop app generates one on first run}"
+      - FORCE_OWNERSHIP=false
+    volumes:
+      - ./searxng:/etc/searxng
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    logging: *default-logging
+    networks:
+      - appnet
+
+networks:
+  appnet:
+    driver: bridge
+
+volumes:
+  assistant-data:
+    driver: local
+  caddy-data:
+    driver: local
