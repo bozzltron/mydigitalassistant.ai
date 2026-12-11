@@ -14,6 +14,9 @@ permissions:
   contents: write
 
 jobs:
+  # The stack pulls its image at runtime from the default in
+  # `desktop/resources/stack/docker-compose.yml`; `desktop-images.yml` publishes
+  # that name on a `v*` tag. Nothing needs baking in at build time.
   build:
     strategy:
       fail-fast: false
@@ -33,8 +36,6 @@ jobs:
       # No Developer ID here: builds are unsigned and electron-builder must not
       # look for an identity. Documented in docs/DESKTOP.md.
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      # The image the stack pulls; the workflow above publishes it on `v*` tags.
-      ASSISTANT_IMAGE: ghcr.io/${{ github.repository }}:latest
     steps:
       - uses: actions/checkout@v4
 
