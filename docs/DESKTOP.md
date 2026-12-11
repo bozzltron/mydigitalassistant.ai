@@ -4,10 +4,13 @@
 Linux, keeps all inference local, and does not fight the Docker backend that
 already exists?
 
-**Answer.** **Tauri 2** for the build (P6b), unless the update ecosystem is
-decisive — then Electron. Both load the existing SPA unchanged and both can own
-the backend's lifecycle. Tauri does it in **11 MB / ~150 MB RAM**; Electron in
-**275 MB / ~500 MB RAM**, for the same start time.
+**Answer.** **Electron** (owner's decision, 2026-12-10). Both candidates load the
+existing SPA unchanged and both can own the backend's lifecycle. The update path
+decided it: electron-updater's differential downloads, staged rollouts and
+provider ecosystem were worth more to the owner than the footprint, for a
+launcher that updates rarely. The measurements below are unchanged — Tauri is
+still the smaller option at **11 MB / ~150 MB RAM** against Electron's
+**275 MB / ~500 MB RAM**, at the same start time.
 
 The numbers below were measured on this host on 2026-12-10 against the running
 prod stack (`https://localhost:8444`). Bars and falsifiers were pre-registered in
@@ -26,7 +29,30 @@ prod stack (`https://localhost:8444`). Bars and falsifiers were pre-registered i
 | **Update path** | `electron-updater` → a remote feed. Must stay opt-in under the no-phone-home rule. | `tauri-plugin-updater` → a remote feed, same rule. | Browser-managed. | None. |
 | **Cross-platform** | macOS measured here. Windows/Linux need CI runners with their SDKs. | Same. Rust toolchain added to the build path. | — | — |
 
-## Why Tauri
+## Why Electron (the decision)
+
+The spike recommended Tauri on footprint. The owner chose Electron on **updates**:
+
+- `electron-updater` does differential downloads and staged rollouts and speaks
+  to any provider (a static file on our own domain is enough). Tauri's updater is
+  first-party and adequate, but younger and with fewer of those controls.
+- The shell is updated rarely — the UI ships in the Docker image — so the cost of
+  a heavier shell is paid once at install, while the update path is used for the
+  life of the app.
+- The footprint cost is real and accepted: ~275 MB installed and ~500 MB RSS with
+  the window open, measured.
+
+What this commits P6b to:
+
+- `electron-builder` in the build path, producing `latest-mac.yml` / `latest.yml` /
+  `latest-linux.yml` next to the artifacts.
+- The feed stays **self-hosted and off by default**: with `UPDATE_FEED_URL` unset
+  the app makes no update request at all.
+- Unsigned macOS builds cannot silently auto-install reliably; the shipped
+  behaviour is check → notify → download → open the installer, which works
+  signed or unsigned and upgrades to auto-install when a Developer ID exists.
+
+## Why Tauri was the spike's recommendation
 
 - **The shell is thin.** It shows a local web UI that already exists. Neither
   runtime is doing work the app needs, so the 264 MB and ~350 MB of RAM that
