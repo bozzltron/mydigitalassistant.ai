@@ -2,11 +2,12 @@
 # The project's gates, in one place, so a runbook and an agent cannot drift.
 #
 # Usage:
-#   scripts/agent-gates.sh --scoped assistant/tests/test_x.py [--frontend]
+#   scripts/agent-gates.sh --scoped assistant/tests/test_x.py [--frontend] [--desktop]
 #   scripts/agent-gates.sh --full
 #
 # --scoped   the inner loop: ruff + the named pytest files (all, if none named)
 # --frontend add the frontend gate (lint + typecheck + tests; needs host Node)
+# --desktop  add the desktop shell's unit tests (`desktop/lib/*.test.js`, node --test)
 # --full     the pre-commit gate: ./run_ci.sh (dead code, frontend build,
 #            critical paths, plain AND encrypted suites) plus the security check
 #
@@ -29,11 +30,13 @@ fi
 MODE=""
 PATHS=()
 FRONTEND=0
+DESKTOP=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --scoped)   MODE="scoped"; shift ;;
     --full)     MODE="full"; shift ;;
     --frontend) FRONTEND=1; shift ;;
+    --desktop)  DESKTOP=1; shift ;;
     -h|--help)  sed -n '2,16p' "$0"; exit 0 ;;
     *)          PATHS+=("$1"); shift ;;
   esac
@@ -61,6 +64,10 @@ if [ "$MODE" = "full" ]; then
   else
     echo "== full gates: ledger audit — no Run-ID trailer in HEAD, nothing to audit =="
   fi
+  echo "== full gates: desktop shell =="
+  # The shell's logic (Docker health, update state machine) is plain Node, so it
+  # runs here without Electron. `npm ci` on a machine without node_modules.
+  (cd desktop && { [ -d node_modules ] || npm ci --silent; } && npm test)
   echo "== full gates: run_ci.sh =="
   ./run_ci.sh
   echo "== full gates: security =="
@@ -99,6 +106,11 @@ fi
 if [ "$FRONTEND" = "1" ]; then
   echo "== frontend =="
   (cd frontend && npm run check)
+fi
+
+if [ "$DESKTOP" = "1" ]; then
+  echo "== desktop shell =="
+  (cd desktop && npm test)
 fi
 
 echo "gates: PASS (scoped)"

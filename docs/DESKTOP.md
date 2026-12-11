@@ -107,7 +107,49 @@ were load-bearing. They are not: the shell has no Node code beyond spawning
 - Backend lifecycle: a throwaway Compose project with a healthcheck, so measuring
   it did not stop the stack the owner was using.
 
-## Next (P6b, if approved)
+## P6b — the shell (shipped 2026-12-10)
+
+`desktop/` is the Electron app. It owns the window, the Docker lifecycle and the
+update check; the assistant itself is unchanged behind it.
+
+- **Window** on `https://localhost:8444/` (prod). `APP_URL` overrides it.
+- **Docker**: reads the container's healthcheck, runs `docker compose up -d`
+  when it is down, shows a splash while it waits, and a page that names the
+  failure (and the compose path) when Docker is missing. Quitting leaves the
+  stack running, because the browser path shares it; `File → Stop Backend…` is
+  the deliberate stop.
+- **Updates**: `electron-updater` against `UPDATE_FEED_URL`. Unset — the default —
+  means the app makes no update request at all, and the menu says so. Set, it
+  checks once at launch and from the menu, then: available → prompt → download
+  with progress → "Restart and install". If the install cannot run (unsigned
+  macOS), the download is revealed in Finder instead of failing silently.
+- **Menu**: Reload, Open in Browser, Stop Backend, the standard edit roles (the
+  webview needs them for copy/paste), and Check for Updates.
+
+Measured artifacts from `npm run dist:mac` on this host:
+
+| artifact | size |
+|---|---|
+| `MyDigitalAssistant.app` (installed) | 277 MB |
+| `.dmg` | 108 MB |
+| `.zip` (what the updater downloads) | 105 MB |
+
+Tests: 15 `node --test` cases over the two modules with logic — Docker health
+and start/timeout/failure, and the update state machine including "no feed means
+no request". They run in `scripts/agent-gates.sh --desktop` and in `--full`.
+
+Not done in P6b:
+
+- **Signing/notarization** — no Developer ID, so silent macOS auto-install is
+  unproven; the shipped path reveals the download instead.
+- **Feed hosting** — the `latest-mac.yml` + zip directory is a deployment step;
+  the app only needs its URL.
+- **Windows/Linux builds** — the configs exist (`nsis`, `AppImage`) but need
+  their own runners; only macOS was built here.
+- **Packaged compose path** — a packaged build has no checkout beside it, so
+  `COMPOSE_FILE` must point at one (documented in `desktop/README.md`).
+
+## Next
 
 Pick Tauri 2; move the three prerequisites into the build; make the updater
 opt-in and documented; then decide the signing story before calling it

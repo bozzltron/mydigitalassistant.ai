@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Backend unavailable</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: flex; align-items: center; justify-content: center; padding: 2rem;
+        background: #0f1113; color: #e6e6e6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      }
+      main { max-width: 40rem; }
+      h1 { font-size: 1.1rem; color: #f47070; margin: 0 0 0.75rem; }
+      p { color: #9aa0a6; line-height: 1.5; margin: 0 0 0.75rem; }
+      pre {
+        white-space: pre-wrap; background: #171a1c; border: 1px solid #2a2f33;
+        border-radius: 8px; padding: 0.85rem; font-size: 0.8rem; color: #cfd3d6;
+      }
+      code { background: #171a1c; padding: 0.1rem 0.3rem; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>The backend is not available</h1>
+      <p>
+        The window is fine — Docker is not. This app reads the backend's Docker
+        healthcheck, so the message below is what Docker reported.
+      </p>
+      <pre id="detail"></pre>
+      <p>
+        Start Docker Desktop if it is closed, then <strong>File → Reload</strong>.
+        Nothing leaves this machine.
+      </p>
+    </main>
+  </body>
+</html>
