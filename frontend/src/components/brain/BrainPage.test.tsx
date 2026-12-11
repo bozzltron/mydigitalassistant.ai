@@ -184,9 +184,15 @@ describe('BrainPage', () => {
     render(() => <BrainPage />)
 
     // The 3D container mounts (init is a no-op in jsdom: no WebGL, no layout).
-    await waitFor(() => {
-      expect(document.getElementById('brain-canvas-3d')).not.toBeNull()
-    })
+    // The viewer is a dynamic import, so give it longer than the 1s default: it
+    // passes in 5/5 local runs and timed out once inside the containerised
+    // frontend gate, where the whole suite competes for one CPU budget.
+    await waitFor(
+      () => {
+        expect(document.getElementById('brain-canvas-3d')).not.toBeNull()
+      },
+      { timeout: 5000 }
+    )
 
     expect(fetchMock).toHaveBeenCalledWith('/memory/frames?user_id=1', expect.any(Object))
     expect(fetchMock).toHaveBeenCalledWith('/memory/conflicts')
