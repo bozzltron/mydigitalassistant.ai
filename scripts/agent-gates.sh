@@ -3,6 +3,7 @@
 #
 # Usage:
 #   scripts/agent-gates.sh --scoped assistant/tests/test_x.py [--frontend] [--desktop]
+#   scripts/agent-gates.sh --desktop
 #   scripts/agent-gates.sh --full
 #
 # --scoped   the inner loop: ruff + the named pytest files (all, if none named)
@@ -41,7 +42,9 @@ while [ $# -gt 0 ]; do
     *)          PATHS+=("$1"); shift ;;
   esac
 done
-[ -n "$MODE" ] || { echo "usage: $0 (--scoped [pytest paths...] [--frontend] | --full)" >&2; exit 2; }
+# `--desktop` on its own is a mode: the shell's tests without the backend suite.
+if [ -z "$MODE" ] && [ "$DESKTOP" = "1" ]; then MODE="desktop"; fi
+[ -n "$MODE" ] || { echo "usage: $0 (--scoped [pytest paths...] [--frontend] [--desktop] | --desktop | --full)" >&2; exit 2; }
 
 if [ "$MODE" = "full" ]; then
   echo "== full gates: evidence hygiene =="
@@ -86,6 +89,13 @@ if [ "$MODE" = "full" ]; then
   tree="$(git rev-parse HEAD^{tree})"
   : > "$stamps/$tree"
   echo "gates: PASS (full) — stamped tree $(echo "$tree" | cut -c1-8) for pre-push"
+  exit 0
+fi
+
+if [ "$MODE" = "desktop" ]; then
+  echo "== desktop shell =="
+  (cd desktop && { [ -d node_modules ] || npm ci --silent; } && npm test)
+  echo "gates: PASS (desktop)"
   exit 0
 fi
 
