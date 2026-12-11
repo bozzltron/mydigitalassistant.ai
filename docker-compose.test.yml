@@ -54,7 +54,7 @@ services:
     # exited 0. `run_ci.sh` then printed "All CI checks passed" having executed zero
     # backend tests. Measured 2026-11-01 (backlog B-08, t-7). A shell is the only way to
     # express a sequence here; keep the `&&` inside the quoted string.
-    command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/test_daily_schedule.py assistant/tests/test_review_fixes.py assistant/tests/test_extractor.py -q --tb=short']
+    command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/test_daily_schedule.py assistant/tests/test_review_fixes.py assistant/tests/test_extractor.py -q --tb=short --timeout=20']
     user: root
 
   # Runs the full test suite in plain (unencrypted) SQLite mode.
@@ -73,7 +73,7 @@ services:
       # See conftest.pytest_sessionfinish: exits after the summary so a lingering
       # aiosqlite thread cannot hang the gate.
       - ASSISTANT_TEST_HARD_EXIT=1
-    command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short']
+    command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short --timeout=20']
     user: root
 
   # Runs the full test suite in encrypted SQLCipher mode.
@@ -92,7 +92,7 @@ services:
     environment:
       - DATABASE_PATH=/app/data/assistant-test-encrypted.db
       - ASSISTANT_TEST_HARD_EXIT=1
-    command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short']
+    command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short --timeout=20']
     user: root
 
   dev:
