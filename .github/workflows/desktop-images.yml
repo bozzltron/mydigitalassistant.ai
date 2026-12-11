@@ -1,8 +1,11 @@
 name: desktop-images
 
-# Publishes the backend image a desktop install pulls. Without this, an
-# installed app has nothing to run: the repo's compose file says `build: .`,
-# which needs a checkout.
+# Publishes the backend image a desktop install pulls, for both architectures.
+#
+# Each platform is built on a native runner rather than under QEMU: the image
+# carries torch/whisper-class dependencies, and emulating arm64 on amd64 did not
+# finish a single build in 50 minutes. Two native builds plus a manifest
+# assembly is the same result without the emulation.
 
 on:
   push:
@@ -20,12 +23,13 @@ permissions:
   packages: write
 
 jobs:
-  image:
+  resolve:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      image: ${{ steps.tag.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve the tag
+      - name: Resolve the tag and image name
         id: tag
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -36,11 +40,21 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
-      # The image must run on Apple Silicon (the owner's machine) and on the
-      # amd64 hosts that build Windows/Linux installers. A single-platform build
-      # publishes an amd64-only manifest, and `docker compose up` then fails with
-      # "no matching manifest for linux/arm64" on an M-series Mac.
-      - uses: docker/setup-qemu-action@v3
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            suffix: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            suffix: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
 
@@ -50,14 +64,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push the ${{ matrix.suffix }} image
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: ${{ matrix.platform }}
           push: true
-          platforms: linux/amd64,linux/arm64
-          tags: |
-            ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}
-            ${{ steps.tag.outputs.image }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # A per-architecture tag; the manifest job points the real tags at both.
+          tags: ${{ needs.resolve.outputs.image }}:${{ needs.resolve.outputs.tag }}-${{ matrix.suffix }}
+          cache-from: type=gha,scope=${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.suffix }}
+
+  manifest:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point the release tags at both architectures
+        env:
+          IMAGE: ${{ needs.resolve.outputs.image }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          docker buildx imagetools create \
+            -t "$IMAGE:$TAG" \
+            -t "$IMAGE:latest" \
+            "$IMAGE:$TAG-amd64" \
+            "$IMAGE:$TAG-arm64"
+          docker buildx imagetools inspect "$IMAGE:$TAG"
