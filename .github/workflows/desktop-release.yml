@@ -22,18 +22,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Every pattern carries the `desktop/` prefix: a single string of
-          # globs is expanded by the shell, so a prefix on only the first word
-          # would leave the rest unmatched at the repo root.
+          # Two forms of the same list on purpose: `upload-artifact` splits its
+          # `path` on newlines (a space-separated string is one glob and matches
+          # nothing), while `gh release upload` takes space-separated words.
           - os: macos-latest
             script: dist:mac
             artifacts: desktop/dist/*.dmg desktop/dist/*.zip desktop/dist/*.blockmap desktop/dist/latest*.yml
+            upload: |
+              desktop/dist/*.dmg
+              desktop/dist/*.zip
+              desktop/dist/*.blockmap
+              desktop/dist/latest*.yml
           - os: windows-latest
             script: dist:win
             artifacts: desktop/dist/*.exe desktop/dist/*.blockmap desktop/dist/latest*.yml
+            upload: |
+              desktop/dist/*.exe
+              desktop/dist/*.blockmap
+              desktop/dist/latest*.yml
           - os: ubuntu-latest
             script: dist:linux
             artifacts: desktop/dist/*.AppImage desktop/dist/*.blockmap desktop/dist/latest*.yml
+            upload: |
+              desktop/dist/*.AppImage
+              desktop/dist/*.blockmap
+              desktop/dist/latest*.yml
     runs-on: ${{ matrix.os }}
     env:
       # No Developer ID here: builds are unsigned and electron-builder must not
@@ -75,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}
-          path: ${{ matrix.artifacts }}
+          path: ${{ matrix.upload }}
           if-no-files-found: error
 
       - name: Attach to the release
