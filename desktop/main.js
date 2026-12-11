@@ -330,6 +330,7 @@ function updateTray() {
           }),
       },
       { type: 'separator' },
+      { label: 'Settings…', click: () => openSettings() },
       { label: 'Check for updates…', click: () => void checkForUpdatesInteractive() },
       { label: 'Stop backend…', click: () => void stopBackend() },
       { type: 'separator' },
@@ -345,6 +346,18 @@ function createTray() {
   tray = new Tray(icon)
   tray.on('click', () => showWindow())
   updateTray()
+}
+
+/**
+ * Open the app's settings panel. The panel lives in the chat page's top bar, so
+ * the surface is `/?settings=1`; a full load is deliberate — it works even when
+ * the window is showing the backend-error page.
+ */
+function openSettings() {
+  showWindow()
+  if (!mainWindow) return
+  const base = APP_URL.endsWith('/') ? APP_URL : `${APP_URL}/`
+  void mainWindow.loadURL(`${base}?settings=1`)
 }
 
 function showWindow() {
@@ -383,6 +396,11 @@ function buildMenu() {
     label: 'Check for Updates…',
     click: () => void checkForUpdatesInteractive(),
   }
+  const settingsItem = {
+    label: 'Settings…',
+    accelerator: 'CmdOrCtrl+,',
+    click: () => openSettings(),
+  }
 
   const template = [
     ...(process.platform === 'darwin'
@@ -391,6 +409,8 @@ function buildMenu() {
             label: app.name,
             submenu: [
               { role: 'about' },
+              settingsItem,
+              { type: 'separator' },
               updateItem,
               { type: 'separator' },
               { role: 'services' },
@@ -430,7 +450,11 @@ function buildMenu() {
     },
     {
       label: 'Help',
-      submenu: [{ label: 'Open the credits page', click: () => void shell.openExternal(`${APP_URL}credits`) }, updateItem],
+      submenu: [
+        { label: 'Settings…', click: () => openSettings() },
+        { label: 'Open the credits page', click: () => void shell.openExternal(`${APP_URL}credits`) },
+        updateItem,
+      ],
     },
   ]
 
@@ -482,6 +506,15 @@ if (!app.requestSingleInstanceLock()) {
     createWindow()
     createTray()
     await boot()
+  }).catch((err) => {
+    // A startup failure with no window is invisible otherwise.
+    log(`startup failed: ${err?.stack || err}`)
+    void dialog.showMessageBox({
+      type: 'error',
+      title: 'The desktop app could not start',
+      message: String(err?.message || err),
+      detail: String(err?.stack || ''),
+    })
   })
 
   app.on('activate', () => {

@@ -2,6 +2,7 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { JSX } from 'solid-js'
 import { getSettings } from '../../services/api'
 import { authUser, logout } from '../../state/auth'
+import { setSettingsRequested } from '../../state/uiPanels'
 import styles from './PageMenu.module.css'
 import {
   BrainIcon,
@@ -40,7 +41,6 @@ export default function PageMenu(props: {
   chatControls?: boolean
   traceVisible?: boolean
   onTrace?: () => void
-  onSettings?: () => void
   onTrash?: () => void
 }) {
   const [open, setOpen] = createSignal(false)
@@ -140,11 +140,32 @@ export default function PageMenu(props: {
             </button>
           </Show>
 
+          {/* Settings is a link, not a chat-only button: the panel lives in the chat
+              TopBar, so from any other page this navigates to `/?settings=1` and the
+              panel opens there. It used to be behind `chatControls`, which meant
+              Settings vanished the moment you left the chat page. */}
+          <a
+            class={styles.pageMenuItem}
+            id="settings-toggle"
+            role="menuitem"
+            href="/?settings=1"
+            title="Settings"
+            aria-label="Settings"
+            onClick={() => {
+              setSettingsRequested(true)
+              setOpen(false)
+            }}
+          >
+            <GearIcon />
+            Settings
+          </a>
+
           <Show when={props.chatControls}>
-            {/* Destinations are links and these three are buttons — that is the
-                distinction, not drift: an `<a>` with no `href` is not focusable, cannot
-                be activated with Space, and a screen reader announces "link" for
-                something that opens a panel. `.pageMenuItem` styles both identically. */}
+            {/* Trace and Trash open panels that only exist on the chat page, so they
+                stay gated there. Destinations are links and these are buttons — that
+                is the distinction, not drift: an `<a>` with no `href` is not
+                focusable, cannot be activated with Space, and a screen reader
+                announces "link" for something that opens a panel. */}
             <button
               class={styles.pageMenuItem}
               classList={{ 'is-active': props.traceVisible }}
@@ -160,20 +181,6 @@ export default function PageMenu(props: {
             >
               <TraceIcon />
               Trace
-            </button>
-            <button
-              class={styles.pageMenuItem}
-              id="settings-toggle"
-              role="menuitem"
-              title="Settings"
-              aria-label="Settings"
-              onClick={() => {
-                props.onSettings?.()
-                setOpen(false)
-              }}
-            >
-              <GearIcon />
-              Settings
             </button>
             <button
               class={styles.pageMenuItem}

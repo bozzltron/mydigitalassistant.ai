@@ -6,6 +6,7 @@ import { setAccentColor, setFontChoice, setRadius, resetAppearance, type FontCho
 import { actingUser } from '../../services/actingUser'
 import { enterVoiceMode, exitVoiceMode, voice, isListening, isProcessing, isIdle, isTtsSpeaking, stopRecording, cancelSpeech } from '../../state/voice'
 import { getSettings, updateConversationTitle, deleteConversation } from '../../services/api'
+import { settingsRequested, setSettingsRequested } from '../../state/uiPanels'
 import { debug } from '../../services/logger'
 import TrashCan from '../chat/TrashCan'
 import { AlertsPanel } from './AlertsPanel'
@@ -38,6 +39,22 @@ const PREFERRED_VOICE_NAMES = [
 
 export default function TopBar(props: TopBarProps) {
   const [showSettings, setShowSettings] = createSignal(false)
+  // `/?settings=1` deep-links the panel: the page menu offers Settings on every
+  // page, and the panel itself lives here on the chat page.
+  // Opened by the page menu on any page, by the desktop app's menu, or by a
+  // direct `/?settings=1` load.
+  const openSettings = () => {
+    setShowSettings(true)
+    updateSetting('traceVisible', false)
+  }
+  createEffect(() => {
+    if (settingsRequested()) {
+      openSettings()
+      // Consumed: a later request must fire again, and a panel the user closed
+      // must not reopen because the request from last time is still set.
+      setSettingsRequested(false)
+    }
+  })
   // The trash modal's open state lives here, not in TrashCan: its trigger is a menu
   // item, and the modal must outlive the menu (see the render site).
   const [showTrash, setShowTrash] = createSignal(false)
@@ -77,6 +94,7 @@ export default function TopBar(props: TopBarProps) {
   }
 
   onMount(() => {
+    if (new URLSearchParams(window.location.search).get('settings') === '1') openSettings()
     if ('speechSynthesis' in window) {
       speechSynthesis.onvoiceschanged = loadVoices
       loadVoices()
@@ -378,11 +396,6 @@ export default function TopBar(props: TopBarProps) {
               // one closes the other rather than overlapping.
               updateSetting('traceVisible', !settings.traceVisible)
               setShowSettings(false)
-            }}
-            onSettings={() => {
-              setShowSettings(true)
-              // Both panels dock right; do not let them overlap.
-              updateSetting('traceVisible', false)
             }}
             onTrash={() => setShowTrash(true)}
           />

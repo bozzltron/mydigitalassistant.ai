@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PageMenu from './PageMenu'
 import { logout } from '../../state/auth'
+import { settingsRequested } from '../../state/uiPanels'
 
 vi.mock('../../services/api', () => ({
   // The menu reads settings to decide whether the Maps entry belongs in the list.
@@ -62,14 +63,31 @@ describe('PageMenu', () => {
   })
 
   it('leaves the chat-only controls out when not asked for', () => {
-    // Trace and Settings dock panels that only exist on the chat page, so offering them
-    // anywhere else would be an action that does nothing.
+    // Trace and Trash open panels that only exist on the chat page, so offering
+    // them anywhere else would be an action that does nothing. Settings is
+    // different: it is a link to `/?settings=1`, and the panel opens there.
     at('/tasks')
     render(() => <PageMenu />)
     openMenu()
 
-    expect(screen.queryByRole('menuitem', { name: /settings/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /open trash can/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /trace/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /settings/i })).toHaveAttribute(
+      'href',
+      '/?settings=1'
+    )
+  })
+
+  it('reaches settings from a page other than chat', () => {
+    // Regression: Settings lived behind `chatControls`, so it vanished on every
+    // page but the chat — the one menu item that has nothing to do with the page.
+    at('/schedule')
+    render(() => <PageMenu />)
+    openMenu()
+
+    const settings = screen.getByRole('menuitem', { name: /settings/i })
+    fireEvent.click(settings)
+    expect(settingsRequested()).toBe(true)
   })
 })
 
