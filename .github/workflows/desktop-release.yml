@@ -42,10 +42,12 @@ jobs:
               desktop/dist/latest*.yml
           - os: ubuntu-latest
             script: dist:linux
-            artifacts: desktop/dist/*.AppImage desktop/dist/*.blockmap desktop/dist/latest*.yml
+            # AppImage gets no .blockmap from electron-builder; including the
+            # glob makes the shell abort with "no matches found" after a
+            # successful build.
+            artifacts: desktop/dist/*.AppImage desktop/dist/latest*.yml
             upload: |
               desktop/dist/*.AppImage
-              desktop/dist/*.blockmap
               desktop/dist/latest*.yml
     runs-on: ${{ matrix.os }}
     env:
