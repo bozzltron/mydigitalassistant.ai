@@ -22,15 +22,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Every pattern carries the `desktop/` prefix: a single string of
+          # globs is expanded by the shell, so a prefix on only the first word
+          # would leave the rest unmatched at the repo root.
           - os: macos-latest
             script: dist:mac
-            artifacts: dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
+            artifacts: desktop/dist/*.dmg desktop/dist/*.zip desktop/dist/*.blockmap desktop/dist/latest*.yml
           - os: windows-latest
             script: dist:win
-            artifacts: dist/*.exe dist/*.blockmap dist/latest.yml
+            artifacts: desktop/dist/*.exe desktop/dist/*.blockmap desktop/dist/latest*.yml
           - os: ubuntu-latest
             script: dist:linux
-            artifacts: dist/*.AppImage dist/*.blockmap dist/latest-linux.yml
+            artifacts: desktop/dist/*.AppImage desktop/dist/*.blockmap desktop/dist/latest*.yml
     runs-on: ${{ matrix.os }}
     env:
       # No Developer ID here: builds are unsigned and electron-builder must not
@@ -84,4 +87,4 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --title "$tag" --notes "Desktop build $tag"
-          gh release upload "$tag" desktop/${{ matrix.artifacts }} --clobber
+          gh release upload "$tag" ${{ matrix.artifacts }} --clobber
