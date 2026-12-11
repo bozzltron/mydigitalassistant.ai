@@ -8,7 +8,6 @@ callers, and no wedge of interpreter shutdown.
 """
 
 import asyncio
-import os
 import sqlite3
 import subprocess
 import sys
@@ -16,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from assistant.backend.db.schema import init_db
 from assistant.backend.config import settings
+from assistant.backend.db.schema import init_db
 from assistant.backend.main import db_backup, db_restore
 from assistant.backend.memory.backup import (
     create_encrypted_backup,
