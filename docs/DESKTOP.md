@@ -142,8 +142,10 @@ Not done in P6b:
 
 - **Signing/notarization** — no Developer ID, so silent macOS auto-install is
   unproven; the shipped path reveals the download instead.
-- **Feed hosting** — the `latest-mac.yml` + zip directory is a deployment step;
-  the app only needs its URL.
+- **Feed hosting** — the build now emits `latest-mac.yml` (version, sizes,
+  sha512, relative URLs) next to the zip, so the feed is a static directory:
+  upload both, point `UPDATE_FEED_URL` at it. Where that directory lives is a
+  deployment decision, not a code one.
 - **Windows/Linux builds** — the configs exist (`nsis`, `AppImage`) but need
   their own runners; only macOS was built here.
 - **Packaged compose path** — a packaged build has no checkout beside it, so
