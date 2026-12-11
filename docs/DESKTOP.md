@@ -201,8 +201,11 @@ Not done in P6b:
   sha512, relative URLs) next to the zip, so the feed is a static directory:
   upload both, point `UPDATE_FEED_URL` at it. Where that directory lives is a
   deployment decision, not a code one.
-- **Windows/Linux builds** — the configs exist (`nsis`, `AppImage`) but need
-  their own runners; only macOS was built here.
+- **Windows/Linux builds** — the configs exist (`nsis`, `AppImage`) and the
+  release workflow builds them on their own runners; only macOS was built and
+  run here. One Windows caveat: the sandbox default is `$HOME/Documents/Agent/…`,
+  and Compose on Windows has `USERPROFILE`, not `HOME`, so a Windows install
+  should set `SANDBOX_DIR_PROD` in `userData/backend/.env`.
 - **Packaged compose path** — a packaged build has no checkout beside it, so
   `COMPOSE_FILE` must point at one (documented in `desktop/README.md`).
 
