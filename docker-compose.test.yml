@@ -70,6 +70,9 @@ services:
     environment:
       - DATABASE_PATH=/app/data/assistant-test.db
       - DB_KEY=
+      # See conftest.pytest_sessionfinish: exits after the summary so a lingering
+      # aiosqlite thread cannot hang the gate.
+      - ASSISTANT_TEST_HARD_EXIT=1
     command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short']
     user: root
 
@@ -88,6 +91,7 @@ services:
       - .env
     environment:
       - DATABASE_PATH=/app/data/assistant-test-encrypted.db
+      - ASSISTANT_TEST_HARD_EXIT=1
     command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short']
     user: root
 

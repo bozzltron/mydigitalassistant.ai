@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import random
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
@@ -411,3 +412,17 @@ class StubLLMClient(OllamaClient):
 requires_db_key = pytest.mark.skipif(
     not settings.db_key, reason="DB_KEY not set (plain SQLite mode)"
 )
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Exit hard when CI asks for it.
+
+    An aiosqlite worker thread can outlive the session after a close on a dead
+    loop and block interpreter shutdown forever. pytest has already printed its
+    summary by this point, so the run's result is known; this only stops the
+    process from hanging after it. The exit status is passed through, so a
+    failing suite still fails. Off by default: a local run keeps normal
+    shutdown.
+    """
+    if os.environ.get("ASSISTANT_TEST_HARD_EXIT"):
+        os._exit(int(exitstatus))
