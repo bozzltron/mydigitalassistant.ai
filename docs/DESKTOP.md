@@ -176,6 +176,22 @@ The container can be healthy while Ollama is down, so the shell probes
 `127.0.0.1:11434/api/tags` after the window loads and says what to start. A
 reachable Ollama with zero models is reported as its own case.
 
+### Shipping it
+
+1. `git push` — the workflows only exist on the pushed branch.
+2. Publish the image: **Actions → desktop-images → Run workflow** with the app
+   version (a `v*` tag does the same). The first push creates the GHCR package
+   **private**, so an installer pulling it unauthenticated fails; make it public
+   once (Packages → the image → Package settings → Change visibility) or the
+   first-run pull needs a `docker login ghcr.io`.
+3. Tag the installer: `git tag desktop-v0.1.0 && git push origin desktop-v0.1.0`.
+   The matrix builds mac/win/linux, refuses a build with no `latest*.yml`, and
+   attaches the artifacts to a GitHub Release.
+
+First-run cost, measured: the image is **1.81 GB**, so a fresh install waits for
+that pull once. Pin a version by setting `ASSISTANT_IMAGE` in
+`userData/backend/.env` instead of following `:latest`.
+
 Not done in P6b:
 
 - **Signing/notarization** — no Developer ID, so silent macOS auto-install is
