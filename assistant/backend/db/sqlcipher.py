@@ -152,9 +152,12 @@ def _connection_key(key: str | None) -> str | None:
 # random salt, so the presence of the header is a definitive "this file is not encrypted".
 _SQLITE_HEADER = b"SQLite format 3\x00"
 
-# Paths already checked in this process. The on-disk format cannot change while a process
-# runs, and this sits on the connection path, so the 16-byte read happens once per path.
-_encryption_checked: set[str] = set()
+# (path, expected) pairs already checked in this process. The on-disk format cannot
+# change while a process runs, but the *expectation* can — a keyless open of a path
+# followed by a keyed one used to skip the check because the path was cached, and the
+# connection then failed at its first statement with the raw SQLCipher error this
+# module exists to translate.
+_encryption_checked: set[tuple[str, bool]] = set()
 
 
 def _looks_encrypted(database: str | Path) -> bool | None:
@@ -193,7 +196,7 @@ def _ensure_encryption_matches(
     startup, once, with the reason and the two ways out, is the whole fix.
     """
     name = str(database)
-    if name in _encryption_checked or name == ":memory:" or name.startswith("file:"):
+    if (name, encrypted) in _encryption_checked or name == ":memory:" or name.startswith("file:"):
         return
     state = _looks_encrypted(database)
     if state is None:
@@ -213,7 +216,7 @@ def _ensure_encryption_matches(
             f"`assistant db encrypt --path {name}`, or remove the key if this brain is "
             "meant to stay plain. See docs/SECURITY.md §'The brain will not open'."
         )
-    _encryption_checked.add(name)
+    _encryption_checked.add((name, encrypted))
 
 
 def connect_plain(database: str | Path, **kwargs: Any) -> Any:
@@ -250,11 +253,12 @@ def connect_encrypted(
 
 
 def connect(database: str | Path, *, encrypted: bool | None = None, **kwargs: Any) -> Any:
-    """Open a SQLite connection in the format the configuration asks for.
+    """Open a SQLite connection in the format its key asks for.
 
-    ``encrypted`` defaults to ``True`` when ``DB_KEY`` is set. A requested encryption
-    that cannot be applied raises: it never falls back to plain SQLite, because that
-    would write a brain the configuration believes is encrypted.
+    ``encrypted`` defaults to ``True`` when the connection has a key — the one passed
+    in, or ``DB_KEY`` when none was. A requested encryption that cannot be applied
+    raises: it never falls back to plain SQLite, because that would write a brain the
+    configuration believes is encrypted.
     """
     connection_key = _connection_key(kwargs.get("key"))
     if encrypted is None:
@@ -311,8 +315,8 @@ def aiosqlite_connect(
 ) -> Any:
     """Open an async SQLite connection.
 
-    ``encrypted`` defaults to ``True`` when ``DB_KEY`` is set. ``key`` opens a
-    per-user brain with its own data key instead of the shared DB_KEY.
+    ``encrypted`` defaults to ``True`` when the connection has a key: ``key`` for a
+    per-account brain, ``DB_KEY`` when none was passed.
     """
     connection_key = _connection_key(key)
     if encrypted is None:

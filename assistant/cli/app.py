@@ -663,6 +663,26 @@ def cmd_db_list(args: argparse.Namespace, client: BackendClient) -> None:
         sys.exit(1)
 
 
+def cmd_db_encrypt(args: argparse.Namespace, client: BackendClient) -> None:
+    """Encrypt a plain brain in place.
+
+    Runs in this process against the files, not through the API: the operation
+    renames the database, so the app must not be holding it open.
+    """
+    from assistant.scripts.encrypt_brain import main as encrypt_main
+
+    argv: list[str] = []
+    if args.path:
+        argv += ["--path", args.path]
+    if args.user:
+        argv += ["--user", args.user]
+    if getattr(args, "dry_run", False):
+        argv += ["--dry-run"]
+    if getattr(args, "force", False):
+        argv += ["--force"]
+    sys.exit(encrypt_main(argv))
+
+
 def cmd_db_upgrade(args: argparse.Namespace, client: BackendClient) -> None:
     """Upgrade database schema."""
     try:
@@ -1095,6 +1115,23 @@ def main() -> None:
     p_db_restore.add_argument("file", help="Backup file to restore from")
     p_db_restore.add_argument("-y", "--yes", action="store_true", help="Skip confirmation")
     p_db_restore.set_defaults(func=cmd_db_restore)
+
+    p_db_encrypt = db_sub.add_parser(
+        "encrypt",
+        help="Encrypt a plain brain in place (stop the backend first)",
+    )
+    p_db_encrypt.add_argument(
+        "--path", help="brain file (defaults to that account's brain, or the shared brain)"
+    )
+    p_db_encrypt.add_argument(
+        "--user", help="account whose key encrypts the brain (omit to use DB_KEY)"
+    )
+    p_db_encrypt.add_argument("--dry-run", action="store_true", help="report, write nothing")
+    p_db_encrypt.add_argument(
+        "--force", action="store_true", help="run even if the backend is answering"
+    )
+
+    p_db_encrypt.set_defaults(func=cmd_db_encrypt)
 
     p_db_list = db_sub.add_parser("list", help="List available backup files")
     p_db_list.set_defaults(func=cmd_db_list)

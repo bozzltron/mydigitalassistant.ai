@@ -148,22 +148,30 @@ def test_a_foreign_key_cannot_open_it(tmp_path, no_db_key):
         conn.close()
 
 
-def test_db_backup_uses_the_stores_key(tmp_path, no_db_key):
-    """A backup of a per-account brain must be encrypted like the original.
+async def test_the_backup_route_copies_with_the_stores_key(tmp_path, no_db_key):
+    """The route's copy must be encrypted like the brain it copies.
 
-    This used to be governed by DB_KEY: with it unset, the copy was plain while the
-    source was encrypted.
+    The earlier version of this test opened an empty file with `store.key` by hand,
+    which asserted the rule again rather than the backup path — it passed even if
+    the route used DB_KEY.
     """
+    import asyncio
+
+    from assistant.backend.main import db_backup
     from assistant.backend.memory.store import MemoryStore
 
-    source = encrypted_brain(tmp_path / "brain.db", ACCOUNT_KEY)
-    store = MemoryStore(str(source), key=ACCOUNT_KEY)
-    backup = tmp_path / "backup.db"
+    brain = encrypted_brain(tmp_path / "brain.db", ACCOUNT_KEY)
+    store = MemoryStore(str(brain), key=ACCOUNT_KEY)
 
-    conn = sqlcipher.connect(str(backup), key=store.key)
-    conn.execute("create table t (x)")
-    conn.commit()
-    conn.close()
+    result = await db_backup(store=store)
+    await asyncio.to_thread(store.close) if hasattr(store, "close") else None
 
-    assert header(backup) != PLAIN_HEADER
-    assert backup.read_bytes() != source.read_bytes()
+    backup = Path(result["backup_path"])
+    assert backup.exists()
+    assert header(backup) != PLAIN_HEADER, "the backup must be encrypted"
+    # And it must open with the account key, which is the only key it has.
+    conn = sqlcipher.connect(backup, key=ACCOUNT_KEY)
+    try:
+        assert conn.execute("select count(*) from t").fetchone()[0] == 0
+    finally:
+        conn.close()

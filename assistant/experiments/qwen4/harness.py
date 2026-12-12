@@ -241,7 +241,8 @@ def chat_cases(model: str) -> dict:
                 "forbid": case["forbid"],
             }
         )
-    return {"pairs": pairs, "passed": sum(1 for p in pairs if p["assertions_passed"]), "of": len(pairs)}
+    passed = sum(1 for pair in pairs if pair["assertions_passed"])
+    return {"pairs": pairs, "passed": passed, "of": len(pairs)}
 
 
 def latency(model: str, runs: int = 5) -> dict:
@@ -258,7 +259,10 @@ def latency(model: str, runs: int = 5) -> dict:
             },
         )
         samples.append(time.monotonic() - started)
-    return {"median_s": round(statistics.median(samples), 2), "samples_s": [round(s, 2) for s in samples]}
+    return {
+        "median_s": round(statistics.median(samples), 2),
+        "samples_s": [round(sample, 2) for sample in samples],
+    }
 
 
 def main() -> int:
@@ -279,13 +283,13 @@ def main() -> int:
     result["resident"] = resident(args.model)
     result["tools"] = tool_cases(args.model, tools)
     print(
-        "tools: valid=%.3f correct=%.3f"
-        % (result["tools"]["valid_call_rate"], result["tools"]["correct_when_called"]),
+        f"tools: valid={result['tools']['valid_call_rate']:.3f} "
+        f"correct={result['tools']['correct_when_called']:.3f}",
         flush=True,
     )
     if not args.skip_chat:
         result["chat"] = chat_cases(args.model)
-        print("chat: %d/%d" % (result["chat"]["passed"], result["chat"]["of"]), flush=True)
+        print(f"chat: {result['chat']['passed']}/{result['chat']['of']}", flush=True)
     result["latency"] = latency(args.model)
     print("latency:", result["latency"]["median_s"], "s", flush=True)
 

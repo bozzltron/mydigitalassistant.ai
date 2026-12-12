@@ -18,26 +18,11 @@ Nothing happens in place: the original is never written to.
 
 from __future__ import annotations
 
+import os
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-# Every table a brain carries. A count mismatch on any of them aborts the swap.
-TABLES = [
-    "frames",
-    "slots",
-    "slot_history",
-    "associations",
-    "sessions",
-    "episodes",
-    "conflicts",
-    "feedback",
-    "frame_embeddings",
-    "episode_embeddings",
-    "frame_aliases",
-    "working_memory",
-    "metadata",
-]
 
 
 def _quote(value: str) -> str:
@@ -45,9 +30,22 @@ def _quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _counts(conn: Any) -> dict[str, int]:
+def _tables(conn: Any) -> list[str]:
+    """Every real table in the database.
+
+    A hardcoded list silently misses tables added after it was written — `users`,
+    `email_outbox` and the chunked embeddings were all absent from the original
+    thirteen, so their rows could go missing and the counts still matched.
+    """
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    return sorted(row[0] for row in rows)
+
+
+def _counts(conn: Any, tables: list[str] | None = None) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for table in TABLES:
+    for table in tables if tables is not None else _tables(conn):
         try:
             counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
         except Exception:
@@ -114,8 +112,13 @@ def encrypt_in_place(path: str | Path, key: str, *, now: datetime | None = None)
     plain = sqlcipher3.connect(str(source))
     try:
         # Fold the WAL into the main file so the export sees every committed row.
-        plain.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        source_counts = _counts(plain)
+        # busy != 0 means a reader pinned the log and the main file is incomplete:
+        # refuse rather than swap in a copy that is silently missing rows.
+        busy, _, _ = plain.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if busy != 0:
+            raise RuntimeError("wal_checkpoint busy — stop the backend and retry")
+        tables = _tables(plain)
+        source_counts = _counts(plain, tables)
         plain.execute(f"ATTACH DATABASE {_quote(str(partial))} AS enc KEY {_quote(key)}")
         plain.execute("SELECT sqlcipher_export('enc')")
         plain.execute("DETACH DATABASE enc")
@@ -128,30 +131,44 @@ def encrypt_in_place(path: str | Path, key: str, *, now: datetime | None = None)
         integrity = exported.execute("PRAGMA integrity_check").fetchone()[0]
         if integrity != "ok":
             raise RuntimeError(f"The encrypted export failed integrity_check: {integrity}")
-        exported_counts = _counts(exported)
+        exported_counts = _counts(exported, tables)
     finally:
         exported.close()
 
     mismatched = {
         table: (source_counts[table], exported_counts[table])
-        for table in TABLES
+        for table in source_counts
         if source_counts[table] != exported_counts[table]
     }
     if mismatched:
         partial.unlink(missing_ok=True)
         raise RuntimeError(f"The encrypted export does not match the source: {mismatched}")
 
+    # A writer that slipped in after the export would lose its rows when the WAL
+    # goes: count once more before touching anything.
+    late = sqlcipher3.connect(str(source))
+    try:
+        if _counts(late, tables) != source_counts:
+            partial.unlink(missing_ok=True)
+            raise RuntimeError("the brain changed during the export; refusing to swap")
+    finally:
+        late.close()
+
     # WAL files belong to the plain database; leaving them beside the encrypted
     # file would make the next open read a stale log.
     for leftover in _wal_siblings(source):
         leftover.unlink(missing_ok=True)
 
-    source.rename(backup)
+    # Copy, then one atomic replace. Renaming the source aside first left a window
+    # with *no* file at the path: a crash there stranded the data in sibling files
+    # and the next open created an empty brain over it. With the copy first,
+    # `source` is always a complete database — plain until the replace, encrypted
+    # after it — and the backup is the plain original either way.
+    shutil.copy2(source, backup)
     try:
-        partial.rename(source)
+        os.replace(partial, source)
     except OSError:
-        backup.rename(source)
-        partial.unlink(missing_ok=True)
+        backup.unlink(missing_ok=True)  # the plain original is still at `source`
         raise
 
     return {

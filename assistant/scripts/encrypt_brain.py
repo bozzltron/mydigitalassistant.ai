@@ -53,32 +53,41 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not settings.identity_key:
-        print("IDENTITY_KEY is not set; cannot unwrap an account key.", file=sys.stderr)
-        return 2
+    if args.user:
+        if not settings.identity_key:
+            print("IDENTITY_KEY is not set; cannot unwrap an account key.", file=sys.stderr)
+            return 2
+        identity = IdentityStore(
+            settings.identity_db_path,
+            settings.identity_key,
+            scheduler_key=load_or_create_scheduler_key(settings.scheduler_key_file),
+        )
+        account = identity.get_account(args.user)
+        if account is None:
+            print(f"No account named {args.user!r}.", file=sys.stderr)
+            return 1
+        target = Path(args.path) if args.path else brain_path(account.id)
+        key = identity.data_key_for_scheduler(args.user)
+        if not key:
+            print(
+                f"{args.user} has no scheduler-wrapped key, so this command cannot open "
+                "the brain unattended. Sign in once as that member, then retry.",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        # No account: the shared brain, encrypted with the legacy DB_KEY.
+        target = Path(args.path) if args.path else Path(settings.database_path)
+        key = settings.db_key
+        if not key:
+            print(
+                "No key to encrypt with: pass --user <name>, or set DB_KEY in .env.",
+                file=sys.stderr,
+            )
+            return 2
 
-    identity = IdentityStore(
-        settings.identity_db_path,
-        settings.identity_key,
-        scheduler_key=load_or_create_scheduler_key(settings.scheduler_key_file),
-    )
-    account = identity.get_account(args.user)
-    if account is None:
-        print(f"No account named {args.user!r}.", file=sys.stderr)
-        return 1
-
-    target = Path(args.path) if args.path else brain_path(account.id)
     if not target.exists():
         print(f"No brain at {target}.", file=sys.stderr)
-        return 1
-
-    key = identity.data_key_for_scheduler(args.user)
-    if not key:
-        print(
-            f"{args.user} has no scheduler-wrapped key, so this command cannot open the "
-            "brain unattended. Sign in once as that member, then retry.",
-            file=sys.stderr,
-        )
         return 1
 
     state = sqlcipher._looks_encrypted(target)
