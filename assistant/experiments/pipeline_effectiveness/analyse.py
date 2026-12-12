@@ -21,6 +21,15 @@ from pathlib import Path
 
 BASE = "https://localhost:8443"
 ACCOUNT = "pipeline-probe"
+WEEKDAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
 PASSWORD = "probe-password-123"
 LOCATIONS = ["blue drawer", "green box", "brass tin"]
 
@@ -149,7 +158,7 @@ def main() -> int:
         if task == "search":
             return any(
                 day in answer
-                for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+                for day in WEEKDAYS
             )
         if task == "unknown":
             return None  # owner's judgement; reported separately
@@ -208,7 +217,8 @@ def main() -> int:
         print(f"  {label:24} {counters.get(label, 0)}")
     if rounds:
         turns = sorted(t for t, _ in rounds)
-        print(f"  turns per loop: {len(turns)} turns, median {turns[len(turns)//2]}, max {max(turns)}")
+        median = turns[len(turns) // 2]
+        print(f"  turns per loop: {len(turns)} turns, median {median}, max {max(turns)}")
 
     print("\nverdict:")
     verdict = "PASS" if not failures and rate >= 0.80 else "FAIL"

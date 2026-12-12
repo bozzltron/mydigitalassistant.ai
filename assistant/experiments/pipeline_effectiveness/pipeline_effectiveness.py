@@ -121,7 +121,10 @@ def tasks(repeat: int) -> list[dict]:
         {
             "id": "search",
             "prompt": "Search the web for today's date in UTC and tell me the day of week.",
-            "expect_any": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+            "expect_any": [
+                "monday", "tuesday", "wednesday", "thursday",
+                "friday", "saturday", "sunday",
+            ],
         },
         {
             "id": "unknown",
