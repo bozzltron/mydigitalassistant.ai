@@ -81,6 +81,18 @@ def test_serialize_meta_event():
     assert parsed["search_info"]["results"] == [{"title": "t", "url": "u"}]
 
 
+
+@pytest.fixture(autouse=True)
+def _no_model_fallback(monkeypatch):
+    """These tests pin what happens *when* the backend 500s.
+
+    The fallback (test_tool_loop_recovery.py) would answer from another model and
+    the 500 would never reach the assertions, so it is off here by design.
+    """
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "chat_fallback_model", "")
+
 async def _collect(agen):
     return [ev async for ev in agen]
 

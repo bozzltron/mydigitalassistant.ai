@@ -291,6 +291,35 @@ _COMPLETION_NUDGE = (
 # nudge that path skips.
 _CEILING_GRACE_ROUNDS = 2
 
+# Two rounds in a row that only re-issued calls already made: the model is not going to
+# make progress by calling tools again. Measured 2026-12-12 on qwen4: 10 rounds, 20 tool
+# calls, every search a duplicate, 46k characters of tool output and no answer.
+_STALLED_ROUNDS_BEFORE_ANSWER = 2
+_STALLED_NUDGE = (
+    "You have already called these tools in this turn and their results are above. "
+    "Do not call a tool again. Answer the user now, in plain language, from those "
+    "results — and say plainly if they do not contain enough to answer."
+)
+
+
+def _retryable_backend_error(exc: BaseException) -> bool:
+    """True when the model server failed in a way another model can survive.
+
+    A 5xx or a transport error means the request never produced a model result —
+    Ollama dying in its Metal backend is the observed case (2026-12-12: two 500s
+    mid-generation, "failed to wait for event", on a host at 22.7 GB of swap). A
+    4xx (bad request, unknown model) is our bug and must not be papered over by
+    silently answering from a different model.
+    """
+    try:
+        import httpx
+    except ImportError:  # pragma: no cover - httpx is a hard dependency
+        return False
+    if isinstance(exc, httpx.HTTPStatusError):
+        return 500 <= exc.response.status_code < 600
+    return isinstance(exc, httpx.TransportError)
+
+
 def _summarize_call(name: str, args: dict) -> str:
     """A short ``name(key=value, …)`` line for the completion judgement.
 
@@ -608,7 +637,31 @@ async def stream_tool_loop(
         except Exception as exc:
             if _is_no_user_query_error(exc):
                 _log_no_user_query_diagnostic(kwargs["messages"])
-            raise
+            fallback = getattr(settings, "chat_fallback_model", "") or ""
+            requested = kwargs.get("model") or loop_model
+            if not _retryable_backend_error(exc) or not fallback or fallback == requested:
+                raise
+            logger.warning(
+                "Model %s failed with %s; answering this turn with %s",
+                requested,
+                type(exc).__name__,
+                fallback,
+            )
+            reasoning_trace.append(
+                f"{requested} failed at the model backend; answered with {fallback}"
+            )
+            try:
+                return await llm_client.chat(**{**kwargs, "model": fallback})
+            except Exception:
+                # The fallback failing must not hide why: the original error is the
+                # one that explains the turn.
+                logger.warning("Fallback model %s also failed; re-raising", fallback)
+                raise exc from None
+
+    stalled_rounds = 0
+    # "auto" until the model shows it is looping; then "none" for the rest of the
+    # turn, which is the same lever the exhaustion wrap-up uses.
+    tool_choice = "auto"
 
     while True:
         if turn >= max_turns:
@@ -629,6 +682,8 @@ async def stream_tool_loop(
             grace_rounds_left -= _CEILING_GRACE_ROUNDS
             max_turns += _CEILING_GRACE_ROUNDS
         turn += 1
+        new_calls_this_round = 0
+        duplicates_this_round = 0
 
         logger.info(
             "DEBUG stream_tool_loop: Turn %d, calling LLM (%s)",
@@ -643,7 +698,7 @@ async def stream_tool_loop(
         response = await _chat_or_diagnose(
             messages=chat_messages,
             tools=tools,
-            tool_choice="auto",
+            tool_choice=tool_choice,
             model=loop_model,
             temperature=0.3,
             think=think,
@@ -770,6 +825,7 @@ async def stream_tool_loop(
                     chat_messages.append(note_message)
                     tool_result_chars += len(note)
                     chars_since_call += len(note)
+                    duplicates_this_round += 1
                     continue
 
                 # A search the model runs as a tool is a real search, and until
@@ -885,6 +941,30 @@ async def stream_tool_loop(
                     and tool_name not in _STATE_CHANGING_TOOLS
                 ):
                     repeat_ledger[signature] = {"message": result_message, "count": 1}
+                new_calls_this_round += 1
+
+            # A model that keeps re-issuing calls it has already made is not
+            # making progress: the loop was handing it the same results until the
+            # round budget ran out (measured: 10 rounds, 20 calls, every search a
+            # duplicate, 46k characters of tool output, no answer). Two stalled
+            # rounds means answer from what is on the table.
+            stalled_rounds = (
+                stalled_rounds + 1
+                if duplicates_this_round and not new_calls_this_round
+                else 0
+            )
+            if stalled_rounds >= _STALLED_ROUNDS_BEFORE_ANSWER:
+                logger.info(
+                    "Tool loop: %d stalled round(s), answering instead of calling tools again",
+                    stalled_rounds,
+                )
+                reasoning_trace.append(
+                    "stopped a repeated tool-call loop and answered from the results it had"
+                )
+                tool_choice = "none"
+                chat_messages.append(
+                    ChatMessage(role="user", content=_STALLED_NUDGE)
+                )
         else:
             # No tool calls. If the request needed an action and the turn did not
             # perform it, hand the model its own message back once (see _maybe_nudge).

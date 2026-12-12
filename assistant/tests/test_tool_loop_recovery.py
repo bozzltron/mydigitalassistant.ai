@@ -1,0 +1,141 @@
+"""The tool loop must end in an answer, not in exhaustion or a 500.
+
+Both behaviours are from the 2026-12-12 prod log:
+
+- qwen4 re-issued the same `web_search` five times and the loop handed it its own
+  results for 10 rounds, 20 calls and 46 k characters of tool output, then
+  finalized with no answer. A model that is looping needs to be *told to stop*,
+  not given more rounds.
+- Ollama 500'd mid-generation twice (Metal failed under memory pressure) and the
+  turn surfaced "Streaming generation failed" with nothing to read. A backend
+  failure is not a bad answer; a smaller model can still answer.
+"""
+
+import httpx
+import pytest
+
+from assistant.backend.config import settings
+from assistant.backend.pipeline.llm_client import ChatResponse, ToolCall
+from assistant.backend.pipeline.streaming import (
+    _retryable_backend_error,
+    stream_tool_loop,
+)
+from assistant.backend.pipeline.tool_executor import init_store
+
+
+class StubLLM:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.tools_model = "test-model"
+        self.calls = []
+
+    async def chat(self, messages, **kwargs):
+        self.calls.append({"messages": messages, **kwargs})
+        return self.responses.pop(0)
+
+    def context_window(self, model=None):
+        return 16384
+
+
+def _tool_call(name: str, **arguments) -> ChatResponse:
+    return ChatResponse(
+        content="",
+        model="m",
+        done=True,
+        tool_calls=[ToolCall(name=name, arguments=arguments)],
+    )
+
+
+def _answer(text: str) -> ChatResponse:
+    return ChatResponse(content=text, model="m", done=True)
+
+
+def _events(stream) -> list[str]:
+    """Collect the SSE frames' JSON payloads, in order."""
+    return [frame for frame in stream if frame.startswith("data: ")]
+
+
+@pytest.mark.asyncio
+async def test_a_repeating_tool_call_is_stopped_and_answered(tmp_path):
+    """Two rounds of the same call end tool calling; the model must then answer."""
+    init_store(str(tmp_path / "stream.db"))
+
+    llm = StubLLM(
+        [
+            _tool_call("compute", expression="2+2"),  # new -> executes
+            _tool_call("compute", expression="2+2"),  # duplicate #2 -> stalled 1
+            _tool_call("compute", expression="2+2"),  # duplicate #3 -> stalled 2
+            _answer("4"),  # answers once tools are off
+        ]
+    )
+
+    frames = []
+    async for frame in stream_tool_loop(
+        llm,
+        messages=[{"role": "user", "content": "what is 2+2?"}],
+        tools=[{"type": "function", "function": {"name": "compute", "parameters": {}}}],
+        model="test-model",
+        user_id="1",
+        session_id="s-stall",
+        max_turns=10,
+    ):
+        frames.append(frame)
+
+    assert llm.calls[0]["tool_choice"] == "auto"
+    # The call after the second stalled round must withhold tools, not offer them.
+    assert llm.calls[-1]["tool_choice"] == "none", "a looping model keeps getting tools"
+    finalize = [frame for frame in frames if '"type": "finalize"' in frame]
+    assert finalize and "4" in finalize[-1]
+    # And it says so, rather than looking like a normal turn.
+    assert any("repeated tool-call loop" in frame for frame in finalize)
+
+
+@pytest.mark.asyncio
+async def test_a_backend_500_is_answered_by_the_fallback_model(tmp_path, monkeypatch):
+    """Ollama dying mid-generation must not become an empty turn."""
+    init_store(str(tmp_path / "stream.db"))
+    monkeypatch.setattr(settings, "chat_fallback_model", "small-model")
+
+    class FailingBig(StubLLM):
+        async def chat(self, messages, **kwargs):
+            self.calls.append({"messages": messages, **kwargs})
+            if kwargs.get("model") == "big-model":
+                request = httpx.Request("POST", "http://ollama/api/chat")
+                response = httpx.Response(500, request=request)
+                raise httpx.HTTPStatusError("boom", request=request, response=response)
+            return _answer("answered by the small model")
+
+    llm = FailingBig([])
+
+    frames = []
+    async for frame in stream_tool_loop(
+        llm,
+        messages=[{"role": "user", "content": "hello"}],
+        tools=[],
+        model="big-model",
+        user_id="1",
+        session_id="s-fallback",
+        max_turns=2,
+    ):
+        frames.append(frame)
+
+    assert [call["model"] for call in llm.calls] == ["big-model", "small-model"]
+    finalize = [frame for frame in frames if '"type": "finalize"' in frame]
+    assert finalize and "answered by the small model" in finalize[-1]
+    assert any("answered with small-model" in frame for frame in finalize)
+
+
+def test_only_server_and_transport_errors_are_retryable():
+    request = httpx.Request("POST", "http://ollama/api/chat")
+
+    def status(code: int) -> httpx.HTTPStatusError:
+        return httpx.HTTPStatusError(
+            "x", request=request, response=httpx.Response(code, request=request)
+        )
+
+    assert _retryable_backend_error(status(500))
+    assert _retryable_backend_error(status(503))
+    assert not _retryable_backend_error(status(400)), "a bad request is our bug, not a retry"
+    assert not _retryable_backend_error(status(404))
+    assert _retryable_backend_error(httpx.ConnectError("refused", request=request))
+    assert not _retryable_backend_error(ValueError("not a network error"))

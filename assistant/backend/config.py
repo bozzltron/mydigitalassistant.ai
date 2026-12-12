@@ -10,6 +10,10 @@ class Settings(BaseSettings):
 
     ollama_url: str = "http://127.0.0.1:11434"
     chat_model: str = "qwen4:35b-a3b-q4_K_M"
+    # A turn answered by a model the backend could not run is better than a turn
+    # with no answer. On a 48 GB host the large model can push Metal into a failed
+    # event and Ollama answers 500; this is what the retry falls back to.
+    chat_fallback_model: str = "qwen3.5:9b"
     utility_model: str = "qwen3.5:4b"
     embedding_model: str = "qwen3-embedding:0.6b"
     # Reserved role (Phase 6 M5). Empty = use chat_model for codegen.
