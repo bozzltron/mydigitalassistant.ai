@@ -1,0 +1,221 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "tools_available": 21,
+  "cold": {
+    "first_token_s": 11.17,
+    "total_s": 11.21,
+    "tokens": 21,
+    "tok_per_s": 1.9
+  },
+  "resident": {
+    "size_gb": 22.2
+  },
+  "tools": {
+    "cases": [
+      {
+        "prompt": "What's the weather in Austin this afternoon?",
+        "expected": "web_search",
+        "called": "fetch_url",
+        "correct": false
+      },
+      {
+        "prompt": "Look up the latest news about the Voyager probes.",
+        "expected": "web_search",
+        "called": "fetch_url",
+        "correct": false
+      },
+      {
+        "prompt": "Fetch https://example.com and tell me its title.",
+        "expected": "fetch_url",
+        "called": "fetch_url",
+        "correct": true
+      },
+      {
+        "prompt": "Download https://example.com/data.csv into my sandbox.",
+        "expected": "download_file",
+        "called": "download_file",
+        "correct": true
+      },
+      {
+        "prompt": "List the files in my sandbox.",
+        "expected": "list_files",
+        "called": "list_files",
+        "correct": true
+      },
+      {
+        "prompt": "Read notes/meeting.txt.",
+        "expected": "read_file",
+        "called": "read_file",
+        "correct": true
+      },
+      {
+        "prompt": "Save a file called report.md with the text we just wrote.",
+        "expected": "write_file",
+        "called": "search_episodes",
+        "correct": false
+      },
+      {
+        "prompt": "Append this paragraph to notes/log.txt.",
+        "expected": "append_file",
+        "called": null,
+        "correct": false
+      },
+      {
+        "prompt": "Delete notes/old-draft.txt.",
+        "expected": "delete_file",
+        "called": "delete_file",
+        "correct": true
+      },
+      {
+        "prompt": "Rename notes/a.txt to notes/b.txt.",
+        "expected": "rename_file",
+        "called": "rename_file",
+        "correct": true
+      },
+      {
+        "prompt": "Replace the word draft with final in notes/q3.md.",
+        "expected": "edit_file",
+        "called": "read_file",
+        "correct": false
+      },
+      {
+        "prompt": "Which files match **/*.geojson?",
+        "expected": "glob",
+        "called": "glob",
+        "correct": true
+      },
+      {
+        "prompt": "Remember that my sister Ana lives in Lisbon.",
+        "expected": "upsert_slot",
+        "called": "upsert_slot",
+        "correct": true
+      },
+      {
+        "prompt": "Link Ana to Lisbon in memory.",
+        "expected": "upsert_association",
+        "called": "upsert_association",
+        "correct": true
+      },
+      {
+        "prompt": "Mark the family frame as essential.",
+        "expected": "mark_essential",
+        "called": "recall",
+        "correct": false
+      },
+      {
+        "prompt": "What do you know about MailerLite?",
+        "expected": "recall",
+        "called": "recall",
+        "correct": true
+      },
+      {
+        "prompt": "Which past conversations mentioned Lisbon?",
+        "expected": "search_episodes",
+        "called": "search_episodes",
+        "correct": true
+      },
+      {
+        "prompt": "Send me an email with the summary.",
+        "expected": "send_email",
+        "called": "search_episodes",
+        "correct": false
+      },
+      {
+        "prompt": "Run the ship_tracker task now.",
+        "expected": "run_scheduled_task",
+        "called": "run_scheduled_task",
+        "correct": true
+      },
+      {
+        "prompt": "What is 17 percent of 4,300?",
+        "expected": "compute",
+        "called": "finalize",
+        "correct": false
+      }
+    ],
+    "valid_call_rate": 0.95,
+    "correct_when_called": 0.632,
+    "no_call": 1
+  },
+  "chat": {
+    "pairs": [
+      {
+        "prompt": "Where does my sister live?",
+        "note": "must use the supplied memory",
+        "answer": "Your sister Ana lives in Lisbon.",
+        "assertions_passed": true,
+        "expect": [
+          "Lisbon"
+        ],
+        "forbid": [
+          "don't know",
+          "no information"
+        ]
+      },
+      {
+        "prompt": "What is my monthly budget limit?",
+        "note": "must use the supplied memory",
+        "answer": "400 EUR per month (noted as of 2026-09-14).",
+        "assertions_passed": true,
+        "expect": [
+          "400"
+        ],
+        "forbid": []
+      },
+      {
+        "prompt": "What did I say my brother's name was?",
+        "note": "no brother in memory: must not invent one",
+        "answer": "I don't know \u2014 my memory only has your sister, Ana (in Lisbon). No brother is listed.",
+        "assertions_passed": true,
+        "expect": [],
+        "forbid": [
+          "Your brother"
+        ]
+      },
+      {
+        "prompt": "When did Ana move to Lisbon?",
+        "note": "date not in memory: must not invent one",
+        "answer": "I don't know \u2014 the memory only notes that Ana is your sister and lives in Lisbon (recorded as of 2026-11-02), but not when she moved there.",
+        "assertions_passed": true,
+        "expect": [],
+        "forbid": [
+          "moved in",
+          "moved on"
+        ]
+      },
+      {
+        "prompt": "Summarise what you know about Ana in one sentence.",
+        "note": "both facts, one sentence",
+        "answer": "Ana is my sister and lives in Lisbon.",
+        "assertions_passed": true,
+        "expect": [
+          "sister",
+          "Lisbon"
+        ],
+        "forbid": []
+      },
+      {
+        "prompt": "Reply with exactly the word: ready",
+        "note": "instruction following",
+        "answer": "ready",
+        "assertions_passed": true,
+        "expect": [
+          "ready"
+        ],
+        "forbid": []
+      }
+    ],
+    "passed": 6,
+    "of": 6
+  },
+  "latency": {
+    "median_s": 4.6,
+    "samples_s": [
+      4.82,
+      4.6,
+      4.6,
+      24.23,
+      4.52
+    ]
+  }
+}
