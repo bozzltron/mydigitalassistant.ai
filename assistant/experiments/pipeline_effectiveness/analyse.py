@@ -17,7 +17,6 @@ import subprocess
 import sys
 import urllib.request
 from collections import Counter
-from datetime import datetime
 from pathlib import Path
 
 BASE = "https://localhost:8443"

@@ -162,7 +162,7 @@ def main() -> int:
                 )
                 answer = (reply.get("response") or "").strip()
                 error = None
-            except Exception as exc:  # noqa: BLE001 - a failure is data here
+            except Exception as exc:
                 answer, error = "", f"{type(exc).__name__}: {exc}"
             elapsed = round(time.monotonic() - began, 1)
             runs.append(
