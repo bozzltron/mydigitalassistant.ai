@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     )
 
     ollama_url: str = "http://127.0.0.1:11434"
-    chat_model: str = "qwen3.5:9b"
+    chat_model: str = "qwen4:35b-a3b-q4_K_M"
     utility_model: str = "qwen3.5:4b"
     embedding_model: str = "qwen3-embedding:0.6b"
     # Reserved role (Phase 6 M5). Empty = use chat_model for codegen.
@@ -174,7 +174,7 @@ class Settings(BaseSettings):
     # Dedicated tools model for fast function calling (Phase: Performance)
     # qwen3.5:9b matches the chat model so the whole turn (tool calls + final
     # answer) runs on the same brain with hot KV cache reuse.
-    tools_model: str = "qwen3.5:9b"
+    tools_model: str = "qwen4:35b-a3b-q4_K_M"
     # Only used when tools_model differs from chat_model. When they are the same
     # model (the default), they share one loaded runner and therefore one context
     # window — the chat_num_ctx — so the tool loop gets the larger chat window
