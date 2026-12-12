@@ -414,15 +414,24 @@ requires_db_key = pytest.mark.skipif(
 )
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Exit hard when CI asks for it.
+# The run's verdict, carried from sessionfinish to unconfigure. `Config` does not
+# expose the exit status, and `sessionfinish` is too early to exit: the terminal
+# reporter prints its summary from a sessionfinish hook too, so exiting there
+# hides "N failed" exactly when it matters.
+_session_exit = {"status": 0}
 
-    An aiosqlite worker thread can outlive the session after a close on a dead
-    loop and block interpreter shutdown forever. pytest has already printed its
-    summary by this point, so the run's result is known; this only stops the
-    process from hanging after it. The exit status is passed through, so a
-    failing suite still fails. Off by default: a local run keeps normal
-    shutdown.
+
+def pytest_sessionfinish(session, exitstatus):
+    _session_exit["status"] = int(exitstatus)
+
+
+def pytest_unconfigure(config):
+    """Exit hard when CI asks for it, after the summary has been printed.
+
+    An aiosqlite worker thread can outlive the session (a close on a dead loop)
+    and block interpreter shutdown forever; the gate would stall on a finished
+    run. The status is passed through, so a failing suite still fails. Off by
+    default: a local run keeps normal shutdown.
     """
     if os.environ.get("ASSISTANT_TEST_HARD_EXIT"):
-        os._exit(int(exitstatus))
+        os._exit(_session_exit["status"])

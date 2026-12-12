@@ -26,7 +26,6 @@ from assistant.backend.pipeline.tool_executor import (
     activate_brain,
 )
 from assistant.backend.scheduler.runner import _backup_db
-from assistant.tests.conftest import requires_db_key
 
 
 class _Stub:
@@ -191,7 +190,6 @@ def test_a_failed_brain_open_does_not_fall_back_to_the_shared_brain(env, monkeyp
 
 
 @pytest.mark.asyncio
-@requires_db_key
 async def test_a_brain_is_unreadable_with_another_accounts_key(env):
     """The at-rest guarantee: the file plus a different key does not open."""
     registry = BrainRegistry(llm_client=_Stub(), search_tool=_Stub())
@@ -271,7 +269,6 @@ async def test_scheduler_provider_opens_one_brain_per_account(env):
 
 
 @pytest.mark.asyncio
-@requires_db_key
 async def test_a_per_user_backup_is_written_with_the_account_key(env):
     """The backup path takes the brain's own key, not the shared DB_KEY."""
     registry = BrainRegistry(llm_client=_Stub(), search_tool=_Stub())
@@ -290,7 +287,6 @@ async def test_a_per_user_backup_is_written_with_the_account_key(env):
 
 
 @pytest.mark.asyncio
-@requires_db_key
 async def test_consolidation_opens_a_per_user_brain_with_its_key(env):
     """A merge plan is readable with the account key and refuses another."""
     registry = BrainRegistry(llm_client=_Stub(), search_tool=_Stub())

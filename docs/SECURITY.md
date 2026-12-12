@@ -98,9 +98,9 @@ ls -la .env*
 
 ## The brain will not open — a key/format mismatch
 
-A database's encryption is decided when the file is **created**, by whether `DB_KEY` was
-set at that moment. It stays that way for the life of the file, and a key cannot be added to
-an existing plaintext brain. Opening a plaintext file with a key set fails like this:
+A brain is encrypted when **the connection that created it had a key**: the account's own
+data key, or `DB_KEY` for an install without accounts. The file keeps that format for life,
+and a key cannot be added silently. Opening a plaintext file with a key fails like this:
 
 ```
 ERROR CORE sqlcipher_page_cipher: hmac check failed for pgno=1
@@ -119,10 +119,19 @@ docker run --rm -v mydigitalassistantai_assistant-data:/b alpine \
   sh -c 'head -c 16 /b/assistant.db; echo'
 ```
 
-- **Plaintext brain, `DB_KEY` set** — unset `DB_KEY` in `.env` to keep using the brain
-  unencrypted, or start from a new encrypted brain. There is no in-place conversion, and the
-  app will not guess.
-- **Encrypted brain, `DB_KEY` unset or wrong** — set `DB_KEY` to the key that created it.
+- **Plaintext brain, key present** — the usual cause is a brain created before the
+  per-account rule, while `DB_KEY` was unset. Encrypt it in place; the original is kept:
+
+  ```bash
+  docker compose stop assistant
+  docker compose run --rm assistant python -m assistant.scripts.encrypt_brain --user alice
+  docker compose start assistant
+  ```
+
+  Add `--dry-run` to see what it would do. For a single-brain install, unset `DB_KEY` to
+  keep using the brain unencrypted instead.
+- **Encrypted brain, no key or wrong key** — sign in as the account that owns it, or, for
+  the shared brain, set `DB_KEY` to the key that created it.
   `assistant db restore` reports a key-id mismatch before decrypting, which is the way to
   test a key without touching the live file.
 - **Starting clean**, destroying the brain — only if it holds nothing you need. Back it up

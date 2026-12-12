@@ -37,8 +37,8 @@ Learning happens entirely in that memory layer. The model weights stay frozen.
 - **Reach you** — outbound email notifications over SMTP, opt-in; replies are not
   read. See [`docs/EMAIL.md`](docs/EMAIL.md).
 - **One brain per person** — household members sign in locally and each account's
-  memory is its own database, encrypted with that account's key when `DB_KEY` is
-  set; see [`docs/IDENTITY.md`](docs/IDENTITY.md).
+  memory is its own database, encrypted with that account's own data key; see
+  [`docs/IDENTITY.md`](docs/IDENTITY.md).
 - **Talk** — hands-free voice mode with silence detection and local
   transcription.
 - **Export** — download any conversation as a plain-text transcript.
@@ -70,10 +70,10 @@ docker compose exec assistant python -m assistant.scripts.verify_security
 - **Every published port binds loopback.** Caddy (`8443` dev, `8444` prod), the
   Vite dev server (`5174`) and SearXNG (`8080` dev, `8081` prod) are all
   `127.0.0.1` only; Caddy is the single surface that serves the app.
-- **The brain is a local SQLite database**, encrypted at rest when `DB_KEY` is
-  set. With household sign-in each account gets its own brain and its own key, so
-  one member's key cannot open another's — but only when `DB_KEY` is set: with it
-  unset the files are plain SQLite, separated by account but not cryptographically.
+- **The brain is a local SQLite database.** A brain is encrypted when it has a
+  key: each household member's brain uses that member's own data key, and one
+  member's key cannot open another's. `DB_KEY` is the legacy key for an install
+  without accounts, and still works.
 - **Secrets live in `.env`** (gitignored); only `.env.example` is committed.
 
 ## Requirements
@@ -222,7 +222,7 @@ default. The ones you are most likely to touch:
 | Setting | Purpose | Default |
 |---|---|---|
 | `TZ` | Your local zone — makes the daily task clock mean your morning | host-local |
-| `DB_KEY` | Turns on encryption at rest; it must be set for the per-account key separation to apply | unset |
+| `DB_KEY` | The legacy shared key: encrypts a single-brain install, and is the fallback when no account key is passed | unset |
 | `CHAT_MODEL` / `UTILITY_MODEL` / `EMBEDDING_MODEL` | The role-based model fleet | `qwen3.5:9b` / `qwen3.5:4b` / `qwen3-embedding:0.6b` |
 | `DAILY_TASKS_TIME` | When the scheduled-task clock fires | `09:00` |
 | `BRAVE_ENABLED` + `BRAVE_API_KEY` | Opt into the external Brave search backend | off |

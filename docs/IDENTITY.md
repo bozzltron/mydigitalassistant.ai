@@ -1,7 +1,8 @@
 # Identity, sessions and per-user brains (P4)
 
 The assistant can serve a household: each member signs in, and each member's memory
-lives in **their own encrypted database**. This page is the operator's map of that
+lives in **their own encrypted database** — encrypted because it has a key, whether or not
+`DB_KEY` is set (see `docs/SECURITY.md`). This page is the operator's map of that
 system. It is not a claim that the app is internet-safe — it is host-only by design
 (see `SECURITY.md` and `DEPLOYMENT_MODES.md`).
 

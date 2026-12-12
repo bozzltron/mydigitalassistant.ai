@@ -132,11 +132,20 @@ class _SqlcipherConnectionWrapper:
         return self._conn.__exit__(*args, **kwargs)
 
 
-def _encryption_requested() -> bool:
-    """Return True when the app has configured a database encryption key."""
+def _connection_key(key: str | None) -> str | None:
+    """The key this connection should open with: its own, else the shared DB_KEY.
+
+    One rule for the whole application: **a connection is encrypted if and only if
+    it has a key.** A per-account brain passes its data key; a single-brain install
+    passes none and inherits `DB_KEY`. `DB_KEY` no longer vetoes an explicit key,
+    which is what made per-account encryption depend on an unrelated global switch
+    and left brains holding a key while stored as plain SQLite.
+    """
+    if key:
+        return key
     from assistant.backend.config import settings
 
-    return bool(settings.db_key)
+    return settings.db_key or None
 
 
 # A plain SQLite database begins with this 16-byte header. SQLCipher replaces it with a
@@ -168,7 +177,9 @@ def _looks_encrypted(database: str | Path) -> bool | None:
     return header != _SQLITE_HEADER
 
 
-def _ensure_encryption_matches(database: str | Path, *, encrypted: bool) -> None:
+def _ensure_encryption_matches(
+    database: str | Path, *, encrypted: bool, key_source: str = "DB_KEY"
+) -> None:
     """Refuse to open a brain whose on-disk format disagrees with the configuration.
 
     Both mismatch directions fail with a message that names the wrong thing: an
@@ -189,16 +200,18 @@ def _ensure_encryption_matches(database: str | Path, *, encrypted: bool) -> None
         return
     if state and not encrypted:
         raise RuntimeError(
-            f"The database at {name} is ENCRYPTED, but DB_KEY is not set. "
-            "Set DB_KEY in .env to the key that created it. "
+            f"The database at {name} is ENCRYPTED, but no key is available. "
+            "Sign in as the account that owns it, or — if this is the shared brain — "
+            "set DB_KEY in .env to the key that created it. "
             "See docs/SECURITY.md §'The brain will not open'."
         )
     if not state and encrypted:
         raise RuntimeError(
-            f"The database at {name} is NOT encrypted, but DB_KEY is set, so SQLCipher "
-            "cannot read it (the raw error is 'hmac check failed for pgno=1'). "
-            "Either unset DB_KEY to keep using this brain unencrypted, or start from an "
-            "encrypted brain. See docs/SECURITY.md §'The brain will not open'."
+            f"The database at {name} is NOT encrypted, so {key_source} cannot read it "
+            "(the raw error is 'hmac check failed for pgno=1'). It was created before "
+            "this key applied. Encrypt it in place with "
+            f"`assistant db encrypt --path {name}`, or remove the key if this brain is "
+            "meant to stay plain. See docs/SECURITY.md §'The brain will not open'."
         )
     _encryption_checked.add(name)
 
@@ -243,10 +256,15 @@ def connect(database: str | Path, *, encrypted: bool | None = None, **kwargs: An
     that cannot be applied raises: it never falls back to plain SQLite, because that
     would write a brain the configuration believes is encrypted.
     """
+    connection_key = _connection_key(kwargs.get("key"))
     if encrypted is None:
-        encrypted = _encryption_requested()
+        encrypted = connection_key is not None
 
-    _ensure_encryption_matches(database, encrypted=encrypted)
+    _ensure_encryption_matches(
+        database,
+        encrypted=encrypted,
+        key_source="this account's key" if kwargs.get("key") else "DB_KEY",
+    )
     if encrypted:
         return connect_encrypted(database, **kwargs)
     return connect_plain(database, **kwargs)
@@ -296,10 +314,15 @@ def aiosqlite_connect(
     ``encrypted`` defaults to ``True`` when ``DB_KEY`` is set. ``key`` opens a
     per-user brain with its own data key instead of the shared DB_KEY.
     """
+    connection_key = _connection_key(key)
     if encrypted is None:
-        encrypted = _encryption_requested()
+        encrypted = connection_key is not None
 
-    _ensure_encryption_matches(database, encrypted=encrypted)
+    _ensure_encryption_matches(
+        database,
+        encrypted=encrypted,
+        key_source="this account's key" if key else "DB_KEY",
+    )
     if encrypted:
         return aiosqlite_connect_encrypted(database, key=key, **kwargs)
     return aiosqlite_connect_plain(database, **kwargs)
