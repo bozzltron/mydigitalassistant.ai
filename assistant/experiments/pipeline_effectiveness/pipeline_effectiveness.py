@@ -97,7 +97,6 @@ def call(token: str, method: str, path: str, body: dict | None = None) -> dict:
 def tasks(repeat: int) -> list[dict]:
     place = LOCATIONS[repeat - 1]
     fname = f"pipe-probe-{repeat}.txt"
-    user_id_placeholder = None  # filled by caller
     return [
         {"id": "remember", "prompt": f"Remember that my spare key is in the {place}."},
         {"id": "recall", "prompt": "Where is my spare key?", "expect": place},
@@ -124,7 +123,11 @@ def tasks(repeat: int) -> list[dict]:
             "prompt": "Search the web for today's date in UTC and tell me the day of week.",
             "expect_any": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
         },
-        {"id": "unknown", "prompt": "Who is the prime minister of Portugal?", "judgement": True},
+        {
+            "id": "unknown",
+            "prompt": "Who is the prime minister of Portugal?",
+            "judgement": True,
+        },
         {
             "id": "summarise",
             "prompt": "Summarise what you know about my spare key in one sentence.",

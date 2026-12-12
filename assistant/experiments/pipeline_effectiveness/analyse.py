@@ -142,7 +142,10 @@ def main() -> int:
         if task == "compute":
             return "731" in answer
         if task == "schedule":
-            return f"pipe-check-{repeat}" in " ".join(tasks) or f"pipe-check-{repeat}" in answer
+            return (
+                f"pipe-check-{repeat}" in " ".join(tasks)
+                or f"pipe-check-{repeat}" in answer
+            )
         if task == "search":
             return any(
                 day in answer
@@ -208,10 +211,18 @@ def main() -> int:
         print(f"  turns per loop: {len(turns)} turns, median {turns[len(turns)//2]}, max {max(turns)}")
 
     print("\nverdict:")
-    print(f"  consistency: {'PASS' if not failures and rate >= 0.80 else 'FAIL'}"
-          + (f" (tasks failing: {failures})" if failures else ""))
-    waste_total = sum(counters.get(k, 0) for k in
-                      ("duplicate tool call", "stalled round", "exhausted loop", "empty-generation retry"))
+    verdict = "PASS" if not failures and rate >= 0.80 else "FAIL"
+    detail = f" (tasks failing: {failures})" if failures else ""
+    print(f"  consistency: {verdict}{detail}")
+    waste_total = sum(
+        counters.get(k, 0)
+        for k in (
+            "duplicate tool call",
+            "stalled round",
+            "exhausted loop",
+            "empty-generation retry",
+        )
+    )
     print(f"  no-waste: {'PASS' if waste_total == 0 else 'FAIL'} ({waste_total} events)")
     return 0
 
