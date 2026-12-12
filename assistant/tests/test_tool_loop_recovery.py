@@ -56,24 +56,39 @@ def _events(stream) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_repeating_tool_call_is_stopped_and_answered(tmp_path):
-    """Two rounds of the same call end tool calling; the model must then answer."""
-    init_store(str(tmp_path / "stream.db"))
+async def test_a_repeating_tool_call_is_stopped_and_answered(tmp_path, monkeypatch):
+    """Two rounds of the same call end tool calling; the model must then answer.
 
+    The executor is stubbed: this pins the loop's brake, not the tools. A real
+    tool made the test depend on a model or a store — the gate proved that by
+    failing where `compute`'s model call did.
+    """
+    from assistant.backend.pipeline import tool_executor
+    from assistant.backend.pipeline.tool_executor import ToolResult
+
+    async def fake_execute(name, args, **kwargs):
+        return ToolResult(success=True, data={"items": ["notes.txt"]})
+
+    monkeypatch.setattr(tool_executor, "execute_tool", fake_execute)
+    monkeypatch.setattr(tool_executor, "format_tool_result", lambda result: "notes.txt")
+
+    # `list_files` cannot fail and calls no model: `compute` does both, and inside
+    # the gate its model call fails, so the tool never produced a result to
+    # duplicate and this test passed only where the model happened to answer.
     llm = StubLLM(
         [
-            _tool_call("compute", expression="2+2"),  # new -> executes
-            _tool_call("compute", expression="2+2"),  # duplicate #2 -> stalled 1
-            _tool_call("compute", expression="2+2"),  # duplicate #3 -> stalled 2
-            _answer("4"),  # answers once tools are off
+            _tool_call("list_files"),  # new -> executes and is remembered
+            _tool_call("list_files"),  # duplicate #2 -> stalled 1
+            _tool_call("list_files"),  # duplicate #3 -> stalled 2
+            _answer("here is what is in the sandbox"),  # answers once tools are off
         ]
     )
 
     frames = []
     async for frame in stream_tool_loop(
         llm,
-        messages=[{"role": "user", "content": "what is 2+2?"}],
-        tools=[{"type": "function", "function": {"name": "compute", "parameters": {}}}],
+        messages=[{"role": "user", "content": "what files do I have?"}],
+        tools=[{"type": "function", "function": {"name": "list_files", "parameters": {}}}],
         model="test-model",
         user_id="1",
         session_id="s-stall",
@@ -85,7 +100,7 @@ async def test_a_repeating_tool_call_is_stopped_and_answered(tmp_path):
     # The call after the second stalled round must withhold tools, not offer them.
     assert llm.calls[-1]["tool_choice"] == "none", "a looping model keeps getting tools"
     finalize = [frame for frame in frames if '"type": "finalize"' in frame]
-    assert finalize and "4" in finalize[-1]
+    assert finalize and "sandbox" in finalize[-1]
     # And it says so, rather than looking like a normal turn.
     assert any("repeated tool-call loop" in frame for frame in finalize)
 
