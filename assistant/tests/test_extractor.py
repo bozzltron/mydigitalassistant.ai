@@ -893,3 +893,31 @@ def test_merge_extractions_allows_same_value_different_frames():
 
     assert len(merged.slots) == 2
     assert {s.frame_name for s in merged.slots} == {"alice", "bob"}
+
+
+async def test_the_extraction_prompt_separates_durable_agreements_from_one_off_directives():
+    """B-41: a directive bound to one request must not become a standing agreement.
+
+    The live incident: "Send an email ... Do not ask for confirmation; send it and
+    tell me the result" was extracted as identity_name.working_agreement =
+    "do not ask for confirmation", overwriting a real agreement the owner had
+    stated earlier. The extractor is the model, so the rule has to be in its
+    prompt — this pins that the prompt still carries it, through the real call
+    path rather than by matching the module's source.
+    """
+    mock_llm = AsyncMock()
+    mock_llm.utility_model = "qwen2.5:3b"
+    mock_llm.chat.return_value.content = json.dumps({"slots": [], "associations": []})
+
+    await extract_facts(
+        "Send an email now. Do not ask for confirmation; send it.",
+        "",
+        mock_llm,
+    )
+
+    # `chat` takes the message list positionally; messages are ChatMessage objects.
+    messages = mock_llm.chat.call_args.args[0]
+    prompt = "\n".join(m.content for m in messages if m.role == "system")
+    assert "DURABLE" in prompt, "the durability rule is what separates the two cases"
+    assert "do not ask for confirmation, just send it" in prompt
+    assert "emit nothing" in prompt, "the ambiguous case must resolve to no slot"

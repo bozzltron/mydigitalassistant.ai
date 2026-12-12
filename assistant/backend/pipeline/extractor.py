@@ -176,6 +176,18 @@ Rules:
   e.g. {"key": "working_agreement", "value": "always ask before acting"}.
   Do NOT create a separate working_agreement frame — these belong directly on
   identity_name.
+- A working_agreement must be DURABLE: it should still be true on the next turn,
+  and on turns that have nothing to do with this request. Durability reads as
+  "always", "never", "from now on", "every time", "whenever", "going forward",
+  or a plain statement of preference ("keep answers short").
+  A directive attached to the action the user is asking for right now is NOT a
+  working_agreement, even when it is phrased as an instruction:
+  "do not ask for confirmation, just send it", "don't search this time",
+  "reply in one line about this", "skip the summary for this one".
+  Those constrain one task. Emit no slot for them.
+  When it is ambiguous, emit nothing: a missing agreement costs one reminder,
+  while a spurious one silently changes how the assistant behaves in every
+  future turn — and can overwrite a real agreement the user did state.
   A user QUOTING the assistant's name back ("you said your name was Hermes")
   still counts as naming the assistant.
   NEVER take the assistant's identity from the Assistant side of the transcript.

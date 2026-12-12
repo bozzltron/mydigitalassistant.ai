@@ -45,7 +45,7 @@ def _drop_write_ahead_log(db_path: str | Path) -> None:
         Path(f"{db_path}{suffix}").unlink(missing_ok=True)
 
 
-def _snapshot_db_bytes(db_path: str | Path) -> bytes:
+def _snapshot_db_bytes(db_path: str | Path, key: str | None = None) -> bytes:
     """Read a consistent, self-contained copy of a database as bytes.
 
     A raw read of the file is not a snapshot: recent writes live in the
@@ -57,8 +57,8 @@ def _snapshot_db_bytes(db_path: str | Path) -> bytes:
 
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = Path(tmp) / "snapshot.db"
-        src = connect(str(db_path))
-        dst = connect(str(snapshot))
+        src = connect(str(db_path), key=key)
+        dst = connect(str(snapshot), key=key)
         try:
             with dst:
                 src.backup(dst)
@@ -73,9 +73,9 @@ def _key_id(key: str) -> str:
 
 
 @asynccontextmanager
-async def _export_tables_encrypted(db_path: str):
-    """Export all tables from an encrypted SQLCipher database."""
-    db = await aiosqlite_connect_checked(db_path, encrypted=True)
+async def _export_tables_encrypted(db_path: str, key: str | None = None):
+    """Export all tables from a database, with the key that opens it."""
+    db = await aiosqlite_connect_checked(db_path, key=key)
     await db.execute("PRAGMA foreign_keys = OFF")
     tables: dict[str, list[dict]] = {}
 
@@ -95,13 +95,15 @@ async def _export_tables_encrypted(db_path: str):
     yield tables
 
 
-def _import_tables_sync(db_path: str, tables: dict[str, list[dict]]) -> None:
+def _import_tables_sync(
+    db_path: str, tables: dict[str, list[dict]], key: str | None = None
+) -> None:
     """Import table data into a fresh database (schema must already exist).
 
     Uses a synchronous connection so it can run outside the aiosqlite worker
     thread and avoid re-entrancy issues during restore/migration.
     """
-    conn = connect(db_path)
+    conn = connect(db_path, key=key)
     conn.execute("PRAGMA foreign_keys = OFF")
     conn.commit()
 
@@ -119,7 +121,9 @@ def _import_tables_sync(db_path: str, tables: dict[str, list[dict]]) -> None:
     conn.close()
 
 
-async def create_encrypted_backup(dest_path: str | Path, *, db_path: str | None = None) -> dict:
+async def create_encrypted_backup(
+    dest_path: str | Path, *, db_path: str | None = None, key: str | None = None
+) -> dict:
     """Create an encrypted backup of the database.
 
     Args:
@@ -135,20 +139,23 @@ async def create_encrypted_backup(dest_path: str | Path, *, db_path: str | None 
     if not Path(db_path).exists():
         raise FileNotFoundError(f"Database not found at {db_path}")
 
-    if not settings.db_key:
+    # The bundle is encrypted with the key that opens the brain: a per-account
+    # brain keys its own backup, and a single-brain install keeps using DB_KEY.
+    bundle_key = key or settings.db_key
+    if not bundle_key:
         raise ValueError(
-            "DB_KEY is not set. Cannot create encrypted backup. "
-            "Set DB_KEY in .env first."
+            "No key to encrypt the backup with. Pass the brain's key or set DB_KEY "
+            "in .env."
         )
 
-    key = _derive_key(settings.db_key)
-    key_id = _key_id(settings.db_key)
+    derived = _derive_key(bundle_key)
+    key_id = _key_id(bundle_key)
 
-    async with _export_tables_encrypted(db_path) as tables:
+    async with _export_tables_encrypted(db_path, key=key) as tables:
         plaintext = json.dumps(tables, indent=2, default=str).encode()
 
         iv = secrets.token_bytes(12)
-        aesgcm = AESGCM(key)
+        aesgcm = AESGCM(derived)
         ciphertext = aesgcm.encrypt(iv, plaintext, None)
 
         bundle = {
@@ -170,7 +177,9 @@ async def create_encrypted_backup(dest_path: str | Path, *, db_path: str | None 
         }
 
 
-async def restore_encrypted_backup(src_path: str | Path, *, db_path: str | None = None) -> dict:
+async def restore_encrypted_backup(
+    src_path: str | Path, *, db_path: str | None = None, key: str | None = None
+) -> dict:
     """Restore an encrypted backup, overwriting the current database.
 
     Args:
@@ -182,10 +191,11 @@ async def restore_encrypted_backup(src_path: str | Path, *, db_path: str | None 
     """
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    if not settings.db_key:
+    bundle_key = key or settings.db_key
+    if not bundle_key:
         raise ValueError(
-            "DB_KEY is not set. Cannot restore encrypted backup. "
-            "Set DB_KEY in .env first."
+            "No key to decrypt the backup with. Pass the brain's key or set DB_KEY "
+            "in .env."
         )
 
     src = Path(src_path)
@@ -198,17 +208,17 @@ async def restore_encrypted_backup(src_path: str | Path, *, db_path: str | None 
         raise ValueError(f"Unsupported backup version: {version}")
 
     key_id = bundle.get("key_id")
-    if key_id != _key_id(settings.db_key):
+    if key_id != _key_id(bundle_key):
         raise ValueError(
-            "Backup was created with a different DB_KEY. "
-            "Key ID mismatch. Please set the correct DB_KEY."
+            "Backup was created with a different key. Key ID mismatch — restore it "
+            "with the key that created it."
         )
 
-    key = _derive_key(settings.db_key)
+    derived = _derive_key(bundle_key)
     iv = bytes.fromhex(bundle["iv"])
     ciphertext = bytes.fromhex(bundle["data"])
 
-    aesgcm = AESGCM(key)
+    aesgcm = AESGCM(derived)
     try:
         plaintext = aesgcm.decrypt(iv, ciphertext, None)
     except Exception as e:
@@ -226,8 +236,8 @@ async def restore_encrypted_backup(src_path: str | Path, *, db_path: str | None 
     try:
         from assistant.backend.db.schema import init_db
 
-        await init_db(db_path)
-        _import_tables_sync(db_path, tables)
+        await init_db(db_path, db_key=key)
+        _import_tables_sync(db_path, tables, key=key)
         Path(backup_db_path).unlink()
     except Exception:
         if Path(backup_db_path).exists():
