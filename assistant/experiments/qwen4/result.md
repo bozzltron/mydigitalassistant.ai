@@ -27,7 +27,17 @@ the two large roles. Then the memory arithmetic removed one:
 | resident | **15.8 GB** | 22.2 GB |
 | on disk | 17 GB | 36 GB |
 
-**Verdict: no change. `qwen3.8:27b` stays the MAX model.**
+**Verdict as measured (2026-12-12): no advantage over the MAX model.** qwen4 tied
+it on correct tool choices (12), chat (6/6) and was slower cold, so MAX was not
+worth switching to qwen4.
+
+**Owner decision the same day, on different grounds:** qwen4 replaced the
+*default* (`qwen3.5:9b`) as chat/tools and `MAX_MODEL` was emptied. The reason was
+not this table — it was latency at realistic context: at 10,193 prompt tokens
+qwen4 reaches first token in **21.6 s** against the 9B's 115.0 s and the 27B's
+112.2 s, and generates at **46.1 tok/s** against 38.2 and 19.5. That is the MoE's
+3B active parameters paying off, and it is why one model can serve both roles:
+the escalation tier had nothing left to escalate to.
 
 The pre-registered bar was "beat or tie on both tool-call rates, no chat
 regressions, cold ≤ 3×". qwen4 ties the absolute number of correct tool choices
