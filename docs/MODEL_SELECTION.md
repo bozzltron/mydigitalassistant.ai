@@ -100,26 +100,26 @@ per-model vectors; the top-up is what keeps "related past conversations"
 searchable after a swap). Verify with: no frames/episodes lack a vector for the
 new model. Scheduler is off in this deployment, so the CLI is the only top-up.
 
-## Current fleet (Oct 2026)
+## Current fleet (Dec 2026)
 
 One turn's stages and the role each uses: **`docs/PIPELINE.md`**.
 
 | Role | Model | Size | keep_alive | num_ctx |
 |------|-------|------|------------|---------|
-| Chat | `qwen3.5:9b` | 6.6GB | `-1` (warm) | 32768 |
-| Tools | `qwen3.5:9b` | — shares chat | `-1` | shares chat (32768) |
+| Chat | `qwen4:35b-a3b-q4_K_M` | 36GB on disk, 22.2GB resident | `-1` (warm) | 32768 |
+| Tools | `qwen4:35b-a3b-q4_K_M` | — shares chat | `-1` | shares chat (32768) |
 | Utility | `qwen3.5:4b` | 3.4GB | `-1` (warm) | 4096 |
 | Embedding | `qwen3-embedding:0.6b` | 0.6GB | `-1` (warm) | — |
-| Max | `qwen3.8:27b` | 17GB | `10m` (on-demand) | 32768 |
+| Max | **off** (`MAX_MODEL` empty) | — | — | — |
 | Math | `qwen3.5:4b` (the warm utility runner) | — shares utility | `-1` (warm) | 4096 |
 | Coder | (empty → chat) | — | — | — |
 | Decision | `tev1:0.8b` (**required**) + `nimble` (opt-in) | 0.8 GB (+ 9.5 GB) | `10m` (on-demand) | — |
 
-**The minimum fleet is four models (~11.4 GB):**
+**The minimum fleet is four models (~41 GB on disk, ~27 GB resident):**
 
 | required | why |
 |---|---|
-| `qwen3.5:9b` | chat + tools — one runner, shared context |
+| `qwen4:35b-a3b-q4_K_M` | chat + tools — one runner, shared context |
 | `qwen3.5:4b` | utility (extraction/routing) **and** compute |
 | `qwen3-embedding:0.6b` | memory retrieval |
 | `tev1:0.8b` | the `needs_action` judgement that gates the nudge |
@@ -128,10 +128,39 @@ Three of the four are resident. **Compute shares the utility runner** (`MATH_MOD
 `MATH_NUM_CTX=4096` — the context must match `UTILITY_NUM_CTX` or the runner reloads; see
 `docs/COMPUTE.md`).
 
-**Two opt-in tiers are OFF by default**, each costing a model load and adding no required
-capability: **`nimble`** (the *completion* nudge — see "Considered and not adopted") and
+**Two opt-in tiers are OFF**, each costing a model load and adding no required capability:
+**`nimble`** (the *completion* nudge — see "Considered and not adopted") and
 **`qwen3.8:27b`** (MAX escalation). Empty them and the corresponding feature degrades
 cleanly rather than failing.
+
+## qwen4 replaces the 9B as chat/tools, and MAX is turned off (Dec 2026)
+
+Measured 2026-12-12 on the owner's M4 Pro (48 GB). Full harness, both result files and the
+caveats are in `assistant/experiments/qwen4/`; the quality numbers are there, the latency
+numbers are here.
+
+**Why it replaced a smaller model**: qwen4 is a 35B mixture-of-experts with 3B *active*
+parameters, so it processes a long prompt faster than the dense 9B did while generating at
+twice the 27B's rate:
+
+| model | prompt tokens | TTFT | prompt processing | generation |
+|---|---|---|---|---|
+| `qwen3.5:9b` | 10,193 | 115.0 s | 24.6 s | 38.2 tok/s |
+| `qwen3.8:27b` | 10,193 | 112.2 s | 94.5 s | 19.5 tok/s |
+| `qwen4:35b-a3b-q4_K_M` | 10,205 | **21.6 s** | **19.1 s** | **46.1 tok/s** |
+
+Live turns, real system prompt and memory: prod TTFT **26.3 s** warm (39.8 s on the first
+turn, which loads 22 GB), against the 40.5 s median the same log showed for the 9B.
+
+**Why MAX is off**: with qwen4 as the default, the 27B added nothing measurable. On the
+identical harness all three models produced **12 correct tool choices** and **6/6** chat
+assertions; the 27B's only distinction was being the slowest path in the logs — median
+**404.6 s** to first token over 7 turns, against 40.5 s for the default. Keep `MAX_MODEL`
+empty; the mechanism and the UI toggle still work, and re-enabling it is one line.
+
+Quality did **not** improve measurably in the harness — the case for the swap is latency,
+memory simplicity (one large model instead of a warm 9B plus a 27B escalation) and the
+owner's read on real turns, not a measured quality win. Say so if that changes.
 
 > **The slot cap decides *which* model evicts; RAM decides whether the next one
 > fits.** It defaults to **3**, and the warm set fills it. A fourth model *evicts a

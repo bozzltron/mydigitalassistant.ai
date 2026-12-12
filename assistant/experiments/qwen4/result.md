@@ -36,6 +36,32 @@ cold load is 1.5 s slower and it needs 6.4 GB more memory for a 19 GB larger
 download. A warm-latency win of 0.9 s does not matter for a tier that is cold by
 construction.
 
+## The default model, measured for comparison (added 2026-12-12)
+
+The owner's actual complaint is about the **default** (`qwen3.5:9b`), not MAX, so the
+same harness was run against it:
+
+| | `qwen3.5:9b` (default today) | `qwen3.8:27b` (MAX) | `qwen4:35b-a3b` |
+|---|---|---|---|
+| cold load | **6.67 s** | 9.63 s | 11.17 s |
+| tool calls valid | 0.800 | 0.900 | **0.950** |
+| tool choice correct | **12/16 (0.750)** | 12/18 (0.667) | 12/19 (0.632) |
+| chat assertions | 6/6 | 6/6 | 6/6 |
+| warm latency | 15.40 s¹ | 5.48 s | **4.60 s** |
+| resident | 6.6 GB | 15.8 GB | 22.2 GB |
+
+¹ The 9b's latency is dominated by thinking-mode output, not size; the harness does
+not disable it, so this column compares output styles, not speed.
+
+**All three produce exactly 12 correct tool choices.** The differences are how many
+they *attempt* (eagerness) and how long they think, not how often they are right.
+Chat is saturated at 6/6 for all three.
+
+That means this harness **cannot confirm or refute** "the default model gives
+low-quality results": the prompts measure tool routing and memory recall, which all
+three do equally well. Conversational quality needs prompts drawn from real
+disappointing turns, not synthetic checks.
+
 ## What the numbers do not say
 
 - **Single-shot tool choice is a proxy.** The app's loop supplies memory, prior

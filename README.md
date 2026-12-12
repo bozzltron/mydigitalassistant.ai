@@ -91,8 +91,8 @@ docker compose exec assistant python -m assistant.scripts.verify_security
 - Ollama running on the **host** (not in a container), with these models pulled:
 
   ```bash
-  # Required — the minimum fleet (~11 GB):
-  ollama pull qwen3.5:9b            # chat + tools
+  # Required — the minimum fleet (~41 GB on disk):
+  ollama pull qwen4:35b-a3b-q4_K_M  # chat + tools (35B MoE, 3B active)
   ollama pull qwen3.5:4b            # extraction + routing + compute
   ollama pull qwen3-embedding:0.6b  # embeddings
   ollama pull tev1:0.8b             # decision model: "does this need an action?"
@@ -223,7 +223,7 @@ default. The ones you are most likely to touch:
 |---|---|---|
 | `TZ` | Your local zone — makes the daily task clock mean your morning | host-local |
 | `DB_KEY` | The legacy shared key: encrypts a single-brain install, and is the fallback when no account key is passed | unset |
-| `CHAT_MODEL` / `UTILITY_MODEL` / `EMBEDDING_MODEL` | The role-based model fleet | `qwen3.5:9b` / `qwen3.5:4b` / `qwen3-embedding:0.6b` |
+| `CHAT_MODEL` / `UTILITY_MODEL` / `EMBEDDING_MODEL` | The role-based model fleet | `qwen4:35b-a3b-q4_K_M` / `qwen3.5:4b` / `qwen3-embedding:0.6b` |
 | `DAILY_TASKS_TIME` | When the scheduled-task clock fires | `09:00` |
 | `BRAVE_ENABLED` + `BRAVE_API_KEY` | Opt into the external Brave search backend | off |
 | `SEARCH_BASE_URL` | SearXNG endpoint (Compose points it at the `searxng` service) | `http://127.0.0.1:8080` |
