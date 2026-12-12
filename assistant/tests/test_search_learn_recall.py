@@ -240,7 +240,10 @@ async def test_search_contradiction_triggers_auto_resolve_and_surfaces_conflict(
         system_lower = messages[0].content.lower()
         if "classify" in system_lower:
             return ChatResponse(content='{"task_type": "search"}', model="qwen2.5:3b", done=True)
-        if "extract" in system_lower and "search" in system_lower:
+        # Distinguish the two prompts by what only the search one says. Matching on
+        # the bare word "search" broke the moment the turn-extraction prompt
+        # mentioned not searching, and both branches then matched the same call.
+        if "web search results" in system_lower:
             return ChatResponse(
                 content=json.dumps({
                     "slots": [
