@@ -98,6 +98,13 @@ def expand(
     )
 
 
+# The sources that speak for the user about the user's own world. A later
+# statement from the same side is a correction, not a competing claim.
+# "conversation" is here because that is what the assistant's own memory tool
+# labels a fact it stores during a turn: it is the participant talking.
+USER_SOURCES = frozenset({"user", "user_correction", "conversation", "manual_override"})
+
+
 def revise(
     existing_slot: dict | None,
     new_value: str,
@@ -132,6 +139,24 @@ def revise(
             new_value=new_value,
             conflict=False,
             resolution=None,
+        )
+
+    # Same speaker, new value: this is a correction, and recency decides it.
+    #
+    # Confidence cannot: the existing value is promoted by REPEAT_DISCOUNT every
+    # time it is seen, and the assistant's own reply is part of the turn the
+    # extractor reads — so a fact stated once can reach 0.65 while the correction
+    # that replaces it arrives at 0.5 and loses the ladder. Measured 2026-12-12
+    # (B-46): "blue drawer" survived two corrections for exactly this reason.
+    # AGENTS.md is explicit that the user is authoritative about their own world.
+    existing_source = existing_slot.get("source_type")
+    if existing_source in USER_SOURCES and source_type in USER_SOURCES:
+        return RevisionResult(
+            operation=OperationType.REVISE,
+            old_value=existing_value,
+            new_value=new_value,
+            conflict=True,
+            resolution=ConflictResolution.NEW_WINS,
         )
 
     decision = resolve_conflict(

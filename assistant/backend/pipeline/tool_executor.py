@@ -319,7 +319,20 @@ async def execute_upsert_slot(args: dict, user_id: str, session_id: str) -> Tool
         slot_key = args.get("slot_key", "")
         slot_value = args.get("slot_value", "")
         essential = args.get("essential", False)
-        priority = args.get("priority", 0)
+        # 0 is FORGOTTEN_PRIORITY, and retrieval drops slots at priority <= 0 --
+        # so the old default of 0 meant every fact the model stored this way was
+        # invisible the moment it landed. Clamped because the value comes from
+        # the model, and priority is one of the tiebreaks the belief ladder uses:
+        # a model-chosen 7.0 must not outrank a user's fact.
+        try:
+            priority = float(args.get("priority", 0.5))
+        except (TypeError, ValueError):
+            priority = 0.5
+        if priority < 0.0 or priority > 1.0:
+            logger.warning(
+                "Clamping model-supplied slot priority %r into [0, 1]", priority
+            )
+            priority = max(0.0, min(1.0, priority))
         source_type = args.get("source_type", "conversation")
         source_episode_id = args.get("source_episode_id")
 

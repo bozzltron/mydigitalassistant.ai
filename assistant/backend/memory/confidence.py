@@ -14,6 +14,13 @@ FORGOTTEN_PRIORITY = 0.0
 DEFAULT_RELIABILITY = {
     "user": 0.95,
     "user_correction": 0.95,
+    # A fact the assistant writes back during a turn came from the person it is
+    # talking to. Without this entry it resolved to 0.5 ("unknown provenance"),
+    # the same reliability as a search result, so a fact stated once in
+    # conversation could never outrank anything. Measured 2026-12-12 (B-46): a
+    # user's correction reached the store as 'conversation'/0.5 and lost the
+    # ladder to the value it corrected.
+    "conversation": 0.9,
     "manual_override": 1.0,
     "search": 0.5,
     "inference": 0.6,

@@ -1396,8 +1396,8 @@ class MemoryStore:
             )
         async with self._connect() as db:
             existing = await db.execute_fetchall(
-                "SELECT id, value, confidence, essential, source_reliability, priority FROM slots "
-                "WHERE frame_id = ? AND key = ?",
+                "SELECT id, value, confidence, essential, source_reliability, priority, "
+                "source_type FROM slots WHERE frame_id = ? AND key = ?",
                 (frame_id, key),
             )
             if not existing:
@@ -1453,6 +1453,7 @@ class MemoryStore:
                 existing_essential,
                 existing_rel,
                 existing_pri,
+                existing_source_type,
             ) = existing[0]
 
             if existing_value == value:
@@ -1489,6 +1490,9 @@ class MemoryStore:
                 "confidence": existing_confidence,
                 "source_reliability": existing_rel,
                 "priority": existing_pri,
+                # Which side the standing value came from. `revise` needs it to
+                # tell a correction by the same speaker from a competing source.
+                "source_type": existing_source_type,
             }
             revision_result = revise(
                 existing_slot=existing_slot,

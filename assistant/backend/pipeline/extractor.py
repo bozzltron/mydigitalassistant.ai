@@ -147,9 +147,16 @@ Rules:
 - Only extract facts that are EXPLICITLY stated or strongly implied.
 - frame_type is one of: entity, concept, event, household.
 - Use snake_case for frame_name (e.g. "fender_stratocaster").
+- frame_name names the THING the fact is about; the attribute goes in `key`.
+  "my spare key is in the blue drawer" ->
+  {"frame_name": "spare_key", "key": "location", "value": "blue drawer"}.
+  NOT {"frame_name": "spare_key_location", ...}: folding the attribute into the
+  frame name creates a second frame for the same thing, so the next statement
+  about it can never contradict the first and the user's correction is lost.
 - frame_name MUST be a specific proper noun or title ("mount_rainier",
   "dark_side_of_the_moon"). NEVER use a bare type word as the name
-  ("song", "movie", "entity", "thing", "concept").
+  ("song", "movie", "entity", "thing", "concept", "object", "item", "location",
+  "place", "person", "date", "attribute").
 - Emit at most 4 associations per turn — only the most meaningful relations.
 - relation_type is a short snake_case verb phrase (e.g. "related_to",
   "part_of", "created_by", "located_in", "inspired_by").

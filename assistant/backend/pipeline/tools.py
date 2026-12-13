@@ -446,8 +446,14 @@ class UpsertSlotArgs(BaseModel):
         0.5, ge=0, le=1, description="Initial confidence (0.5=uncertain)")
     essential: bool = Field(
         False, description="Protected from GC/forgetting")
-    priority: int = Field(
-        0, description="Higher = more important for retrieval")
+    priority: float = Field(
+        0.5,
+        description=(
+            "Importance for retrieval, 0-1. A slot at 0 is treated as forgotten "
+            "and is never shown, so the default is 0.5, not 0; out-of-range "
+            "values are clamped."
+        ),
+    )
     source_type: str = Field(
         "conversation",
         description="conversation | search | document | correction | inference",

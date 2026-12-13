@@ -30,14 +30,69 @@ Both failing tasks are the same defect, twice:
 | 2 | green box | "**blue drawer**, inside a green container" |
 | 3 | brass tin | "**blue drawer**, inside a green container" |
 
-The answer names its own evidence: `confidence 0.65 for location, 0.50 for …`. All
-three statements are in memory; the **first** one carries the highest confidence
-and the ladder prefers it. A later statement by the user — a correction of their
-own world — is stored as a lower-confidence duplicate and never wins.
+The answer names its own evidence: `confidence 0.65 for location, 0.50 for …`, and
+that was the whole story I first reported. Replaying it against a fresh probe
+account and reading the stored rows showed it was one visible symptom of **three**
+defects, and the confidence comparison was the least of them:
 
-That is a correctness defect rather than a loop or extraction one, and it
-contradicts the project's own rule that the user is authoritative about their own
-world. Recorded as **B-46** with this evidence.
+1. **The same fact landed on three frames.** The three statements produced
+   `spare_key_location`, `user_identity` and `location`, so two of the three had
+   no slot to contradict — there was no conflict to lose. The extractor folded
+   the attribute into the frame name ("spare_key_location"), and the follow-ups
+   were named from the sentence rather than from the thing.
+2. **A correction arrived as the least trusted source in the store.** The
+   assistant's `upsert_slot` tool labels what it stores `conversation`, which had
+   no entry in `DEFAULT_RELIABILITY` and therefore resolved to 0.5 — the same
+   reliability as a search result — while the extractor wrote `user`/0.95. The
+   ladder was ordering correctly on the provenance it was handed.
+3. **The tool defaulted `priority` to 0, which is `FORGOTTEN_PRIORITY`.**
+   Retrieval skips `priority <= 0`, so every fact stored through that tool was
+   invisible the moment it landed. The model also supplied `priority: 7.0`,
+   which was accepted unvalidated — and priority is one of the ladder's
+   tiebreaks.
+
+So this was three correctness defects, not one: frame stability, provenance, and
+an unvalidated priority. All three contradict the project's rule that the user is
+authoritative about their own world, because together they gave the user's
+correction the weakest possible standing in the store.
+
+## Re-measurement (after B-46 — same harness, same bars)
+
+Run 2026-12-13, `HEAD` with the three fixes, 12 tasks × 3 repeats, fresh probe
+account, nothing else changed.
+
+| task | baseline | after |
+|---|---|---|
+| `recall` | 1/3 | **3/3** |
+| `summarise` | 1/3 | **3/3** |
+| the other ten | 3/3 each | 3/3 each |
+| **overall** | 29/33 = 88 % | **33/33 = 100 %** |
+| waste counters | all 0 | all 0 |
+
+The falsifier also passes directly at the store: one frame (`spare_key`), slot
+`location` = `brass tin`, both corrections recorded and resolved to the new value.
+
+### The residue this run exposes — 100 % is too generous
+
+`recall` repeat 3 answered:
+
+> I'm not sure — my memory has two conflicting entries for your spare key:
+> **Brass tin** (confidence 0.88) and **Green box** … The most recent update I
+> have is that it's in the **brass tin**.
+
+The expected value is present, so the binary scorer counted it — but a duplicate
+entry survived on a second frame and the model had to hedge between them. Frame
+naming is now stable enough that a correction lands on the slot it corrects (the
+defect that caused B-46), yet a second frame can still hold the older value, and
+the answer then reports a conflict instead of a fact.
+
+Recorded as **B-47** rather than folded in as success. Hedging is the honest
+answer when the store genuinely holds two entries; the defect is that it holds
+two. Consolidation is the mechanism meant to merge them, and it did not resolve
+these two within the run.
+
+That is the limit of this measurement: **33/33 is the pre-registered bar met, not
+a claim that the pipeline is correct.**
 
 ## A scoring bug in this harness (disclosed, not hidden)
 
