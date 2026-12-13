@@ -226,3 +226,15 @@
   font-style: normal;
   margin-left: 0.35rem;
 }
+
+/* The dot and the label shimmer say "working"; the text says it too, so the
+   motion can go. */
+@media (prefers-reduced-motion: reduce) {
+  .status-indicator,
+  .voice-status-overlay,
+  .status-indicator .voice-dot,
+  .status-label::after,
+  .loading-dots::after {
+    animation: none;
+  }
+}

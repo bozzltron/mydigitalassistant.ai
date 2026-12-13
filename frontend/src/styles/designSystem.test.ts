@@ -274,3 +274,73 @@ describe('the map canvas out-specifies maplibre-gl', () => {
     ).toBeGreaterThan(1)
   })
 })
+
+// AGENTS.md §Visual feedback and transitions: animations "add clarity … not
+// decorate it", and a user who asks for reduced motion must not be given motion
+// anyway. The rule had no enforcement beyond messages.css, so 11 declarations in
+// five stylesheets ignored the preference (B-13, measured 2026-12-13).
+//
+// Checked per *selector*, not per file: a stylesheet that already has a branch
+// must not be able to absorb a new, unreduced animation just because the file
+// passes. That is the shape of the hole this closes.
+describe('every animation respects reduced motion', () => {
+  /** The selector lists of the rules inside each reduced-motion block. */
+  function reducedSelectors(css: string): Set<string> {
+    const out = new Set<string>()
+    for (const block of css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{/g)) {
+      let depth = 0
+      let i = (block.index ?? 0) + block[0].length - 1
+      const start = i
+      for (; i < css.length; i += 1) {
+        if (css[i] === '{') depth += 1
+        else if (css[i] === '}') {
+          depth -= 1
+          if (depth === 0) break
+        }
+      }
+      const inner = css.slice(start + 1, i)
+      for (const rule of inner.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+        for (const sel of rule[1].split(',')) out.add(sel.trim())
+      }
+    }
+    return out
+  }
+
+  /** Selectors of top-level rules that set a real animation. */
+  function animatedSelectors(css: string): string[] {
+    const out: string[] = []
+    for (const rule of css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+      const body = rule[2]
+      const animation = /animation\s*:\s*([^;]+)/.exec(body)?.[1]?.trim()
+      if (!animation || animation === 'none') continue
+      for (const sel of rule[1].split(',')) out.push(sel.trim())
+    }
+    return out
+  }
+
+  it('names every animated selector inside a reduced-motion block', () => {
+    const offenders: string[] = []
+    for (const file of styleFiles) {
+      const css = stripComments(read(file))
+      const covered = reducedSelectors(css)
+      for (const sel of animatedSelectors(css)) {
+        if (!covered.has(sel)) offenders.push(`${show(file)}: ${sel}`)
+      }
+    }
+    expect(
+      offenders,
+      'these rules animate and have no `animation: none` in a ' +
+        '`prefers-reduced-motion: reduce` block — add one naming the selector',
+    ).toEqual([])
+  })
+
+  it('gives the auto-expanding textarea a height transition', () => {
+    // AGENTS.md: "For text inputs that auto-expand, use a smooth height
+    // transition." InputBar writes textarea.style.height on every input, so
+    // without this the box jumps a line at a time.
+    const layout = stripComments(read(join(__dirname, 'layout.css')))
+    const rule = /#input-row textarea\s*\{([^}]*)\}/.exec(layout)?.[1] ?? ''
+    expect(rule, 'no #input-row textarea rule in layout.css').not.toBe('')
+    expect(rule).toMatch(/transition:\s*height\b/)
+  })
+})

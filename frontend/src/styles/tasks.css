@@ -375,3 +375,11 @@
   display: flex;
   gap: 0.5rem;
 }
+
+/* Motion is decoration here; a pulsing dot communicates "running", which the
+   static state already says. */
+@media (prefers-reduced-motion: reduce) {
+  .task-running-dot {
+    animation: none;
+  }
+}

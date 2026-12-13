@@ -795,3 +795,11 @@
   align-items: center;
   gap: 4px;
 }
+
+/* Motion is decoration here; a pulsing dot communicates "running", which the
+   static state already says. */
+@media (prefers-reduced-motion: reduce) {
+  .conflict-pulse {
+    animation: none;
+  }
+}

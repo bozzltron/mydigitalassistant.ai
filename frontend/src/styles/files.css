@@ -739,3 +739,11 @@
     border: none;
   }
 }
+
+/* Motion is decoration here; a pulsing dot communicates "running", which the
+   static state already says. */
+@media (prefers-reduced-motion: reduce) {
+  .files-page .toast {
+    animation: none;
+  }
+}

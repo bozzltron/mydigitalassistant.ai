@@ -124,6 +124,8 @@
   min-height: 48px;
   max-height: 140px;
   line-height: 1.6;
+  /* The box grows with its content; without this it jumps a line at a time. */
+  transition: height 0.2s ease;
 }
 
 #input-row textarea:focus {

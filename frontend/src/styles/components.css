@@ -606,3 +606,16 @@ select {
 .file-input-hidden {
   display: none;
 }
+
+/* The modal/toast entrances are decoration; the voice dot's pulse is a status
+   cue the static colour already carries. None of it is information the user
+   loses when motion is reduced. */
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay,
+  .modal,
+  .modal.closing,
+  .toast,
+  .voice-status-bar .voice-dot {
+    animation: none;
+  }
+}
