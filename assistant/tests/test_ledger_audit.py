@@ -234,3 +234,30 @@ def test_an_amendment_that_rules_on_nothing_fails(env):
     problems, _ = run(build(row() + AMEND_HEADER + amendment(ruling="looks fine to me")))
     assert any("neither `sev:` nor `disposition:`" in p for p in problems), problems
 
+
+
+def test_a_fix_by_removal_closes_without_editing_the_row(env):
+    """B-38: the remedy can be a deletion, and the row must be able to say so.
+
+    si04's `v-04` was a false statement living only in a transient park note whose
+    remedy was to delete the note. `fix` required a path that exists, so the row
+    could only be closed by editing its `closed` cell — which the append-only rule
+    forbids, and the verifier had to disclose the edit in three places.
+    """
+    build, run = env
+    problems, rows = run(build(row(disposition="fix removed `notes/parked.md`")))
+    assert (problems, rows) == ([], 1), problems
+
+
+def test_a_removal_claim_is_checked_rather_than_trusted(env):
+    """The new form must not become a way to cite anything."""
+    build, run = env
+    problems, _ = run(build(row(disposition="fix removed `README.md`")))
+    assert any("still present in the tree" in p for p in problems), problems
+
+
+def test_a_missing_path_without_the_removed_marker_still_fails(env):
+    """The old rule is intact: an unmarked absent citation is a typo, not a remedy."""
+    build, run = env
+    problems, _ = run(build(row(disposition="fix `notes/parked.md`")))
+    assert any("none of those exist" in p for p in problems), problems

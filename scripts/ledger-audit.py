@@ -29,6 +29,13 @@ Usage:
 
 Exit: 0 clean · 1 problems · 2 nothing to audit.
 
+**A remedy may be a deletion.** A ``fix`` disposition normally cites a path that exists.
+When the fix *is* removing the offending artifact, write ``fix removed `path```: the audit
+checks that the path is genuinely absent, so the form records a deletion instead of
+becoming a way to cite anything. Before it existed, a row whose only defect lived in a
+transient note could only be closed by editing its ``closed`` cell — which the append-only
+rule forbids, so the writer had to edit and then disclose the edit (B-38).
+
 **Amendments — the resolution path.** A ledger row may not be edited (append-only), and two
 rules meant such a row could never be resolved: the verifier opens its ``v-`` rows *after*
 the only disposition pass, and ``L4`` forbids the writer changing a severity. On 2026-10-31
@@ -236,12 +243,35 @@ def audit(
                 )
             if word == "fix":
                 cites = re.findall(r"`([^`]+)`", disposition + " " + falsifier)
-                real = [c for c in cites if (root / c.split(":")[0]).exists()]
+                # A remedy can be a deletion. `removed `path`` says so explicitly,
+                # and the audit checks the claim rather than trusting it: the path
+                # must be absent. Without this form the only way to record a fix
+                # by removal was to edit the row's `closed` cell — which collided
+                # with the append-only rule (B-38: si04's v-04 was a false
+                # statement living only in a transient park note whose remedy was
+                # to delete it, and the verifier had to disclose an edit).
+                removed = {
+                    c
+                    for c in cites
+                    if re.search(rf"\bremoved\s+`{re.escape(c)}`", disposition, re.IGNORECASE)
+                }
+                present = [c for c in cites if (root / c.split(":")[0]).exists()]
+                unknown = [c for c in cites if c not in removed and c not in present]
+                still_present = [c for c in removed if (root / c.split(":")[0]).exists()]
                 if not cites:
-                    problems.append(f"{tag}: `fix` cites nothing (want a commit, test or file)")
-                elif not real:
                     problems.append(
-                        f"{tag}: `fix` cites {cites} — none of those exist in the tree"
+                        f"{tag}: `fix` cites nothing (want a commit, test, file, or "
+                        "`removed `path``)"
+                    )
+                elif unknown:
+                    problems.append(
+                        f"{tag}: `fix` cites {unknown} — none of those exist in the tree. "
+                        "If the remedy was deletion, write `removed `path`` so the audit "
+                        "can check it is gone"
+                    )
+                elif still_present:
+                    problems.append(
+                        f"{tag}: `fix` says removed {still_present} — still present in the tree"
                     )
             elif word == "defer":
                 ids = re.findall(r"B-\d+", disposition) or re.findall(r"B-\d+", falsifier)
