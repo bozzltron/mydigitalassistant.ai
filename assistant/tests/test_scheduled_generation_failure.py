@@ -727,3 +727,68 @@ async def test_a_finalize_with_an_empty_answer_fails_the_task(store):
 
     alerts = await store.get_alerts(user.id)
     assert len([a for a in alerts if a.type == "task_failure"]) == 1
+
+
+# 3. A failed run leaves no answer in memory ----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scheduled_run_files_no_assistant_episode(
+    store, stub_llm, monkeypatch
+):
+    """B-29 — the run was recorded honestly but its *memory content* still lied.
+
+    The session `scheduled-<task>-<date>` is what a later question ("what did my
+    briefing find?") retrieves, and it held the live-chat failure sentence,
+    embedded and indexed like a real report. The decision: a scheduled session
+    records what the task produced, so a failed run leaves no assistant episode
+    there at all. A live turn keeps its episode (pinned by the test above), since
+    the user was present and saw that sentence.
+    """
+    user = await store.create_user("alice")
+    frame_id = await _scheduled_task(store, user.id)
+    orchestrator = _orchestrator(store, stub_llm)
+    monkeypatch.setattr(streaming, "stream_tool_loop", _generation_times_out)
+
+    await execute_and_record_task(
+        store, orchestrator, frame_id, TASK_NAME, TASK_PROMPT, user.id
+    )
+
+    # Find the session the run used, then read what the assistant left there.
+    episodes = await store.get_episodes_for_user(user.id, limit=50)
+    scheduled = [e for e in episodes if e.session_id.startswith("scheduled-")]
+    assert scheduled, "the run left no episodes at all — the replay did not run"
+
+    assistant_turns = [e for e in scheduled if e.role == "assistant"]
+    assert assistant_turns == [], (
+        "a failed run filed an assistant reply; retrieval can serve it as the report: "
+        f"{[e.content[:60] for e in assistant_turns]}"
+    )
+    # The user turn is still there: the run happened, and its record says so.
+    assert any(e.role == "user" for e in scheduled), "the run's own turn was lost"
+
+
+@pytest.mark.asyncio
+async def test_a_live_turn_that_failed_still_keeps_what_the_user_saw(
+    store, stub_llm, monkeypatch
+):
+    """The other side of the decision, pinned so the fix cannot drift into it."""
+    user = await store.create_user("alice")
+    orchestrator = _orchestrator(store, stub_llm)
+    monkeypatch.setattr(streaming, "stream_tool_loop", _generation_times_out)
+
+    events = await _collect(
+        orchestrator.chat_stream(
+            ChatRequest(
+                user_id=str(user.id),
+                message="summarise the news for me",
+                session_id="live-session-1",
+            )
+        )
+    )
+    assert any(e.get("type") == "finalize" for e in events)
+
+    episodes = await store.get_episodes_for_session("live-session-1")
+    assistant_turns = [e for e in episodes if e.role == "assistant"]
+    assert assistant_turns, "a live turn lost its record of what the user was shown"
+    assert _GENERATION_FAILURE_MESSAGE in assistant_turns[-1].content

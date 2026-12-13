@@ -2354,8 +2354,21 @@ class Orchestrator:
         if not (final_answer or "").strip():
             generation_failed = True
 
-        # Persist assistant episode to database
-        if final_answer and session_id:
+        # Persist assistant episode to database.
+        #
+        # A failed generation is not an answer and must not be remembered as one
+        # (B-29). The scheduled path is the one that lies: a run's session is the
+        # record of what the task produced, so filing the failure sentence there
+        # let "what did my briefing find?" retrieve the apology as the briefing,
+        # embedded and indexed like a real report.
+        #
+        # A live turn keeps its episode on purpose. The user was present and was
+        # shown that sentence, so the transcript is the faithful record of the
+        # conversation — deleting it would leave their question with no reply on
+        # reload. The distinction is what the memory is *for*: a scheduled
+        # session records output, a live session records what was said.
+        scheduled_run = bool(request.user_turn_override)
+        if final_answer and session_id and not (generation_failed and scheduled_run):
             try:
                 await self._log_episode(
                     request.user_id,
