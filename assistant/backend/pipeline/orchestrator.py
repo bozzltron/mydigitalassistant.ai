@@ -418,6 +418,21 @@ class Routing:
 
 
 @dataclass
+class Learning:
+    """Stage 5-6's result: what the turn plans to do, and what it just learned.
+
+    The two members run as concurrent tasks and are awaited in one gather, so the
+    pair costs its slowest member. Their timings travel separately for the same
+    reason the routing group's do.
+    """
+
+    plan: object
+    plan_time: float
+    extraction_summary: dict
+    extraction_time: float
+
+
+@dataclass
 class TurnTimings:
     """Per-member phase costs. Each is None when its phase did not run."""
 
@@ -1662,39 +1677,14 @@ class Orchestrator:
             yield serialize_event(_meta_event_from_response(session_id, response))
             return
 
-        # 5. Reason: decide action based on memory sufficiency
-        # 6. Extract user-stated facts BEFORE generation (parallel with reasoner)
-        # Timed individually for the same reason as the routing group: the two run
-        # concurrently, so the pair's wall time is the max of the members.
-        plan_task = asyncio.create_task(
-            _timed(
-                asyncio.to_thread(
-                    classify_intent,
-                    query=request.message,
-                    task_type=task_type.value,
-                    memory=memory_context,
-                )
-            )
+        # 5-6. Reason about sufficiency and extract facts, in parallel.
+        learning = await self._plan_and_extract(
+            request, task_type, memory_context, user_episode, progress
         )
-        # Report learning stage before parallel extraction
-        await self._report(progress, "learning", "learning from our conversation")
-        extraction_task = asyncio.create_task(
-            _timed(
-                store_turn_memory(
-                    user_message=request.message,
-                    assistant_response="",
-                    store=self.store,
-                    llm_client=self.llm_client,
-                    source_episode_id=user_episode.id,
-                )
-            )
-        )
-
-        (plan, plan_time), (extraction_summary, extraction_time) = await asyncio.gather(
-            plan_task, extraction_task
-        )
-
-        logger.debug("Reasoner: %.3fs, Extraction: %.3fs (parallel)", plan_time, extraction_time)
+        plan = learning.plan
+        plan_time = learning.plan_time
+        extraction_summary = learning.extraction_summary
+        extraction_time = learning.extraction_time
 
         # The streaming path runs search after this point, so pre-generation
         # latency is only final once search is done. `stream_search_s` and
@@ -2543,6 +2533,63 @@ class Orchestrator:
             action_kind=action_kind,
             action_time=action_time,
             expects_action=expects_action,
+        )
+
+    async def _plan_and_extract(
+        self,
+        request: ChatRequest,
+        task_type: "TaskType",
+        memory_context: object,
+        user_episode: object,
+        progress: "Callable[[str, str], Awaitable[None]] | None",
+    ) -> Learning:
+        """Stage 5-6: decide what the turn needs, and learn from it, concurrently.
+
+        Moved verbatim out of `_run_turn`. Both members are created as tasks before
+        either is awaited, so the pair costs its slowest member: `classify_intent`
+        is synchronous CPU work and goes through `asyncio.to_thread`, extraction is
+        already async. Extraction runs before generation on purpose — facts stated
+        in this turn are injected into the prompt the model is about to receive.
+        """
+        # 5. Reason: decide action based on memory sufficiency
+        # 6. Extract user-stated facts BEFORE generation (parallel with reasoner)
+        # Timed individually for the same reason as the routing group: the two run
+        # concurrently, so the pair's wall time is the max of the members.
+        plan_task = asyncio.create_task(
+            _timed(
+                asyncio.to_thread(
+                    classify_intent,
+                    query=request.message,
+                    task_type=task_type.value,
+                    memory=memory_context,
+                )
+            )
+        )
+        # Report learning stage before parallel extraction
+        await self._report(progress, "learning", "learning from our conversation")
+        extraction_task = asyncio.create_task(
+            _timed(
+                store_turn_memory(
+                    user_message=request.message,
+                    assistant_response="",
+                    store=self.store,
+                    llm_client=self.llm_client,
+                    source_episode_id=user_episode.id,
+                )
+            )
+        )
+
+        (plan, plan_time), (extraction_summary, extraction_time) = await asyncio.gather(
+            plan_task, extraction_task
+        )
+
+        logger.debug("Reasoner: %.3fs, Extraction: %.3fs (parallel)", plan_time, extraction_time)
+
+        return Learning(
+            plan=plan,
+            plan_time=plan_time,
+            extraction_summary=extraction_summary,
+            extraction_time=extraction_time,
         )
 
     async def _finalise(
