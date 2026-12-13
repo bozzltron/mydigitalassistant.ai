@@ -433,6 +433,20 @@ class Learning:
 
 
 @dataclass
+class TurnKind:
+    """Which kind of turn this is, once the plan has been settled.
+
+    `is_correction` is a decision, not an action: the correction branch yields
+    events and returns, so the loop keeps that exit where `yield` is legal and the
+    stage only says which kind it is. The supplied-content rule is applied inside
+    the stage (it only ever suppressed a search); the prompt stage re-derives it
+    from the extraction summary, so there is nothing to carry.
+    """
+
+    is_correction: bool
+
+
+@dataclass
 class TurnTimings:
     """Per-member phase costs. Each is None when its phase did not run."""
 
@@ -1692,58 +1706,22 @@ class Orchestrator:
         stream_search_s = 0.0
         ttft_s: float | None = None
 
-        # 5a. Storage statements must not trigger external search. A scheduled
-        # task is exempt: it is a standing instruction to CHECK FOR NEW
-        # information, so its search is forced and the veto must not suppress it.
-        if request.force_search:
-            plan.search_needed = True
-        elif (
-            plan.search_needed
-            and task_type != TaskType.SEARCH
-            and not skip_route
-            and classification is not None
-            and classification.wants_search is False
-        ):
-            logger.info("Search vetoed by router for storage-style turn")
-            plan.action = Action.ANSWER
-            plan.search_needed = False
-        elif (
-            not plan.search_needed
-            and task_type != TaskType.SEARCH
-            and not skip_route
-            and classification is not None
-            and classification.wants_search is True
-        ):
-            # The router's positive judgment overrides the reasoner's heuristic,
-            # which is coarse in two ways: `_is_non_info_seeking` declines short
-            # recommendation/research questions ("are standing desks worth it?"),
-            # and `assess_memory_sufficiency` counts *relevant* memory as
-            # sufficient whether or not it is current. The second is how a
-            # period-scoped question ("NASA's image of the day") was answered from
-            # yesterday's episode without a search.
-            #
-            # The sufficiency condition was removed rather than relaxed: measured
-            # in `experiments/temporal_search_gate/`, it suppressed 10/10
-            # period-scoped questions when memory was relevant, and letting the
-            # router through raised that to 9/10 with no rise on stable questions
-            # (0/10). The veto above is unchanged — a storage-style turn still
-            # never searches — so the model's judgement is the only gate.
-            logger.info("Search forced by router (model judged current info needed)")
-            plan.action = Action.SEARCH
-            plan.search_needed = True
-
-        # 5a-bis. A turn transforming user-supplied content answers from that
-        # content; search must not become the subject (see chat() for the full
-        # note, and Plan A for the failure this prevents).
-        supplied_content = extraction_summary.get("user_content")
-        if plan.search_needed and supplied_content:
-            logger.info(
-                "Search de-prioritised: turn transforms user-supplied content "
-                "(frame=%s, %s items)",
-                supplied_content.get("frame_name"),
-                supplied_content.get("item_count"),
+        # 5a-5b. Settle what the turn needs (search, or the user's own content) and
+        # which kind it is. The correction branch's exit stays here, where `yield`
+        # is legal.
+        kind = self._resolve_turn_kind(
+            request, plan, task_type, classification, skip_route, extraction_summary
+        )
+        if kind.is_correction:
+            # Same handler as chat() -- previously this re-entered chat(), which
+            # double-logged the user episode and re-ran routing/extraction.
+            response = await self._run_correction(
+                request, session_id, user_episode.id, memory_context, progress
             )
-            plan.search_needed = False
+            # meta is required here too (parity gap G2), as in the scheduled branch.
+            yield _finalize_event(response.response)
+            yield serialize_event(_meta_event_from_response(session_id, response))
+            return
 
         # 5b. Handle correction intent
         if plan.action == Action.CORRECT:
@@ -2591,6 +2569,77 @@ class Orchestrator:
             extraction_summary=extraction_summary,
             extraction_time=extraction_time,
         )
+
+    def _resolve_turn_kind(
+        self,
+        request: ChatRequest,
+        plan: object,
+        task_type: "TaskType",
+        classification: object | None,
+        skip_route: bool,
+        extraction_summary: dict,
+    ) -> TurnKind:
+        """Stage 5a-5b: settle the plan, then name the kind of turn.
+
+        Moved verbatim out of `_run_turn`, which is why `plan` is mutated in place:
+        the search vetoes and the supplied-content rule decide whether this turn
+        searches, and the caller keeps using the same plan object afterwards.
+        """
+        # 5a. Storage statements must not trigger external search. A scheduled
+        # task is exempt: it is a standing instruction to CHECK FOR NEW
+        # information, so its search is forced and the veto must not suppress it.
+        if request.force_search:
+            plan.search_needed = True
+        elif (
+            plan.search_needed
+            and task_type != TaskType.SEARCH
+            and not skip_route
+            and classification is not None
+            and classification.wants_search is False
+        ):
+            logger.info("Search vetoed by router for storage-style turn")
+            plan.action = Action.ANSWER
+            plan.search_needed = False
+        elif (
+            not plan.search_needed
+            and task_type != TaskType.SEARCH
+            and not skip_route
+            and classification is not None
+            and classification.wants_search is True
+        ):
+            # The router's positive judgment overrides the reasoner's heuristic,
+            # which is coarse in two ways: `_is_non_info_seeking` declines short
+            # recommendation/research questions ("are standing desks worth it?"),
+            # and `assess_memory_sufficiency` counts *relevant* memory as
+            # sufficient whether or not it is current. The second is how a
+            # period-scoped question ("NASA's image of the day") was answered from
+            # yesterday's episode without a search.
+            #
+            # The sufficiency condition was removed rather than relaxed: measured
+            # in `experiments/temporal_search_gate/`, it suppressed 10/10
+            # period-scoped questions when memory was relevant, and letting the
+            # router through raised that to 9/10 with no rise on stable questions
+            # (0/10). The veto above is unchanged — a storage-style turn still
+            # never searches — so the model's judgement is the only gate.
+            logger.info("Search forced by router (model judged current info needed)")
+            plan.action = Action.SEARCH
+            plan.search_needed = True
+
+        # 5a-bis. A turn transforming user-supplied content answers from that
+        # content; search must not become the subject (see chat() for the full
+        # note, and Plan A for the failure this prevents).
+        supplied_content = extraction_summary.get("user_content")
+        if plan.search_needed and supplied_content:
+            logger.info(
+                "Search de-prioritised: turn transforms user-supplied content "
+                "(frame=%s, %s items)",
+                supplied_content.get("frame_name"),
+                supplied_content.get("item_count"),
+            )
+            plan.search_needed = False
+
+
+        return TurnKind(is_correction=plan.action == Action.CORRECT)
 
     async def _finalise(
         self,
