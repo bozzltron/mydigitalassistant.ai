@@ -123,3 +123,30 @@ describe('message entrance', () => {
     expect(list, 'MessageList no longer passes the arrival flag').toMatch(/arriving=\{arriving\}/)
   })
 })
+
+// B-11: the marker is a one-shot decision, so the flag has to be snapshotted
+// outside the JSX. A reactive class expression would re-apply on every streaming
+// delta and replay the slide — and no rendered test catches it, because the class
+// string does not change value: `MessageList.test.tsx` and this file both stayed
+// green with the prop inlined. So the guarantee is pinned where it lives, in the
+// shape of the component: the prop may be read exactly once, in the snapshot.
+const MESSAGE_SRC = readFileSync(
+  join(__dirname, '..', 'components', 'chat', 'Message.tsx'),
+  'utf8',
+)
+
+describe('the arrival marker is decided once', () => {
+  it('reads props.arriving exactly once, into a snapshot', () => {
+    const reads = MESSAGE_SRC.match(/props\.arriving/g) ?? []
+    expect(
+      reads,
+      'props.arriving is read more than once — it belongs in one snapshot, not in the ' +
+        'class expression, or the marker re-applies on every update',
+    ).toHaveLength(1)
+    expect(MESSAGE_SRC).toMatch(/const arriving = props\.arriving === true/)
+  })
+
+  it('builds the class from the snapshot, not from the prop', () => {
+    expect(MESSAGE_SRC).toMatch(/arriving \? ' msg-arriving' : ''/)
+  })
+})
