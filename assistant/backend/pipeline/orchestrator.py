@@ -802,6 +802,7 @@ class Orchestrator:
         episode_ms: float | None = None,
         routing_ms: float | None = None,
         recall_ms: float | None = None,
+        action_ms: float | None = None,
         plan_ms: float | None = None,
         extraction_ms: float | None = None,
         search_ms: float | None = None,
@@ -815,11 +816,18 @@ class Orchestrator:
         turn makes it possible to ask "what is slow" instead of guessing.
 
         Each phase is logged as its own duration. The phases run in two
-        concurrent groups -- routing‖recall, then plan‖extraction -- so a group's
-        wall time is the `max` of its members and is not logged again under the
-        other member's name. A phase that did not run is omitted (`None`) rather
-        than reported as a number: `routing_ms` is absent on a `skip_route` turn,
-        where the router is never called.
+        concurrent groups -- routing‖recall‖action, then plan‖extraction -- so a
+        group's wall time is the `max` of its members and is not logged again
+        under the other member's name. A phase that did not run is omitted
+        (`None`) rather than reported as a number: `routing_ms` is absent on a
+        `skip_route` turn, where the router is never called.
+
+        `action_ms` is the action judgement (`decision.needs_action`), the third
+        member of the routing group. It had no field for a long time, so the claim
+        that it adds no serial latency had no number behind it: a decision model
+        that grew slower than both other members was invisible, and the group's
+        wall time could only be derived as `max(routing, recall)` while the member
+        that might have set it went unmeasured.
 
         `ttft_ms` is the one that reflects what a user perceives: on the streaming
         path the first token lands long before the turn ends, so total turn time
@@ -834,6 +842,7 @@ class Orchestrator:
             ("episode_ms", episode_ms),
             ("routing_ms", routing_ms),
             ("recall_ms", recall_ms),
+            ("action_ms", action_ms),
             ("plan_ms", plan_ms),
             ("extraction_ms", extraction_ms),
             ("correction_ms", correction_ms),
@@ -1563,6 +1572,7 @@ class Orchestrator:
         # time under every member's name -- and in the skip_route branch there is
         # no router at all to report for.
         routing_time: float | None = None
+        action_time: float | None = None
 
         # Does the request need an action, and of which kind? A local decision model
         # judges it (decision.needs_action) — the model-first half of the fix for a turn
@@ -1588,14 +1598,14 @@ class Orchestrator:
                     session_id=session_id,
                 )
             )
-            action_kind = await needs_action(request.message)
+            action_kind, action_time = await _timed(needs_action(request.message))
             expects_action = action_kind is not None
         else:
             # Run routing, retrieval and the action judgement concurrently
             (
                 (classification, routing_time),
                 (memory_context, recall_time),
-                action_judgement,
+                (action_judgement, action_time),
             ) = await asyncio.gather(
                 _timed(route(request.message, self.llm_client)),
                 _timed(
@@ -1605,7 +1615,7 @@ class Orchestrator:
                         session_id=session_id,
                     )
                 ),
-                needs_action(request.message),
+                _timed(needs_action(request.message)),
             )
             action_kind = action_judgement
             expects_action = action_kind is not None
@@ -2409,6 +2419,7 @@ class Orchestrator:
             episode_ms=episode_log_time,
             routing_ms=routing_time,
             recall_ms=recall_time,
+            action_ms=action_time,
             plan_ms=plan_time,
             extraction_ms=extraction_time,
             search_ms=stream_search_s,

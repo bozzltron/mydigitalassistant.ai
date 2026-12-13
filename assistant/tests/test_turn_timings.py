@@ -528,3 +528,88 @@ class TestTheRoutingGroupIsActuallyConcurrent:
                 assert a_start < b_end and b_start < a_end, (
                     f"{first} and {second} did not overlap: {marks[first]} / {marks[second]}"
                 )
+
+
+class TestTheActionJudgementIsMeasured:
+    """B-32: the routing group's third member had no field of its own.
+
+    It runs in the same `gather` as routing and recall, so it adds no serial
+    latency -- but there was no number behind that, so a decision model that grew
+    slower than both was invisible and the group's wall time was only derivable as
+    `max(routing, recall)`.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_slow_action_judgement_appears_in_the_timings(
+        self, store, stub_llm, stub_search, monkeypatch, caplog
+    ):
+        from assistant.backend.memory.retrieval import MemoryContext, Retriever
+        from assistant.backend.pipeline import decision
+        from assistant.backend.pipeline import orchestrator as orch_module
+        from assistant.backend.pipeline.orchestrator import ChatRequest, OrchestratorDeps
+        from assistant.backend.pipeline.reasoner import Action, MemorySufficiency, Plan
+        from assistant.backend.pipeline.task_router import TaskType
+
+        caplog.set_level(logging.INFO, logger="assistant.backend.pipeline.orchestrator")
+
+        orch = Orchestrator(
+            deps=OrchestratorDeps(
+                store=store,
+                retriever=Retriever(store=store, llm_client=stub_llm),
+                llm_client=stub_llm,
+                search_tool=stub_search,
+            )
+        )
+
+        async def quick_retrieve(**kwargs):
+            await asyncio.sleep(0.01)
+            return MemoryContext(
+                query=kwargs.get("query", ""),
+                retrieved_frames=[],
+                recent_episodes=[],
+                formatted="",
+            )
+
+        async def quick_route(*args, **kwargs):
+            await asyncio.sleep(0.01)
+            return SimpleNamespace(task_type=TaskType.FUNCTIONAL, wants_search=False)
+
+        async def slow_action(text):
+            # Slower than both timed members: the case that was invisible.
+            await asyncio.sleep(0.20)
+            return None
+
+        monkeypatch.setattr(orch.retriever, "retrieve", quick_retrieve)
+        monkeypatch.setattr(orch_module, "route", quick_route)
+        monkeypatch.setattr(decision, "needs_action", slow_action)
+        monkeypatch.setattr(
+            orch_module,
+            "classify_intent",
+            lambda **kwargs: Plan(action=Action.ANSWER, sufficiency=MemorySufficiency.HIGH),
+        )
+
+        async def instant_extraction(**kwargs):
+            return {}
+
+        monkeypatch.setattr(orch_module, "store_turn_memory", instant_extraction)
+
+        user = await store.create_user("action_timing_user")
+        async for _ in orch.chat_stream(
+            ChatRequest(user_id=user.id, message="hello", session_id="action-timing")
+        ):
+            pass
+
+        fields = _timing_fields(caplog.text, "turn_timings")
+        assert "action_ms" in fields, (
+            "the routing group's third member is still unmeasured: "
+            f"{sorted(fields)}"
+        )
+        assert fields["action_ms"] >= 150, f"the 200ms judgement was not measured: {fields}"
+        assert fields["action_ms"] > fields.get("routing_ms", 0), (
+            "a judgement slower than routing must be visible as the slower member"
+        )
+        assert fields["action_ms"] > fields.get("recall_ms", 0)
+        # The existing eight are untouched: this added a field, it did not rename one.
+        for name in ("episode_ms", "routing_ms", "recall_ms", "plan_ms",
+                     "extraction_ms", "ttft_ms"):
+            assert name in fields, f"{name} disappeared from turn_timings"
