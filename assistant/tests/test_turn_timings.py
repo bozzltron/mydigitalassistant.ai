@@ -418,3 +418,113 @@ class TestEachPhaseReportsItsOwnCost:
         assert "routing_ms" not in pregen, (
             f"turn_pregen still reports retrieval as routing on skip_route: {caplog.text}"
         )
+
+
+class TestTheRoutingGroupIsActuallyConcurrent:
+    """B-35: the timings describe a parallel group, and nothing pinned that.
+
+    Every existing assertion passes on a *serialised* group: routing 10 ms against
+    retrieval 300 ms still differ when run one after the other, so the numbers
+    would look like two correctly-measured phases while every turn got slower by
+    the sum of the group. The invariant was carried by code structure and by live
+    numbers, not by a test.
+
+    This asserts the shape, not the durations: the members' execution intervals
+    must overlap, and the group's wall time must be shorter than the sum of their
+    sleeps. Ratios are not used, so a slow machine cannot make it pass or fail.
+    """
+
+    SLEEP_S = 0.20
+
+    @pytest.mark.asyncio
+    async def test_the_members_overlap_and_the_group_beats_their_sum(
+        self, store, stub_llm, stub_search, monkeypatch
+    ):
+        from assistant.backend.memory.retrieval import MemoryContext, Retriever
+        from assistant.backend.pipeline import decision
+        from assistant.backend.pipeline import orchestrator as orch_module
+        from assistant.backend.pipeline.orchestrator import ChatRequest, OrchestratorDeps
+        from assistant.backend.pipeline.reasoner import Action, MemorySufficiency, Plan
+        from assistant.backend.pipeline.task_router import TaskType
+
+        orch = Orchestrator(
+            deps=OrchestratorDeps(
+                store=store,
+                retriever=Retriever(store=store, llm_client=stub_llm),
+                llm_client=stub_llm,
+                search_tool=stub_search,
+            )
+        )
+        marks: dict[str, tuple[float, float]] = {}
+
+        def record(name: str):
+            marks[name] = (time.monotonic(), None)  # end filled by the caller
+            return marks[name][0]
+
+        async def sleep_retrieve(**kwargs):
+            start = record("recall")
+            await asyncio.sleep(self.SLEEP_S)
+            marks["recall"] = (start, time.monotonic())
+            return MemoryContext(
+                query=kwargs.get("query", ""),
+                retrieved_frames=[],
+                recent_episodes=[],
+                formatted="",
+            )
+
+        async def sleep_route(*args, **kwargs):
+            start = record("routing")
+            await asyncio.sleep(self.SLEEP_S)
+            marks["routing"] = (start, time.monotonic())
+            return SimpleNamespace(task_type=TaskType.FUNCTIONAL, wants_search=False)
+
+        async def sleep_action(*args, **kwargs):
+            start = record("action")
+            await asyncio.sleep(self.SLEEP_S)
+            marks["action"] = (start, time.monotonic())
+            return None
+
+        monkeypatch.setattr(orch.retriever, "retrieve", sleep_retrieve)
+        monkeypatch.setattr(orch_module, "route", sleep_route)
+        monkeypatch.setattr(decision, "needs_action", sleep_action)
+        monkeypatch.setattr(
+            orch_module,
+            "classify_intent",
+            lambda **kwargs: Plan(action=Action.ANSWER, sufficiency=MemorySufficiency.HIGH),
+        )
+
+        async def instant_extraction(**kwargs):
+            return {}
+
+        monkeypatch.setattr(orch_module, "store_turn_memory", instant_extraction)
+
+        user = await store.create_user("concurrency_user")
+        async for _ in orch.chat_stream(
+            ChatRequest(user_id=user.id, message="hello", session_id="conc")
+        ):
+            pass
+
+        assert set(marks) == {"routing", "recall", "action"}, (
+            f"a group member never ran: {sorted(marks)}"
+        )
+        for name, (start, end) in marks.items():
+            assert end is not None, f"{name} recorded no end"
+            assert end - start >= self.SLEEP_S * 0.9, f"{name} did not actually wait"
+
+        wall = max(end for _, end in marks.values()) - min(
+            start for start, _ in marks.values()
+        )
+        serial = self.SLEEP_S * len(marks)
+        assert wall < serial * 0.6, (
+            f"the group took {wall:.3f}s for members that sleep {serial:.3f}s in "
+            "total: they ran one after another, not concurrently"
+        )
+
+        # Overlap, stated directly: serial execution has disjoint intervals.
+        names = sorted(marks)
+        for i, first in enumerate(names):
+            for second in names[i + 1 :]:
+                (a_start, a_end), (b_start, b_end) = marks[first], marks[second]
+                assert a_start < b_end and b_start < a_end, (
+                    f"{first} and {second} did not overlap: {marks[first]} / {marks[second]}"
+                )
