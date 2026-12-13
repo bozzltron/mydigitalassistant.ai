@@ -196,6 +196,19 @@ closed: `after recall → 'blue drawer'`, unchanged by the question.
 - **Twelve tasks, my phrasings, one model, three repeats** — the same limits as the
   baseline run, unchanged.
 
+## Re-measurement after the `_run_turn` split (slices 0-4)
+
+Run 2026-12-13 on the refactored loop, same harness and bars, fresh probe account:
+**33/33, zero waste on every counter.** The split moved four stages out of the
+988-line body (now 759) and changed nothing the harness can see, which is the
+point — the goldens in `test_turn_characterisation.py` pin the events and rows per
+scenario, and this pins the end-to-end behaviour across 36 turns.
+
+One `recall` answer was flagged by the hedge counter: it asserted the correct
+value (`brass tin`, with the frame and slot) and then added an aside about an
+earlier location. The counter is mention-based, so it cannot tell an aside from a
+hedge; the pre-registered bar is the asserted value, which was right.
+
 ## A scoring bug in this harness (disclosed, not hidden)
 
 The first pass scored `write` 0/3. That was wrong: `read` succeeded 3/3, which is
