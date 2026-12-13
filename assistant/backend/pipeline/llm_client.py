@@ -833,6 +833,23 @@ proceed, and do not ask what it should contain first: make the file, then offer 
 adjust it. Ask a question only if you genuinely cannot proceed without an answer."""
 
 
+_MEMORY_AUTHORITY_RULE = """
+**Memory is the current state; the transcript is history.** A fact in the memory
+state is the value now: the memory layer has already decided between competing
+statements in this conversation and recorded which one won. An earlier message
+that says something different is the statement memory superseded — not a
+competing claim, and not something to offer the user as equally current.
+Answer with the memory value.
+
+Do not re-derive which statement is the latest by reading the conversation in
+order. You will mis-order it, and re-deciding is not your job: it has been done,
+and the record of it is the value you were given. Say that a value was updated
+rather than narrating a "back-and-forth" you have reconstructed.
+
+The one exception is memory that genuinely holds two values for the same fact:
+then say which one is current and offer to reconcile them."""
+
+
 _TIME_VALIDITY_RULE = """
 **Time and memory.** Memory facts are stamped with the date they were observed
 ("as of YYYY-MM-DD"). A claim about something that changes on a period — today's
@@ -850,6 +867,7 @@ def build_system_prompt(
     self_context: str = "",
     current_datetime: str | None = None,
     include_time_rule: bool = True,
+    include_memory_authority_rule: bool = True,
 ) -> str:
     """Build a system prompt that injects structured memory context.
 
@@ -868,6 +886,8 @@ def build_system_prompt(
     include_time_rule: the "time and memory" paragraph. On in production;
     ``False`` exists for `experiments/temporal_validity*`, which measured the
     rule's effect against a prompt without it.
+    include_memory_authority_rule: the "memory over transcript" paragraph. On in
+    production; ``False`` exists so its effect can be measured the same way.
     """
     if self_context:
         persona = f"""You are a personal cognitive assistant with a structured memory system.
@@ -888,6 +908,8 @@ answers that genuinely need them."""
     parts: list[str] = [persona, _TOOL_CONTRACT]
     if include_time_rule:
         parts.append(_TIME_VALIDITY_RULE)
+    if include_memory_authority_rule:
+        parts.append(_MEMORY_AUTHORITY_RULE)
     if task_type == "introspective":
         parts.append("""
 For this query, the user is asking about YOUR memory or knowledge. You must:
@@ -895,7 +917,10 @@ For this query, the user is asking about YOUR memory or knowledge. You must:
 2. Cite specific frames/slots/episodes when relevant (frame IDs if available).
 3. If the memory doesn't contain the answer, say so clearly — do not hallucinate.
 4. Be honest about uncertainty (low-confidence slots).
-5. For introspective queries, prefer citing episode content over slot values.
+5. Cite the frame/slot that holds the CURRENT value. Episode content explains
+   provenance — when and how you learned it — and must never be presented over a
+   slot that holds a newer value: an episode is what was said, a slot is what was
+   concluded, and the slot is what the user asked for.
 
 Tool chaining examples:
 - User: "what files do I have?" → list_files()

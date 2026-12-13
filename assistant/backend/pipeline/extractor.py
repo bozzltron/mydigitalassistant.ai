@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 from assistant.backend.config import settings
+from assistant.backend.memory.store import is_placeholder_value
 
 if TYPE_CHECKING:
     from assistant.backend.memory.store import MemoryStore
@@ -145,6 +146,13 @@ Output a JSON object with this exact schema:
 
 Rules:
 - Only extract facts that are EXPLICITLY stated or strongly implied.
+- A question is not an assertion. "Where is my spare key?" states nothing about
+  where it is, and the assistant's answer is not new information — it came from
+  memory. Emit no slot for a question, and no slot restating what memory already
+  holds.
+- NEVER emit a placeholder as a value ("unknown", "n/a", "not specified",
+  "unclear"). If the turn does not state the value, emit no slot for it: a stored
+  "unknown" replaces the real value it is written over, and the fact is lost.
 - frame_type is one of: entity, concept, event, household.
 - Use snake_case for frame_name (e.g. "fender_stratocaster").
 - frame_name names the THING the fact is about; the attribute goes in `key`.
@@ -281,6 +289,15 @@ Rules:
 - A name correction is about a PERSON'S NAME, and its subject says which person: "my name
   is Boz" is subject "user"; "your name is Carl" or "I'm not Carl, you are" is subject
   "assistant". Use slot_key "full_name" for a name, whichever subject it has.
+- `subject` is the thing the corrected value BELONGS TO, not the person who spoke.
+  A possessive "my" does not make the user the subject.
+  "my spare key is in the green box" corrects the spare key's location: the value
+  describes the key, not the user, so the subject is "topic".
+  "I'm in the green box", "I live in Austin", "my birthday is in May", "my name is
+  Boz" are about the user, and only those are subject "user".
+  Getting this wrong routes the fact onto the user's own frame, where it is read
+  back as something true of the person: the assistant then answers that the user
+  is in the green box when they said their key was.
 
 Output ONLY valid JSON with this schema:
 {"frame_name": "...", "slot_key": "...", "new_value": "...", "subject": "topic"}
@@ -768,6 +785,7 @@ async def apply_extraction(
     slots_applied = 0
     conflicts_created = 0
     skipped_reserved = 0
+    placeholder_dropped = 0
     applied_slots: list[dict] = []
     for slot in extraction.slots:
         if slot.value is None:
@@ -778,6 +796,21 @@ async def apply_extraction(
             degenerate_dropped += 1
             logger.warning(
                 "Dropped extracted slot with blank value (frame=%r key=%r)",
+                slot.frame_name,
+                slot.key,
+            )
+            continue
+        # Nor is a placeholder a fact. Measured 2026-12-13 (B-47): "Where is my
+        # spare key?" -- a question the assistant answered correctly -- was
+        # extracted as `spare_key.location = "unknown"`, and once a same-speaker
+        # correction began winning on recency that placeholder replaced the real
+        # value. A question is not an assertion, and "unknown" is the absence of
+        # one.
+        if is_placeholder_value(slot.value, from_model=True):
+            placeholder_dropped += 1
+            logger.warning(
+                "Dropped extracted slot with placeholder value %r (frame=%r key=%r)",
+                slot.value,
                 slot.frame_name,
                 slot.key,
             )
@@ -862,6 +895,7 @@ async def apply_extraction(
         # Same reasoning for blank names/keys/values: a model emitting degenerate
         # records should be visible in the summary, not look like a quiet turn.
         "degenerate_dropped": degenerate_dropped,
+        "placeholder_dropped": placeholder_dropped,
     }
 
 

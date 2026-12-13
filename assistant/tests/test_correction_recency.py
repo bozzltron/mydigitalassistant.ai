@@ -175,3 +175,33 @@ async def test_the_extractor_is_told_to_name_the_thing_not_the_attribute():
     assert '"object"' in prompt and '"location"' in prompt, (
         "the observed bare-type frames must be named as forbidden"
     )
+
+
+@pytest.mark.asyncio
+async def test_the_correction_prompt_does_not_read_a_possessive_as_the_user():
+    """B-47: "my spare key is in the green box" was filed as the USER's location.
+
+    The live probe wrote it twice: once correctly onto `spare_key.location`, and
+    once onto `user_identity.location` as though the owner had said where they
+    are. Recall then answered "green box". `route_correction` maps subject "user"
+    onto the identity frame, so the subject judgement is the whole decision and
+    it is the model's — the rule has to reach it.
+    """
+    import json
+    from unittest.mock import AsyncMock
+
+    from assistant.backend.pipeline.extractor import extract_correction
+
+    mock_llm = AsyncMock()
+    mock_llm.utility_model = "qwen2.5:3b"
+    mock_llm.chat.return_value.content = json.dumps(
+        {"frame_name": None, "slot_key": None, "new_value": None, "subject": "topic"}
+    )
+
+    await extract_correction("Actually my spare key is in the green box.", mock_llm)
+
+    messages = mock_llm.chat.call_args.args[0]
+    prompt = "\n".join(m.content for m in messages if m.role == "system")
+    assert "BELONGS TO" in prompt
+    assert "possessive" in prompt, "the trap is the word 'my'"
+    assert "my spare key is in the green box" in prompt

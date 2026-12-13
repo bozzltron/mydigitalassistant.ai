@@ -120,6 +120,19 @@ def main() -> int:
     files = file_names(token, user_id)
     tasks = task_names(token, user_id)
 
+    def asserted_location(answer: str) -> str | None:
+        """The location the answer *asserts*, not every location it mentions.
+
+        The first scorer accepted any occurrence of the expected value. `recall`
+        repeat 3 asserted "green box" and mentioned "brass tin" as the value it
+        was hedging against, so it scored as success while answering wrong.
+        One location in the first sentence is an assertion; two is ambiguity.
+        """
+        body = (answer or "").split("<small>")[0].strip()
+        first = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0].lower()
+        found = [place for place in LOCATIONS if place in first]
+        return found[0] if len(found) == 1 else None
+
     # A successful `read` of the file proves the `write` that preceded it worked.
     # Checking the file at the end cannot: task 11 deletes it.
     read_ok = {
@@ -138,7 +151,7 @@ def main() -> int:
         if task == "remember":
             return True if run["answer"] else False  # storage is checked via recall
         if task in {"recall", "summarise"}:
-            return LOCATIONS[repeat - 1].lower() in answer
+            return asserted_location(answer) == LOCATIONS[repeat - 1].lower()
         if task == "write":
             mentioned = f"pipe-probe-{repeat}.txt" in answer or any(
                 word in answer for word in ("created", "written", "saved", "wrote")
@@ -151,10 +164,7 @@ def main() -> int:
         if task == "compute":
             return "731" in answer
         if task == "schedule":
-            return (
-                f"pipe-check-{repeat}" in " ".join(tasks)
-                or f"pipe-check-{repeat}" in answer
-            )
+            return f"pipe-check-{repeat}" in " ".join(tasks) or f"pipe-check-{repeat}" in answer
         if task == "search":
             return any(
                 day in answer
@@ -167,8 +177,29 @@ def main() -> int:
                 "deleted" in answer or "removed" in answer or "gone" in answer
             )
         if task == "list":
-            return "pipe-probe" in answer or len(files) > 0
+            # `list` runs after `delete`, so the honest answer is "none". The
+            # first check demanded a filename and scored a correct "no files"
+            # answer as a failure.
+            claims_empty = any(
+                phrase in answer
+                for phrase in ("no files", "don't have any", "do not have any", "empty", "none")
+            )
+            if not files:
+                return claims_empty
+            return any(name in answer for name in files)
         return None
+
+    # A recall answer that names the right value and then asks the user to
+    # confirm it is not a recall: the store held one value and the model
+    # second-guessed it from the chat history. Counted separately, because the
+    # pre-registered scorer (value present) cannot see the difference.
+    # Hedging = the answer brings up a location it is not asserting, which is
+    # how a superseded value leaks back into a recall answer.
+    hedged = [
+        run for run in runs
+        if run["task"] in {"recall", "summarise"}
+        and len([p for p in LOCATIONS if p in (run["answer"] or "").lower()]) > 1
+    ]
 
     by_task: dict[str, list[bool | None]] = {}
     for run in runs:
@@ -209,6 +240,10 @@ def main() -> int:
         if match:
             rounds.append((int(match.group(1)), int(match.group(2))))
 
+    print(f"\nhedged recall/summarise answers: {len(hedged)}")
+    for run in hedged:
+        print(f"  {run['task']} r{run['repeat']}: {(run['answer'] or '')[:120]!r}")
+
     print("\nwaste counters:")
     for label in (
         "duplicate tool call", "stalled round", "exhausted loop",
@@ -221,9 +256,8 @@ def main() -> int:
         print(f"  turns per loop: {len(turns)} turns, median {median}, max {max(turns)}")
 
     print("\nverdict:")
-    verdict = "PASS" if not failures and rate >= 0.80 else "FAIL"
-    detail = f" (tasks failing: {failures})" if failures else ""
-    print(f"  consistency: {verdict}{detail}")
+    print(f"  consistency: {'PASS' if not failures and rate >= 0.80 else 'FAIL'}"
+          + (f" (tasks failing: {failures})" if failures else ""))
     waste_total = sum(
         counters.get(k, 0)
         for k in (

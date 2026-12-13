@@ -71,6 +71,49 @@ class FileContentInMemoryError(ValueError):
     """
 
 
+def is_placeholder_value(value: object, *, from_model: bool = False) -> bool:
+    """True when a value states the absence of knowledge rather than a fact.
+
+    The store already refuses a blank value. This covers the words that mean
+    blank. Measured 2026-12-13 (B-47): "Where is my spare key?" — a question the
+    assistant answered correctly — was extracted as
+    `spare_key.location = "unknown"`, and once a same-speaker correction began
+    winning on recency that placeholder replaced the real value.
+
+    Two sets, because the two callers are protecting against different things:
+
+    - `from_model=False` (the store) refuses only the "I don't know" words. A
+      model writing "unknown" over a fact is the destructive case, and nothing
+      legitimate stores that. `n/a` is deliberately absent here: `note = "n/a"` is
+      a value someone chose, and `test_blank_values_refused` pins that.
+    - `from_model=True` (extraction) is wider. A model that returns "n/a" or
+      "null" for a field it could not fill is emitting a placeholder, not a fact,
+      because a user's own turn said nothing of the kind.
+
+    "none" is in neither set: it is a real answer ("allergies: none").
+    """
+    words = _MODEL_PLACEHOLDER_VALUES if from_model else _NO_KNOWLEDGE_VALUES
+    text = str(value).strip().lower().strip(" .<>")
+    return text in words
+
+
+# Words that state "I do not know", refused on every write path.
+_NO_KNOWLEDGE_VALUES = frozenset(
+    {
+        "unknown",
+        "undefined",
+        "not specified",
+        "not known",
+        "none specified",
+        "unclear",
+        "tbd",
+    }
+)
+
+# The same, plus the field markers a model writes when it has nothing to fill in.
+_MODEL_PLACEHOLDER_VALUES = _NO_KNOWLEDGE_VALUES | {"n/a", "null", "nil"}
+
+
 def _reject_file_content_slot(key: str) -> None:
     """Refuse a slot key that holds file content, on every write path.
 
@@ -1393,6 +1436,16 @@ class MemoryStore:
             raise ValueError(
                 f"upsert_slot requires a non-blank value (frame_id={frame_id}, "
                 f"key={key!r})"
+            )
+        if is_placeholder_value(value):
+            # A placeholder is not a fact either, for the same reason one step out.
+            # Measured 2026-12-13 (B-47): a question -- "Where is my spare key?" --
+            # was extracted as `spare_key.location = "unknown"`, which replaced the
+            # real answer once corrections began winning on recency. "unknown" is
+            # the absence of a value, and storing it destroys the value it replaces.
+            raise ValueError(
+                f"upsert_slot refused a placeholder value {value!r} "
+                f"(frame_id={frame_id}, key={key!r})"
             )
         async with self._connect() as db:
             existing = await db.execute_fetchall(
