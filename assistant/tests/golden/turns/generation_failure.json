@@ -1,0 +1,42 @@
+{
+  "alerts": [],
+  "episodes": [
+    [
+      "user",
+      "summarise the news for me"
+    ]
+  ],
+  "events": [
+    {
+      "answer": "",
+      "no_answer": true,
+      "reasoning_trace": null,
+      "type": "finalize"
+    },
+    {
+      "answer": "I wasn't able to finish that answer \u2014 my working context filled up before I could respond. Try asking again, or break the request into smaller parts.",
+      "reasoning_trace": null,
+      "type": "finalize"
+    },
+    {
+      "citations": [],
+      "confidence": 0.0,
+      "confidence_basis": "none",
+      "conversation_summary": "",
+      "extraction_summary": {
+        "associations_created": 0,
+        "conflicts_created": 0,
+        "frame_ids": [],
+        "slots": [],
+        "slots_applied": 0
+      },
+      "generation_failed": true,
+      "memory_context": "\n## Recent conversation (this session)\n   [user] summarise the news for me",
+      "search_extraction_summary": {},
+      "search_info": null,
+      "task_type": "functional",
+      "type": "meta"
+    }
+  ],
+  "slots": []
+}

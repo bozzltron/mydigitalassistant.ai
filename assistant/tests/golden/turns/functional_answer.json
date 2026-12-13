@@ -1,0 +1,41 @@
+{
+  "alerts": [],
+  "episodes": [
+    [
+      "user",
+      "what do you know about my guitar?"
+    ],
+    [
+      "assistant",
+      "Your guitar has six strings."
+    ]
+  ],
+  "events": [
+    {
+      "answer": "Your guitar has six strings.",
+      "no_answer": false,
+      "reasoning_trace": null,
+      "type": "finalize"
+    },
+    {
+      "citations": [],
+      "confidence": 0.0,
+      "confidence_basis": "none",
+      "conversation_summary": "",
+      "extraction_summary": {
+        "associations_created": 0,
+        "conflicts_created": 0,
+        "frame_ids": [],
+        "slots": [],
+        "slots_applied": 0
+      },
+      "generation_failed": false,
+      "memory_context": "\n## Recent conversation (this session)\n   [user] what do you know about my guitar?",
+      "search_extraction_summary": {},
+      "search_info": null,
+      "task_type": "introspective",
+      "type": "meta"
+    }
+  ],
+  "slots": []
+}
