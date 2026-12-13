@@ -107,12 +107,16 @@ class FinalizeEvent(ToolLoopEvent):
     a newer one once the turn's content allowance was spent.
 
     ``no_answer`` is the turn's outcome, not its text: True when the model
-    produced no content at all and ``answer`` is the substituted
-    `EMPTY_GENERATION_FALLBACK` sentence. Live chat still shows the sentence (the
-    user is present); a consumer that *records* the turn — the scheduler — must
-    treat it as a failure rather than file the sentence as output. Carried as a
-    flag on purpose: comparing `answer` to the sentence would be a phrasing
-    detector, which AGENTS.md forbids.
+    produced no content at all, so ``answer`` is a substituted sentence rather
+    than the model's words. Live chat still shows that sentence (the user is
+    present); a consumer that *records* the turn — the scheduler — must treat it
+    as a failure rather than file the sentence as output. Carried as a flag on
+    purpose: comparing `answer` to the sentence would be a phrasing detector,
+    which AGENTS.md forbids.
+
+    Two branches substitute a sentence, and both set the flag: a normal answer
+    that came back empty, and an exhausted loop whose wrap-up call also failed
+    or returned nothing (B-30).
     """
 
     def __init__(
@@ -1066,6 +1070,17 @@ async def stream_tool_loop(
             "Tool wrap-up LLM call failed; using graceful fallback",
             exc_info=True,
         )
+    # A wrap-up the model actually wrote is an answer, even though the turn ran
+    # out of rounds. A wrap-up that failed or came back empty leaves only the
+    # scripted sentence below, which is not the model's words — so the turn
+    # produced no answer, and a consumer that *records* the turn must say so.
+    #
+    # Without this the exhaustion branch reported a normal answer (B-30): a
+    # scheduled run exhausted its rounds, its wrap-up call failed too, and the
+    # run was filed "completed successfully" with the shrug as its briefing and
+    # no `task_failure` alert. Two coincident failures are rare, which is exactly
+    # why the outcome has to travel structurally rather than be noticed.
+    model_wrote_wrap_up = answer is not None
     if answer is None:
         answer = (
             "I wasn't able to complete that within my allowed steps. "
@@ -1078,6 +1093,7 @@ async def stream_tool_loop(
         context_window=context_window,
         tool_result_chars=peak_tool_result_chars,
         tool_results_dropped=tool_results_dropped,
+        no_answer=not model_wrote_wrap_up,
     )
     yield serialize_event(event)
 

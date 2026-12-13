@@ -154,3 +154,101 @@ def test_only_server_and_transport_errors_are_retryable():
     assert not _retryable_backend_error(status(404))
     assert _retryable_backend_error(httpx.ConnectError("refused", request=request))
     assert not _retryable_backend_error(ValueError("not a network error"))
+
+
+class _ExhaustsThenFails(StubLLM):
+    """Always asks for a tool; the wrap-up call raises, as it did in the run."""
+
+    def __init__(self, wrap_up):
+        super().__init__([])
+        self.wrap_up = wrap_up
+        self.wrap_up_asked = False
+
+    async def chat(self, messages, **kwargs):
+        self.calls.append({"messages": messages, **kwargs})
+        if kwargs.get("tool_choice") == "none":
+            self.wrap_up_asked = True
+            if isinstance(self.wrap_up, Exception):
+                raise self.wrap_up
+            return self.wrap_up
+        return _tool_call("list_files")
+
+
+def _finalize_payload(frames: list[str]) -> dict:
+    import json
+
+    for frame in reversed(frames):
+        if '"type": "finalize"' in frame:
+            return json.loads(frame[len("data: ") :])
+    raise AssertionError("no finalize event")
+
+
+@pytest.mark.asyncio
+async def test_an_exhausted_loop_whose_wrap_up_fails_has_no_answer(tmp_path, monkeypatch):
+    """B-30: the scripted shrug must not be recorded as a successful answer.
+
+    Measured shape: a run used every round, the wrap-up call failed too, and the
+    run was filed `completed successfully` with the sentence as its briefing and
+    no `task_failure` alert. The fix is the flag, not the wording: only when the
+    wrap-up call itself produced nothing.
+    """
+    from assistant.backend.pipeline import tool_executor
+    from assistant.backend.pipeline.tool_executor import ToolResult
+
+    async def fake_execute(name, args, **kwargs):
+        return ToolResult(success=True, data={"items": ["a.txt"]})
+
+    monkeypatch.setattr(tool_executor, "execute_tool", fake_execute)
+    monkeypatch.setattr(tool_executor, "format_tool_result", lambda result: "a.txt")
+
+    llm = _ExhaustsThenFails(RuntimeError("wrap-up model died"))
+    frames = [
+        frame
+        async for frame in stream_tool_loop(
+            llm,
+            messages=[{"role": "user", "content": "run my briefing"}],
+            tools=[{"type": "function", "function": {"name": "list_files", "parameters": {}}}],
+            model="test-model",
+            user_id="1",
+            session_id="s-exhausted",
+            max_turns=3,
+        )
+    ]
+
+    assert llm.wrap_up_asked, "the wrap-up call is where the second failure happens"
+    payload = _finalize_payload(frames)
+    assert "wasn't able to complete" in payload["answer"], "the user still gets a sentence"
+    assert payload["no_answer"] is True, (
+        "a failed wrap-up leaves no answer; a consumer that records the turn must know"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_exhausted_loop_whose_wrap_up_answers_is_an_answer(tmp_path, monkeypatch):
+    """The flag must not fire on the branch working as designed."""
+    from assistant.backend.pipeline import tool_executor
+    from assistant.backend.pipeline.tool_executor import ToolResult
+
+    async def fake_execute(name, args, **kwargs):
+        return ToolResult(success=True, data={"items": ["a.txt"]})
+
+    monkeypatch.setattr(tool_executor, "execute_tool", fake_execute)
+    monkeypatch.setattr(tool_executor, "format_tool_result", lambda result: "a.txt")
+
+    llm = _ExhaustsThenFails(_answer("I found three files but could not finish the summary."))
+    frames = [
+        frame
+        async for frame in stream_tool_loop(
+            llm,
+            messages=[{"role": "user", "content": "run my briefing"}],
+            tools=[{"type": "function", "function": {"name": "list_files", "parameters": {}}}],
+            model="test-model",
+            user_id="1",
+            session_id="s-exhausted-2",
+            max_turns=3,
+        )
+    ]
+
+    payload = _finalize_payload(frames)
+    assert payload["answer"].startswith("I found three files")
+    assert payload["no_answer"] is False, "the model wrote this wrap-up; it is an answer"
