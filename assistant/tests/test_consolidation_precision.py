@@ -189,3 +189,49 @@ async def test_scheduler_applies_a_capped_plan_instead_of_skipping(tmp_path):
         )
     # The old code logged `12 merges > cap 10` and returned; 0 were tombstoned.
     assert rows[0][0] == settings.consolidation_max_merges_per_run
+
+
+async def test_every_path_closes_the_store_it_opened(tmp_path, monkeypatch):
+    """B-03: the dry-run close existed but nothing pinned it.
+
+    `run_consolidation` opens its own store from a path, so the close is of a
+    store it created — not the caller's, which is why it is safe on both paths.
+    Without it, a short-lived caller (the CLI) exits its event loop with a pooled
+    connection still open, and the finalizer closes it on a dead loop: the
+    `Event loop is closed` traceback the fix was written for. Nothing tested that,
+    so the fix could regress silently.
+    """
+    from assistant.backend.memory.store import MemoryStore
+
+    db_path, _store = await _brain(tmp_path)
+    closed: list[str] = []
+    original = MemoryStore.close
+
+    async def spy(self):
+        closed.append(self.db_path)
+        await original(self)
+
+    monkeypatch.setattr(MemoryStore, "close", spy)
+
+    await run_consolidation(db_path, dry_run=True, embed_fn=_embed)
+    assert closed == [db_path], "the dry run left the store it opened unclosed"
+
+    closed.clear()
+    await run_consolidation(db_path, dry_run=False, embed_fn=_embed)
+    assert closed == [db_path], "the apply path left the store it opened unclosed"
+
+
+async def test_the_dry_run_writes_nothing_before_it_closes(tmp_path):
+    """The close sits on an early return; a refactor must not move it past a write."""
+    from assistant.backend.memory.store import MemoryStore
+
+    db_path, _store = await _brain(tmp_path)
+    reader = MemoryStore(db_path)
+    frames_before = sorted(f[1] for f in await reader.list_live_frame_stubs())
+
+    report = await run_consolidation(db_path, dry_run=True, embed_fn=_embed)
+
+    assert report.applied_merges == 0, "a dry run applied a merge"
+    frames_after = sorted(f[1] for f in await reader.list_live_frame_stubs())
+    assert frames_after == frames_before, "a dry run changed which frames are live"
+    await reader.close()
