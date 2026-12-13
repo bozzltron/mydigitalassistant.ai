@@ -8,6 +8,11 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # A rotating log file, when set (LOG_FILE). Docker's json-file logs die with
+    # the container, so a rebuild erased the soak window that held the evidence
+    # for the 2026-11-01 failure. Point this at a path inside a mounted volume
+    # and the lines outlive the container. Empty keeps stdout as the only sink.
+    log_file: str = ""
     ollama_url: str = "http://127.0.0.1:11434"
     chat_model: str = "qwen4:35b-a3b-q4_K_M"
     # A turn answered by a model the backend could not run is better than a turn

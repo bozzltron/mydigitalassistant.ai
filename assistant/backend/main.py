@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from assistant.backend.config import settings
 from assistant.backend.db.schema import init_db
 from assistant.backend.db.sqlcipher import connect
+from assistant.backend.logging_setup import configure_file_logging
 from assistant.backend.maps.geojson import (
     GeoJSONError,
     dumps,
@@ -185,6 +186,9 @@ async def lifespan(app: FastAPI):
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # A second sink, when one is configured: stdout dies with the container, so
+    # the evidence for a failure is erased by the next rebuild (B-28).
+    configure_file_logging(settings.log_file)
     db_path = settings.database_path
     # Ensure parent dir exists
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
