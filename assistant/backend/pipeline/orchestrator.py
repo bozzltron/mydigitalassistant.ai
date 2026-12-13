@@ -398,6 +398,26 @@ class TurnOpening:
 
 
 @dataclass
+class Routing:
+    """Stage 3's result: what the turn is, and what memory says about it.
+
+    The three members of the group (`route`, retrieval, `needs_action`) run in one
+    `asyncio.gather`; their per-member timings travel separately because the
+    group's wall time is the max of them, and reporting one clock either side of
+    the gather under every member's name would be a lie.
+    """
+
+    task_type: object
+    classification: object | None
+    memory_context: object
+    routing_time: float | None
+    recall_time: float
+    action_kind: str | None
+    action_time: float | None
+    expects_action: bool
+
+
+@dataclass
 class TurnTimings:
     """Per-member phase costs. Each is None when its phase did not run."""
 
@@ -1614,69 +1634,18 @@ class Orchestrator:
         turn_start = opening.turn_start
         user_episode = opening.user_episode
 
-        # 3. Classify task type + search intent AND Retrieve memory context IN PARALLEL
-        await self._report(progress, "routing", "reading your message")
-        await self._report(progress, "recall", "checking my memory")
-
-        # Each member of the group is timed individually. They run concurrently,
-        # so one clock either side of the `gather` would report the group's wall
-        # time under every member's name -- and in the skip_route branch there is
-        # no router at all to report for.
-        routing_time: float | None = None
-        action_time: float | None = None
-
-        # Does the request need an action, and of which kind? A local decision model
-        # judges it (decision.needs_action) — the model-first half of the fix for a turn
-        # that announces an action and never calls the tool. It runs alongside routing
-        # and retrieval, so it adds no serial latency to the turn.
-        #
-        # The *kind* rides along because the completion check needs it: a request to
-        # change something is not performed by a lookup, and treating both as one action
-        # let a fetch satisfy a request to write a file.
-        action_kind: str | None = None
-        from assistant.backend.pipeline.decision import needs_action
-
-        if skip_route:
-            task_type = TaskType.FUNCTIONAL
-            classification = None
-            # Still need retrieval even when skipping route. `routing_time` stays
-            # None: the router never ran, so the phase is omitted rather than
-            # reporting the retrieval's duration as the router's.
-            memory_context, recall_time = await _timed(
-                self.retriever.retrieve(
-                    query=request.message,
-                    user_id=request.user_id,
-                    session_id=session_id,
-                )
-            )
-            action_kind, action_time = await _timed(needs_action(request.message))
-            expects_action = action_kind is not None
-        else:
-            # Run routing, retrieval and the action judgement concurrently
-            (
-                (classification, routing_time),
-                (memory_context, recall_time),
-                (action_judgement, action_time),
-            ) = await asyncio.gather(
-                _timed(route(request.message, self.llm_client)),
-                _timed(
-                    self.retriever.retrieve(
-                        query=request.message,
-                        user_id=request.user_id,
-                        session_id=session_id,
-                    )
-                ),
-                _timed(needs_action(request.message)),
-            )
-            action_kind = action_judgement
-            expects_action = action_kind is not None
-            task_type = classification.task_type
-
-        logger.debug(
-            "Routing: %s, Memory recall: %.3fs (parallel)",
-            f"{routing_time:.3f}s" if routing_time is not None else "skipped",
-            recall_time,
+        # 3. Classify task type + search intent AND retrieve memory context, in parallel.
+        routing = await self._classify_and_recall(
+            request, session_id, progress, skip_route
         )
+        task_type = routing.task_type
+        classification = routing.classification
+        memory_context = routing.memory_context
+        routing_time = routing.routing_time
+        recall_time = routing.recall_time
+        action_kind = routing.action_kind
+        action_time = routing.action_time
+        expects_action = routing.expects_action
 
         # 3b. Handle scheduled task intent. Guarded against re-entry: when the
         # router is running *inside* a task's execution (force_search), the script
@@ -2488,6 +2457,92 @@ class Orchestrator:
             turn_start=turn_start,
             episode_log_time=episode_log_time,
             user_episode=user_episode,
+        )
+
+    async def _classify_and_recall(
+        self,
+        request: ChatRequest,
+        session_id: str,
+        progress: "Callable[[str, str], Awaitable[None]] | None",
+        skip_route: bool,
+    ) -> Routing:
+        """Stage 3: classify the turn, retrieve memory, judge whether it needs an action.
+
+        Moved verbatim out of `_run_turn`. The three members stay in one
+        `asyncio.gather` — `TestTheRoutingGroupIsActuallyConcurrent` goes red if
+        they are ever serialised — and each keeps its own clock, because the
+        group's wall time is the max of them and one clock either side of the
+        gather would report that under every member's name.
+        """
+        from assistant.backend.pipeline.decision import needs_action
+
+        await self._report(progress, "routing", "reading your message")
+        await self._report(progress, "recall", "checking my memory")
+
+        routing_time: float | None = None
+        action_time: float | None = None
+
+        # Does the request need an action, and of which kind? A local decision model
+        # judges it (decision.needs_action) — the model-first half of the fix for a turn
+        # that announces an action and never calls the tool. It runs alongside routing
+        # and retrieval, so it adds no serial latency to the turn.
+        #
+        # The *kind* rides along because the completion check needs it: a request to
+        # change something is not performed by a lookup, and treating both as one action
+        # let a fetch satisfy a request to write a file.
+        action_kind: str | None = None
+
+        if skip_route:
+            task_type = TaskType.FUNCTIONAL
+            classification = None
+            # Still need retrieval even when skipping route. `routing_time` stays
+            # None: the router never ran, so the phase is omitted rather than
+            # reporting the retrieval's duration as the router's.
+            memory_context, recall_time = await _timed(
+                self.retriever.retrieve(
+                    query=request.message,
+                    user_id=request.user_id,
+                    session_id=session_id,
+                )
+            )
+            action_kind, action_time = await _timed(needs_action(request.message))
+            expects_action = action_kind is not None
+        else:
+            # Run routing, retrieval and the action judgement concurrently
+            (
+                (classification, routing_time),
+                (memory_context, recall_time),
+                (action_judgement, action_time),
+            ) = await asyncio.gather(
+                _timed(route(request.message, self.llm_client)),
+                _timed(
+                    self.retriever.retrieve(
+                        query=request.message,
+                        user_id=request.user_id,
+                        session_id=session_id,
+                    )
+                ),
+                _timed(needs_action(request.message)),
+            )
+            action_kind = action_judgement
+            expects_action = action_kind is not None
+            task_type = classification.task_type
+
+        logger.debug(
+            "Routing: %s, Memory recall: %.3fs (parallel)",
+            f"{routing_time:.3f}s" if routing_time is not None else "skipped",
+            recall_time,
+        )
+
+        return Routing(
+            task_type=task_type,
+            classification=classification,
+            memory_context=memory_context,
+            routing_time=routing_time,
+            recall_time=recall_time,
+            action_kind=action_kind,
+            action_time=action_time,
+            expects_action=expects_action,
         )
 
     async def _finalise(
