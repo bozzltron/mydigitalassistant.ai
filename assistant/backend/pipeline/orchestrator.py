@@ -383,6 +383,63 @@ class OrchestratorDeps:
     search_tool: WebSearchTool  # Always present (required feature)
 
 
+@dataclass
+class TurnOpening:
+    """What opening a turn establishes: who it is for, and the user's episode.
+
+    Extracted from `_run_turn` (plan: plans/2026-12-13-run-turn-split.md) so the
+    body reads as stages. Pure move: same calls, same order, same values.
+    """
+
+    session_id: str
+    turn_start: float
+    episode_log_time: float
+    user_episode: object
+
+
+@dataclass
+class TurnTimings:
+    """Per-member phase costs. Each is None when its phase did not run."""
+
+    routing: float | None = None
+    recall: float | None = None
+    action: float | None = None
+    plan: float | None = None
+    extraction: float | None = None
+    search: float | None = None
+    ttft: float | None = None
+
+
+@dataclass
+class TurnContextCost:
+    """The prompt's fixed cost, for the `context_fixed` line."""
+
+    history_turns: int
+    history_pool: int
+    system_prompt_chars: int
+    tool_schema_chars: int
+    history_chars: int
+
+
+@dataclass
+class TurnOutcome:
+    """What the turn produced, as the finalise stage needs it."""
+
+    answer: str
+    reasoning: str | None
+    generation_failed: bool
+    citations: list[str]
+    task_type: object
+    memory_context: object
+    extraction_summary: dict
+    search_extraction_summary: dict
+    search_info: object | None
+    prompt_tokens: int
+    context_window: int
+    tool_result_chars: int
+    tool_results_dropped: int
+
+
 SCHEDULED_TASK_ALERT_PREFIX = "ALERT:"
 
 
@@ -1551,26 +1608,11 @@ class Orchestrator:
             stream_tool_loop,
         )
 
-        # 1. Session
-        session_id = request.session_id or str(uuid.uuid4())
-        turn_start = time.monotonic()
-
-        # 2. Log user episode
-        user_episode = await self._log_episode(
-            request.user_id,
-            session_id,
-            role="user",
-            content=request.message,
-        )
-        episode_log_time = time.monotonic() - turn_start
-
-        # 2b. Deterministic alert backstop (see chat() for the full note). The
-        # streaming path is the one the frontend uses, so this is the copy that
-        # actually runs in production.
-        try:
-            await self.store.resolve_alerts_for_session(session_id)
-        except Exception as exc:
-            logger.warning("Alert backstop failed: %s", exc)
+        # 1-2. Session, the user's episode, and the deterministic alert backstop.
+        opening = await self._open_turn(request)
+        session_id = opening.session_id
+        turn_start = opening.turn_start
+        user_episode = opening.user_episode
 
         # 3. Classify task type + search intent AND Retrieve memory context IN PARALLEL
         await self._report(progress, "routing", "reading your message")
@@ -2375,8 +2417,100 @@ class Orchestrator:
         if not (final_answer or "").strip():
             generation_failed = True
 
-        # Persist assistant episode to database.
-        #
+        # 7. Finalise: persistence, footers, timings, meta. Extracted verbatim;
+        # the stage reads from the records rather than from two dozen locals.
+        async for event in self._finalise(
+            request,
+            opening,
+            timings=TurnTimings(
+                routing=routing_time,
+                recall=recall_time,
+                action=action_time,
+                plan=plan_time,
+                extraction=extraction_time,
+                search=stream_search_s,
+                ttft=ttft_s,
+            ),
+            context_cost=TurnContextCost(
+                history_turns=len(history_messages),
+                history_pool=history_pool,
+                system_prompt_chars=system_prompt_chars,
+                tool_schema_chars=tool_schema_chars,
+                history_chars=history_chars,
+            ),
+            outcome=TurnOutcome(
+                answer=final_answer,
+                reasoning=final_reasoning,
+                generation_failed=generation_failed,
+                citations=citations,
+                task_type=task_type,
+                memory_context=memory_context,
+                extraction_summary=extraction_summary,
+                search_extraction_summary=search_extraction_summary,
+                search_info=search_info,
+                prompt_tokens=final_prompt_tokens,
+                context_window=final_context_window,
+                tool_result_chars=final_tool_result_chars,
+                tool_results_dropped=final_tool_results_dropped,
+            ),
+        ):
+            yield event
+
+    async def _open_turn(self, request: ChatRequest) -> TurnOpening:
+        """Stage 1-2: establish the session, log the user's turn, close stale alerts.
+
+        The alert backstop is deterministic on purpose: relying on the model to
+        remember a housekeeping step is a failure this project has already been
+        bitten by, so an alert attached to this session closes here whether or not
+        the model mentions it.
+        """
+        session_id = request.session_id or str(uuid.uuid4())
+        turn_start = time.monotonic()
+
+        user_episode = await self._log_episode(
+            request.user_id,
+            session_id,
+            role="user",
+            content=request.message,
+        )
+        episode_log_time = time.monotonic() - turn_start
+
+        # Deterministic alert backstop (see chat() for the full note). The
+        # streaming path is the one the frontend uses, so this is the copy that
+        # actually runs in production.
+        try:
+            await self.store.resolve_alerts_for_session(session_id)
+        except Exception as exc:
+            logger.warning("Alert backstop failed: %s", exc)
+
+        return TurnOpening(
+            session_id=session_id,
+            turn_start=turn_start,
+            episode_log_time=episode_log_time,
+            user_episode=user_episode,
+        )
+
+    async def _finalise(
+        self,
+        request: ChatRequest,
+        opening: TurnOpening,
+        *,
+        timings: TurnTimings,
+        context_cost: TurnContextCost,
+        outcome: TurnOutcome,
+    ) -> AsyncGenerator[str, None]:
+        """Stage 7: persist, footer, time and report the turn.
+
+        Moved verbatim out of `_run_turn`: the only change is that the values come
+        from the records instead of from two dozen locals. The goldens in
+        `test_turn_characterisation.py` compare the events and the rows this emits,
+        so a slip here is caught rather than argued about.
+        """
+        from assistant.backend.pipeline.streaming import MetaEvent, serialize_event
+
+        session_id = opening.session_id
+        answer = outcome.answer
+
         # A failed generation is not an answer and must not be remembered as one
         # (B-29). The scheduled path is the one that lies: a run's session is the
         # record of what the task produced, so filing the failure sentence there
@@ -2389,18 +2523,18 @@ class Orchestrator:
         # reload. The distinction is what the memory is *for*: a scheduled
         # session records output, a live session records what was said.
         scheduled_run = bool(request.user_turn_override)
-        if final_answer and session_id and not (generation_failed and scheduled_run):
+        if answer and session_id and not (outcome.generation_failed and scheduled_run):
             try:
                 await self._log_episode(
                     request.user_id,
                     session_id,
                     role="assistant",
-                    content=final_answer,
+                    content=answer,
                     # G4: the stream captured `final_reasoning` and emitted it to
                     # the client but never stored it, so a streamed turn's
                     # reasoning trace was lost. chat() has always persisted it.
-                    reasoning_trace=final_reasoning,
-                    search_info=search_info_payload(search_info),
+                    reasoning_trace=outcome.reasoning,
+                    search_info=search_info_payload(outcome.search_info),
                 )
             except Exception as e:
                 logger.warning("Failed to log assistant episode: %s", e)
@@ -2410,44 +2544,46 @@ class Orchestrator:
         # streamed finalize carried the raw answer, so re-emit only when there is
         # something to add; the frontend replaces the message on finalize.
         footered = self._append_response_footers(
-            final_answer,
-            citations,
-            task_type.value,
-            len(memory_context.retrieved_frames),
+            answer,
+            outcome.citations,
+            outcome.task_type.value,
+            len(outcome.memory_context.retrieved_frames),
         )
-        if footered != final_answer:
-            final_answer = footered
-            yield _finalize_event(final_answer, final_reasoning)
+        if footered != answer:
+            answer = footered
+            yield _finalize_event(answer, outcome.reasoning)
 
         # Learning alerts: the same bell notifications chat() raises, so the web
         # UI learns that a search stored facts or a conflict was auto-resolved.
         await self._create_learning_alerts(
-            request.user_id, extraction_summary, search_extraction_summary
+            request.user_id,
+            outcome.extraction_summary,
+            outcome.search_extraction_summary,
         )
 
         self._log_turn_timings(
-            turn_start,
-            episode_ms=episode_log_time,
-            routing_ms=routing_time,
-            recall_ms=recall_time,
-            action_ms=action_time,
-            plan_ms=plan_time,
-            extraction_ms=extraction_time,
-            search_ms=stream_search_s,
-            ttft_ms=ttft_s,
+            opening.turn_start,
+            episode_ms=opening.episode_log_time,
+            routing_ms=timings.routing,
+            recall_ms=timings.recall,
+            action_ms=timings.action,
+            plan_ms=timings.plan,
+            extraction_ms=timings.extraction,
+            search_ms=timings.search,
+            ttft_ms=timings.ttft,
         )
         # The turn's real context cost: the tool loop's peak prompt against the
         # window it ran in. `context_stats` above logs only the initial system
         # prompt, so without this a file that fills the window is invisible.
         # `truncated` is the heuristic "the prompt reached the window", tightened
         # by the read budget in the next phase.
-        if final_context_window:
-            pct = 100.0 * final_prompt_tokens / final_context_window
-            reached = final_prompt_tokens >= final_context_window
+        if outcome.context_window:
+            pct = 100.0 * outcome.prompt_tokens / outcome.context_window
+            reached = outcome.prompt_tokens >= outcome.context_window
             logger.info(
                 "context_usage: prompt_tokens=%d window=%d pct=%.1f truncated=%s",
-                final_prompt_tokens,
-                final_context_window,
+                outcome.prompt_tokens,
+                outcome.context_window,
                 pct,
                 reached,
             )
@@ -2460,8 +2596,8 @@ class Orchestrator:
                     "context window reached (prompt_tokens=%d window=%d): Ollama may "
                     "have truncated the prompt, so the model may be answering from a "
                     "fragment it cannot see. Reduce the read or page it.",
-                    final_prompt_tokens,
-                    final_context_window,
+                    outcome.prompt_tokens,
+                    outcome.context_window,
                 )
 
         # The composition of the fixed cost, so the budget work is driven by where
@@ -2479,40 +2615,40 @@ class Orchestrator:
             "history_chars=%d tool_result_chars=%d tool_results_dropped=%d "
             "peak_prompt_tokens=%d window=%d",
             session_id,
-            len(history_messages),
-            history_pool,
-            system_prompt_chars,
-            tool_schema_chars,
-            history_chars,
-            final_tool_result_chars,
-            final_tool_results_dropped,
-            final_prompt_tokens,
-            final_context_window,
+            context_cost.history_turns,
+            context_cost.history_pool,
+            context_cost.system_prompt_chars,
+            context_cost.tool_schema_chars,
+            context_cost.history_chars,
+            outcome.tool_result_chars,
+            outcome.tool_results_dropped,
+            outcome.prompt_tokens,
+            outcome.context_window,
         )
 
         # Final metadata: same transparency the non-streaming ChatResponse carries
         # (session id, task type, extraction/search summaries, search info). The UI
         # uses it for the consent dialog, search trace, and "what I learned".
         confidence, confidence_basis = compute_answer_confidence(
-            memory_context.retrieved_frames, search_info
+            outcome.memory_context.retrieved_frames, outcome.search_info
         )
         yield serialize_event(
             MetaEvent(
                 session_id=session_id,
-                task_type=task_type,
-                extraction_summary=extraction_summary,
-                search_extraction_summary=search_extraction_summary,
-                search_info=search_info,
+                task_type=outcome.task_type,
+                extraction_summary=outcome.extraction_summary,
+                search_extraction_summary=outcome.search_extraction_summary,
+                search_info=outcome.search_info,
                 confidence=confidence,
                 confidence_basis=confidence_basis,
-                citations=citations,
-                memory_context=memory_context.formatted,
-                prompt_tokens=final_prompt_tokens,
-                context_window=final_context_window,
+                citations=outcome.citations,
+                memory_context=outcome.memory_context.formatted,
+                prompt_tokens=outcome.prompt_tokens,
+                context_window=outcome.context_window,
                 conversation_summary=await self._conversation_summary(
                     session_id, request.user_id
                 ),
-                generation_failed=generation_failed,
+                generation_failed=outcome.generation_failed,
             )
         )
 

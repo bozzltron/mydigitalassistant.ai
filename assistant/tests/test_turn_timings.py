@@ -159,12 +159,25 @@ class TestTurnTimingFormat:
 
 @pytest.fixture(scope="module")
 def streaming_source() -> str:
-    """Source of the single loop, the one the UI actually uses."""
+    """Source of the single loop, the one the UI actually uses.
+
+    The loop was split into named stages (plans/2026-12-13-run-turn-split.md,
+    slice 1), so "the loop's source" is now `_run_turn` *plus* the stages it
+    yields from — the instrumentation moved into `_finalise` with the code that
+    uses it. The invariant these tests protect is that it is on the loop's path
+    at INFO, not which function holds the line, so the source is assembled along
+    the same delegation the runtime takes.
+    """
     import inspect
 
     from assistant.backend.pipeline import orchestrator as orch_module
 
-    return inspect.getsource(orch_module.Orchestrator._run_turn)
+    loop = inspect.getsource(orch_module.Orchestrator._run_turn)
+    finalise = inspect.getsource(orch_module.Orchestrator._finalise)
+    # The delegation is part of the invariant: if `_run_turn` stopped calling the
+    # stage, the assembled source would describe code the turn never reaches.
+    assert "_finalise(" in loop, "_run_turn no longer delegates to _finalise"
+    return loop + "\n" + finalise
 
 
 class TestStreamingPathIsInstrumented:
@@ -243,8 +256,10 @@ class TestNonStreamingPathIsInstrumented:
         assert "_run_turn(" in chat_source, "chat() no longer drains the shared loop"
 
         loop_source = inspect.getsource(orch_module.Orchestrator._run_turn)
+        finalise_source = inspect.getsource(orch_module.Orchestrator._finalise)
         assert "turn_pregen:" in loop_source
-        assert "_log_turn_timings" in loop_source
+        assert "_log_turn_timings" in finalise_source
+        assert "_finalise(" in loop_source, "the loop stopped calling the timing stage"
         # Search is logged inside the pre-generation span, so a slow search turn
         # cannot hide behind a low pregen_ms.
         assert "search_ms" in loop_source
