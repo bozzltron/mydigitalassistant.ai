@@ -829,11 +829,20 @@ class Orchestrator:
         wall time could only be derived as `max(routing, recall)` while the member
         that might have set it went unmeasured.
 
-        `ttft_ms` is the one that reflects what a user perceives: on the streaming
-        path the first token lands long before the turn ends, so total turn time
-        is close to irrelevant. Routing, recall, plan and extraction all happen
-        *before* any text appears, so they are what TTFT is made of -- which is
-        why they are worth watching even when total time looks fine.
+        `ttft_ms` is the one that reflects what a user perceives, but on the
+        default configuration it does not yet buy what it implies: with
+        `TOOLS_ENABLED=true` every turn goes through `stream_tool_loop`, which
+        emits one whole-answer `FinalizeEvent`, so `ttft_ms` ≈ `turn_total_ms`
+        rather than the pre-generation span. Measured on the 2026-11-09 prod
+        window: `ttft_ms ≈ turn_total_ms` on **71/71** turns (p50 303 s vs 305 s).
+        The "arrives early" reading holds only for the no-tools branch, which is
+        unreachable in that configuration — see `assistant/AGENTS.md`
+        §"Known characteristic: the answer arrives whole".
+
+        What that means for reading this line: routing, recall, plan and
+        extraction are still the phases worth watching, because they are the part
+        of the wait that could be removed without streaming, and `ttft_ms` will
+        start to differ from `turn_total_ms` only once the loop streams deltas.
         """
         parts = [
             f"turn_total_ms={(time.monotonic() - turn_start) * 1000:.0f}",
@@ -2112,9 +2121,11 @@ class Orchestrator:
 
         # Everything above the generation call is dead time for the user: no text
         # has been emitted yet, so this span is exactly what they wait through
-        # before the first word. On the streaming path it is the latency that
-        # matters -- total turn time is close to irrelevant once the answer is
-        # arriving word by word.
+        # before the first word. It is *not* the whole wait on the default
+        # configuration -- the tool loop emits one whole-answer event, so
+        # `ttft_ms` ≈ `turn_total_ms` (measured 71/71 turns, 2026-11-09) -- but it
+        # is the part that could be removed without touching generation, which is
+        # why it is logged separately.
         pregen_parts = [f"pregen_ms={(time.monotonic() - turn_start) * 1000:.0f}"]
         for label, value in (
             ("routing_ms", routing_time),

@@ -613,3 +613,23 @@ class TestTheActionJudgementIsMeasured:
         for name in ("episode_ms", "routing_ms", "recall_ms", "plan_ms",
                      "extraction_ms", "ttft_ms"):
             assert name in fields, f"{name} disappeared from turn_timings"
+
+
+def test_the_timings_docstring_states_the_measured_ttft_behaviour():
+    """B-33: the docstring described streaming the tool path does not do.
+
+    It claimed "the first token lands long before the turn ends, so total turn
+    time is close to irrelevant". With `TOOLS_ENABLED=true` every turn goes
+    through `stream_tool_loop`, which emits one whole-answer event, and the
+    2026-11-09 prod window shows `ttft_ms ≈ turn_total_ms` on 71/71 turns. The
+    sentence was true only of the no-tools branch, which is unreachable there.
+
+    Pinned because a docstring is where this claim lives, and a rewrite that
+    reinstates the comfortable version would be invisible otherwise.
+    """
+    import inspect
+
+    doc = inspect.getdoc(Orchestrator._log_turn_timings) or ""
+    assert "71/71" in doc, "the measured window is the evidence for the claim"
+    assert "first token lands long before the turn ends" not in doc
+    assert "unreachable" in doc, "the condition under which the old claim would hold"
