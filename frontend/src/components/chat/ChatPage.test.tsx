@@ -306,3 +306,56 @@ describe('ChatPage chat wiring', () => {
     expect(localStorage.getItem('max_intelligence')).toBe('on')
   })
 })
+describe('ChatPage transcript across a session-keyed remount (B-12)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    setIsStreaming(false)
+    setStreamingMessageId(null)
+  })
+
+  const transcriptRows = () => [...document.querySelectorAll<HTMLElement>('.msg')]
+
+  it('animates the first turn, and never re-animates rows a switch restores', async () => {
+    // The transcript lives inside <Show when={sessionId() ?? '__none__'} keyed>,
+    // so the session changing disposes and recreates MessageList. Its arrival set
+    // is a plain Set seeded at mount from the rows already in the store — the
+    // mechanism that stops a restored conversation from sliding in, and the reason
+    // the remount is worth pinning.
+    //
+    // The order matters and mirrors production: the id arrives first, then the row
+    // is committed into it. Seeding the row before the id would put it in the
+    // mount-time seed and suppress the animation — an order the app never produces,
+    // and asserting on it would pin a fiction.
+    const { addMessageToConversation } = await import('../../state/chat')
+    const first = { id: 'b12-live', role: 'assistant' as const, content: 'first answer' }
+    const restored = { id: 'b12-restored', role: 'assistant' as const, content: 'older answer' }
+
+    // Before a session exists the transcript is empty — `messages()` filters by
+    // session id — so the first turn is a *mount* of an empty list.
+    setSessionId(null)
+    render(() => <ChatPage conversation={null} />)
+    expect(transcriptRows(), 'the transcript rendered without a session').toHaveLength(0)
+
+    setSessionId('s-b12-first')
+    await vi.waitFor(() => expect(document.querySelector('.chat-transcript')).not.toBeNull())
+
+    // The first row of the new conversation is new to the list, so it arrives.
+    addMessageToConversation('s-b12-first', first)
+    await vi.waitFor(() => expect(transcriptRows()).toHaveLength(1))
+    expect(
+      transcriptRows()[0].classList.contains('msg-arriving'),
+      'the first turn of a conversation should animate',
+    ).toBe(true)
+
+    // Switching to a conversation that already has history remounts the list with
+    // the row already in the store: a restored row must not animate.
+    addMessageToConversation('s-b12-second', restored)
+    setSessionId('s-b12-second')
+    await vi.waitFor(() => expect(transcriptRows()).toHaveLength(1))
+    expect(
+      transcriptRows()[0].classList.contains('msg-arriving'),
+      'a restored row replayed its entrance after the session-keyed remount',
+    ).toBe(false)
+  })
+})
