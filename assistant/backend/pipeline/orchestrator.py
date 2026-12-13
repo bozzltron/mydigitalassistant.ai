@@ -447,6 +447,40 @@ class TurnKind:
 
 
 @dataclass
+class ConsentRequired:
+    """A search the user must approve before it leaves the machine.
+
+    Modelled as data rather than an inline `yield`/`return` inside the search
+    stage: the stage cannot emit events, so it says what to ask and the loop
+    emits. The message is built where the sensitivity is, so the wording cannot
+    drift away from the record it describes.
+    """
+
+    info: object
+    message: str
+
+
+@dataclass
+class SearchOutcome:
+    """What a search produced, plus the prompt it extended.
+
+    The stage takes the prompt in and returns it extended, rather than returning
+    fragments for the caller to append: the appends are interleaved with what the
+    search learned (result block, imagery, facts stored, no-results warning), so
+    handing back the finished string is the verbatim move. `system_prompt` is a
+    str, so this cannot alias the caller's value by accident.
+    """
+
+    prompt: str
+    results: list
+    info: object | None
+    citations: list[str]
+    extraction_summary: dict
+    seconds: float
+    consent: ConsentRequired | None = None
+
+
+@dataclass
 class TurnTimings:
     """Per-member phase costs. Each is None when its phase did not run."""
 
@@ -1776,266 +1810,31 @@ class Orchestrator:
             )
             await self._remember_computation(computation_result)
 
-        # 7b. Execute search if reasoner says it's needed
-        search_results: list[SearchResult] = []
-        search_extraction_summary: dict = {}
-        search_extraction = None  # set by the extraction step; drives citations
-        search_info: SearchInfo | None = None
-        if plan.search_needed:
-            await self._report(progress, "searching", "searching the web")
-            stream_search_start = time.monotonic()
-            # `classification` is None when skip_route=True; see the identical
-            # guard in chat() for why the router veto does not cover it.
-            from assistant.backend.pipeline.search import (
-                distill_search_query,
-                filter_relevant,
+        # 7b. Execute search when the plan asks for it. The stage returns what it
+        # found and the prompt it extended; a query the user must approve comes
+        # back as data and is emitted here.
+        search = await self._search_for_turn(
+            request, plan, classification, progress, system_prompt, stored_slots
+        )
+        if search.consent is not None:
+            # Metadata first so the UI can open the consent dialog with the
+            # search_info transparency record (backend, query, sources).
+            yield serialize_event(
+                MetaEvent(
+                    session_id=session_id,
+                    task_type="search_consent_required",
+                    search_info=search.consent.info,
+                )
             )
+            yield _finalize_event(search.consent.message)
+            return
 
-            routed_query = classification.search_query if classification else None
-            query = routed_query or await distill_search_query(
-                request.message, self.llm_client
-            )
-            if not query:
-                # No concrete external target: searching the raw instruction finds
-                # "how to search", not the subject. Skip rather than search noise.
-                #
-                # For a standing task that is a *failure*, not an optimisation: the
-                # task exists to check for new information, and it now runs with
-                # none. It was logged at INFO, which is how "search is more
-                # restricted in tasks than in chat" stays invisible — the task
-                # script is not a question, so the distiller declines it more often
-                # than it declines a chat message.
-                if request.force_search:
-                    logger.warning(
-                        "Search forced but no query could be derived from the task "
-                        "script (session=%s); the run has no fresh results",
-                        request.session_id,
-                    )
-                else:
-                    logger.info("Search skipped: no concrete external target")
-                plan.search_needed = False
-            else:
-                logger.info("Reasoner triggered search for: %s", query[:80])
-            backend_name = self.search_tool.backend_name
-            extraction_budget = self.search_tool.max_results_for_extraction
-            relevance_threshold = (
-                settings.brave_search_min_relevance
-                if backend_name == "brave"
-                else settings.search_min_relevance
-            )
-
-            user_consent = getattr(request, 'search_consent', False)
-            if query:
-                try:
-                    search_results, search_info = await self.search_tool.search_with_info(
-                        query,
-                        num_results=extraction_budget,
-                        llm_client=self.llm_client,
-                        user_consent=user_consent
-                    )
-                except Exception as e:
-                    logger.warning("Search failed, continuing without results: %s", e)
-                    search_results = []
-                    search_info = None
-
-            if search_info and search_info.consent_required:
-                sensitivity = search_info.sensitivity
-                categories = (
-                    ", ".join(sensitivity.categories)
-                    if sensitivity.categories
-                    else "general"
-                )
-                consent_msg = (
-                    f"This search query may contain sensitive information "
-                    f"({sensitivity.level.value}: {sensitivity.reason}). "
-                    f"Categories: {categories}. "
-                    f"Search via Brave would send this query to their servers. "
-                    f"Do you want to proceed?"
-                )
-                event = {
-                    'type': 'finalize',
-                    'answer': consent_msg,
-                    'reasoning_trace': None
-                }
-                # Emit metadata first so the UI can open the consent dialog with
-                # the search_info transparency record (backend, query, sources).
-                yield serialize_event(
-                    MetaEvent(
-                        session_id=session_id,
-                        task_type="search_consent_required",
-                        search_info=search_info,
-                    )
-                )
-                yield f"data: {json.dumps(event)}\n\n"
-                return
-
-            # Relevance gate: drop links that don't belong to the query before
-            # they can pollute the system prompt or citations. Bounded, exactly
-            # as in chat(): an embedder that stalls must not hang the live
-            # stream, and this is the path the frontend actually uses.
-            try:
-                search_results = await asyncio.wait_for(
-                    filter_relevant(
-                        search_results,
-                        query,
-                        self.embed_fn(),
-                        min_relevance=relevance_threshold,
-                    ),
-                    timeout=settings.search_timeout,
-                )
-            except TimeoutError:
-                logger.warning(
-                    "filter_relevant timed out after %.1fs; keeping all results",
-                    settings.search_timeout,
-                )
-
-            if search_results:
-                display_results = search_results[: settings.max_search_results_in_prompt]
-                system_prompt += _search_results_block(display_results)
-                # The model places imagery itself, from the candidates this
-                # search returned; the UI no longer picks a hero behind its back.
-                image_block = _format_image_candidates(display_results, search_info)
-                if image_block:
-                    system_prompt += image_block
-
-                # Extract facts from search results
-                from assistant.backend.pipeline.extractor import (
-                    apply_search_extraction,
-                    extract_facts_from_document,
-                    extract_facts_from_search,
-                    filter_duplicate_slots,
-                    merge_extractions,
-                )
-
-                # Extract facts from search snippets with timeout
-                try:
-                    snippet_extraction = await asyncio.wait_for(
-                        extract_facts_from_search(
-                            request.message, search_results, self.llm_client
-                        ),
-                        timeout=settings.search_timeout,
-                    )
-                except TimeoutError:
-                    logger.warning(
-                "extract_facts_from_search timed out after %.1fs",
-                settings.search_timeout,
-            )
-                    from assistant.backend.pipeline.extractor import ExtractionResult
-                    snippet_extraction = ExtractionResult()
-
-                # Brave: fetch top result bodies in parallel. Skipped when the
-                # content already came from Brave's LLM Context endpoint -- the
-                # chunks are in the snippets, so fetching the pages again would
-                # duplicate work and requests.
-                if (
-                    backend_name == "brave"
-                    and search_results
-                    and not settings.brave_llm_context
-                ):
-                    try:
-                        bodies = await asyncio.gather(
-                            *[
-                                _fetch_url_body(r.url)
-                                for r in search_results[: settings.max_search_results_in_prompt]
-                            ],
-                            return_exceptions=True,
-                        )
-                        extraction_tasks = [
-                            extract_facts_from_document(body, result.url, self.llm_client)
-                            for result, body in zip(
-                                search_results[: settings.max_search_results_in_prompt],
-                                bodies,
-                                strict=True,
-                            )
-                            if not isinstance(body, Exception) and body
-                        ]
-                        if extraction_tasks:
-                            document_extractions = await asyncio.gather(
-                                *extraction_tasks, return_exceptions=True
-                            )
-                            valid_extractions = [
-                                ext for ext in document_extractions
-                                if not isinstance(ext, Exception) and ext
-                            ]
-                            if valid_extractions:
-                                snippet_extraction = merge_extractions(
-                                    snippet_extraction, *valid_extractions
-                                )
-                    except Exception as e:
-                        logger.warning("Brave full-page fetch failed: %s", e)
-
-                search_extraction = filter_duplicate_slots(
-                    snippet_extraction,
-                    stored_slots,
-                )
-                # Apply search extraction with timeout
-                try:
-                    search_extraction_summary = await asyncio.wait_for(
-                        apply_search_extraction(
-                            search_extraction,
-                            search_results,
-                            self.store,
-                            embed_fn=self.embed_fn(),
-                            backend_name=backend_name,
-                            embedding_model=self.llm_client.embedding_model,
-                        ),
-                        timeout=settings.search_timeout,
-                    )
-                except TimeoutError:
-                    logger.warning(
-                "apply_search_extraction timed out after %.1fs",
-                settings.search_timeout,
-            )
-                    search_extraction_summary = {}
-
-                logger.info(
-                    "Search extraction: %d slots, %d assocs",
-                    search_extraction_summary.get("slots_applied", 0),
-                    search_extraction_summary.get("associations_created", 0),
-                )
-
-                if search_extraction_summary.get("frame_ids"):
-                    async def get_embedding(text: str) -> list[float]:
-                        resp = await self.llm_client.embed(text)
-                        return resp.embedding
-
-                    await self.store.embed_frames(
-                        search_extraction_summary["frame_ids"],
-                        get_embedding,
-                        self.llm_client.embedding_model,
-                    )
-
-                if search_extraction_summary.get("slots_applied", 0) > 0:
-                    conflicts = search_extraction_summary.get("conflicts_created", 0)
-                    if conflicts > 0:
-                        fact_word = "fact was" if conflicts == 1 else "facts were"
-                        conflict_note = (
-                            f" {conflicts} conflicting {fact_word} auto-resolved — "
-                            "the new value is stored and the old is preserved in history."
-                        )
-                    else:
-                        conflict_note = ""
-                    system_prompt += (
-                        f"\n\n**Learned from search:** "
-                        f"{search_extraction_summary['slots_applied']} new facts stored in memory."
-                        f"{conflict_note}"
-                    )
-            else:
-                system_prompt += (
-                    "\n\n**Search Status: No results or SearXNG unavailable.**\n"
-                    "You MUST NOT fabricate facts. Say you couldn't fetch current information "
-                    "and offer to try again later or answer from memory only."
-                )
-
-        # Sources the turn actually used: the pages the extraction drew facts
-        # from, else every result when it drew none (see `_citations_from_search`).
-        citations = _citations_from_search(search_results, search_extraction)
-
-        # Search sits between the plan and generation, so it is dead time in
-        # front of the first token. It is also the part that varies most turn to
-        # turn, which is why it needs a number of its own.
-        if plan.search_needed:
-            stream_search_s = time.monotonic() - stream_search_start
+        system_prompt = search.prompt
+        search_results = search.results
+        search_info = search.info
+        citations = search.citations
+        search_extraction_summary = search.extraction_summary
+        stream_search_s = search.seconds
 
         # Build conversation history. `history_pool` is how many turns the session
         # read returned *before* the bounds, logged so a turn that carried no
@@ -2640,6 +2439,298 @@ class Orchestrator:
 
 
         return TurnKind(is_correction=plan.action == Action.CORRECT)
+
+    async def _search_for_turn(
+        self,
+        request: ChatRequest,
+        plan: object,
+        classification: object | None,
+        progress: "Callable[[str, str], Awaitable[None]] | None",
+        system_prompt: str,
+        stored_slots: list,
+    ) -> SearchOutcome:
+        """Stage 7b: search when the plan asks for it, and store what it learned.
+
+        Moved out of `_run_turn`. Two things are not verbatim movement, and both
+        are stated rather than hidden:
+
+        - the prompt is passed in and returned extended, because the appends are
+          interleaved with what the search found;
+        - the consent exit used to `yield` and `return` from inside this block,
+          which a returning stage cannot do, so it returns `ConsentRequired` and
+          the loop emits the same two events in the same order.
+
+        `plan.search_needed` is still mutated in place: when no query can be
+        distilled from the instruction, this turn does not search, and the caller
+        must not later assume it did.
+
+        `stored_slots` is passed in because search facts are deduplicated against
+        what this turn already stored; reading it from the caller's scope would
+        have been the one hidden dependency in an otherwise explicit stage.
+        """
+        search_results: list[SearchResult] = []
+        search_extraction_summary: dict = {}
+        search_extraction = None  # set by the extraction step; drives citations
+        search_info: SearchInfo | None = None
+        if plan.search_needed:
+            await self._report(progress, "searching", "searching the web")
+            stream_search_start = time.monotonic()
+            # `classification` is None when skip_route=True; see the identical
+            # guard in chat() for why the router veto does not cover it.
+            from assistant.backend.pipeline.search import (
+                distill_search_query,
+                filter_relevant,
+            )
+
+            routed_query = classification.search_query if classification else None
+            query = routed_query or await distill_search_query(
+                request.message, self.llm_client
+            )
+            if not query:
+                # No concrete external target: searching the raw instruction finds
+                # "how to search", not the subject. Skip rather than search noise.
+                #
+                # For a standing task that is a *failure*, not an optimisation: the
+                # task exists to check for new information, and it now runs with
+                # none. It was logged at INFO, which is how "search is more
+                # restricted in tasks than in chat" stays invisible — the task
+                # script is not a question, so the distiller declines it more often
+                # than it declines a chat message.
+                if request.force_search:
+                    logger.warning(
+                        "Search forced but no query could be derived from the task "
+                        "script (session=%s); the run has no fresh results",
+                        request.session_id,
+                    )
+                else:
+                    logger.info("Search skipped: no concrete external target")
+                plan.search_needed = False
+            else:
+                logger.info("Reasoner triggered search for: %s", query[:80])
+            backend_name = self.search_tool.backend_name
+            extraction_budget = self.search_tool.max_results_for_extraction
+            relevance_threshold = (
+                settings.brave_search_min_relevance
+                if backend_name == "brave"
+                else settings.search_min_relevance
+            )
+
+            user_consent = getattr(request, 'search_consent', False)
+            if query:
+                try:
+                    search_results, search_info = await self.search_tool.search_with_info(
+                        query,
+                        num_results=extraction_budget,
+                        llm_client=self.llm_client,
+                        user_consent=user_consent
+                    )
+                except Exception as e:
+                    logger.warning("Search failed, continuing without results: %s", e)
+                    search_results = []
+                    search_info = None
+
+            if search_info and search_info.consent_required:
+                sensitivity = search_info.sensitivity
+                categories = (
+                    ", ".join(sensitivity.categories)
+                    if sensitivity.categories
+                    else "general"
+                )
+                consent_message = (
+                    f"This search query may contain sensitive information "
+                    f"({sensitivity.level.value}: {sensitivity.reason}). "
+                    f"Categories: {categories}. "
+                    f"Search via Brave would send this query to their servers. "
+                    f"Do you want to proceed?"
+                )
+                return SearchOutcome(
+                    prompt=system_prompt,
+                    results=[],
+                    info=search_info,
+                    citations=[],
+                    extraction_summary={},
+                    seconds=0.0,
+                    consent=ConsentRequired(info=search_info, message=consent_message),
+                )
+
+            # Relevance gate: drop links that don't belong to the query before
+            # they can pollute the system prompt or citations. Bounded, exactly
+            # as in chat(): an embedder that stalls must not hang the live
+            # stream, and this is the path the frontend actually uses.
+            try:
+                search_results = await asyncio.wait_for(
+                    filter_relevant(
+                        search_results,
+                        query,
+                        self.embed_fn(),
+                        min_relevance=relevance_threshold,
+                    ),
+                    timeout=settings.search_timeout,
+                )
+            except TimeoutError:
+                logger.warning(
+                    "filter_relevant timed out after %.1fs; keeping all results",
+                    settings.search_timeout,
+                )
+
+            if search_results:
+                display_results = search_results[: settings.max_search_results_in_prompt]
+                system_prompt += _search_results_block(display_results)
+                # The model places imagery itself, from the candidates this
+                # search returned; the UI no longer picks a hero behind its back.
+                image_block = _format_image_candidates(display_results, search_info)
+                if image_block:
+                    system_prompt += image_block
+
+                # Extract facts from search results
+                from assistant.backend.pipeline.extractor import (
+                    apply_search_extraction,
+                    extract_facts_from_document,
+                    extract_facts_from_search,
+                    filter_duplicate_slots,
+                    merge_extractions,
+                )
+
+                # Extract facts from search snippets with timeout
+                try:
+                    snippet_extraction = await asyncio.wait_for(
+                        extract_facts_from_search(
+                            request.message, search_results, self.llm_client
+                        ),
+                        timeout=settings.search_timeout,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                "extract_facts_from_search timed out after %.1fs",
+                settings.search_timeout,
+            )
+                    from assistant.backend.pipeline.extractor import ExtractionResult
+                    snippet_extraction = ExtractionResult()
+
+                # Brave: fetch top result bodies in parallel. Skipped when the
+                # content already came from Brave's LLM Context endpoint -- the
+                # chunks are in the snippets, so fetching the pages again would
+                # duplicate work and requests.
+                if (
+                    backend_name == "brave"
+                    and search_results
+                    and not settings.brave_llm_context
+                ):
+                    try:
+                        bodies = await asyncio.gather(
+                            *[
+                                _fetch_url_body(r.url)
+                                for r in search_results[: settings.max_search_results_in_prompt]
+                            ],
+                            return_exceptions=True,
+                        )
+                        extraction_tasks = [
+                            extract_facts_from_document(body, result.url, self.llm_client)
+                            for result, body in zip(
+                                search_results[: settings.max_search_results_in_prompt],
+                                bodies,
+                                strict=True,
+                            )
+                            if not isinstance(body, Exception) and body
+                        ]
+                        if extraction_tasks:
+                            document_extractions = await asyncio.gather(
+                                *extraction_tasks, return_exceptions=True
+                            )
+                            valid_extractions = [
+                                ext for ext in document_extractions
+                                if not isinstance(ext, Exception) and ext
+                            ]
+                            if valid_extractions:
+                                snippet_extraction = merge_extractions(
+                                    snippet_extraction, *valid_extractions
+                                )
+                    except Exception as e:
+                        logger.warning("Brave full-page fetch failed: %s", e)
+
+                search_extraction = filter_duplicate_slots(
+                    snippet_extraction,
+                    stored_slots,
+                )
+                # Apply search extraction with timeout
+                try:
+                    search_extraction_summary = await asyncio.wait_for(
+                        apply_search_extraction(
+                            search_extraction,
+                            search_results,
+                            self.store,
+                            embed_fn=self.embed_fn(),
+                            backend_name=backend_name,
+                            embedding_model=self.llm_client.embedding_model,
+                        ),
+                        timeout=settings.search_timeout,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                "apply_search_extraction timed out after %.1fs",
+                settings.search_timeout,
+            )
+                    search_extraction_summary = {}
+
+                logger.info(
+                    "Search extraction: %d slots, %d assocs",
+                    search_extraction_summary.get("slots_applied", 0),
+                    search_extraction_summary.get("associations_created", 0),
+                )
+
+                if search_extraction_summary.get("frame_ids"):
+                    async def get_embedding(text: str) -> list[float]:
+                        resp = await self.llm_client.embed(text)
+                        return resp.embedding
+
+                    await self.store.embed_frames(
+                        search_extraction_summary["frame_ids"],
+                        get_embedding,
+                        self.llm_client.embedding_model,
+                    )
+
+                if search_extraction_summary.get("slots_applied", 0) > 0:
+                    conflicts = search_extraction_summary.get("conflicts_created", 0)
+                    if conflicts > 0:
+                        fact_word = "fact was" if conflicts == 1 else "facts were"
+                        conflict_note = (
+                            f" {conflicts} conflicting {fact_word} auto-resolved — "
+                            "the new value is stored and the old is preserved in history."
+                        )
+                    else:
+                        conflict_note = ""
+                    system_prompt += (
+                        f"\n\n**Learned from search:** "
+                        f"{search_extraction_summary['slots_applied']} new facts stored in memory."
+                        f"{conflict_note}"
+                    )
+            else:
+                system_prompt += (
+                    "\n\n**Search Status: No results or SearXNG unavailable.**\n"
+                    "You MUST NOT fabricate facts. Say you couldn't fetch current information "
+                    "and offer to try again later or answer from memory only."
+                )
+
+        # Sources the turn actually used: the pages the extraction drew facts
+        # from, else every result when it drew none (see `_citations_from_search`).
+        citations = _citations_from_search(search_results, search_extraction)
+
+        # Search sits between the plan and generation, so it is dead time in
+        # front of the first token. It is also the part that varies most turn to
+        # turn, which is why it needs a number of its own.
+        seconds = (
+            time.monotonic() - stream_search_start if plan.search_needed else 0.0
+        )
+
+        return SearchOutcome(
+            prompt=system_prompt,
+            results=search_results,
+            info=search_info,
+            citations=citations,
+            extraction_summary=search_extraction_summary,
+            seconds=seconds,
+        )
+
 
     async def _finalise(
         self,
