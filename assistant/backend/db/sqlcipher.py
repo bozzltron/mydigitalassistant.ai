@@ -419,6 +419,12 @@ async def open_checked_db(
     db = await aiosqlite_connect_checked(
         database, encrypted=encrypted, key=key, **kwargs
     )
+    # Foreign keys ON here, not only in `MemoryStore._open` (B-52). Consolidation,
+    # metadata and the scheduler write through this helper, and without the pragma
+    # a delete can orphan `slot_history` and `episode_embeddings` rows — the audit
+    # found 57 + 2 already orphaned. Controlled import/export opens its own
+    # connection and sets OFF explicitly (backup.py), so it is unaffected.
+    await db.execute("PRAGMA foreign_keys = ON")
     try:
         yield db
     finally:
