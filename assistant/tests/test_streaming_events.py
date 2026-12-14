@@ -2111,3 +2111,40 @@ async def test_cancelling_the_consumer_cancels_the_blocking_llm_call():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert cancelled.is_set(), "the blocking model call was not cancelled"
+
+
+def test_the_precall_projection_rejects_the_2026_11_04_overflow():
+    """B-34: the projection constant must not accept a prompt that then 500s.
+
+    The 2026-11-04 scheduled turn was projected at 29,796 tokens against a 32,768
+    window with a 1,024 reserve and accepted; Ollama answered 500 "no user query".
+    Measured 2026-12-14 with that shape: JSON tool results tokenize at 2.55-2.57
+    chars/token, so the real prompt was ~33,679 tokens — 911 over the window. The
+    constant of 3 was measured on mixed prose (2.96-3.1) and under-counted the
+    content that actually fills a context.
+
+    This recomputes the guard's own arithmetic for that turn: with the constant in
+    the code the call is rejected, with the old 3 it was accepted. It is the
+    arithmetic that is being pinned — the guard's behaviour has its own tests.
+    """
+    from assistant.backend.pipeline.context_budget import (
+        MIN_GENERATION_TOKENS,
+        PROJECTION_CHARS_PER_TOKEN,
+    )
+
+    window = 32768
+    last_prompt_tokens, chars_since_call = 7794, 66006
+
+    projected_now = last_prompt_tokens + -(-chars_since_call // PROJECTION_CHARS_PER_TOKEN)
+    assert projected_now + MIN_GENERATION_TOKENS > window, (
+        "the guard would accept a prompt the measured tokenizer puts over the window"
+    )
+
+    projected_old = last_prompt_tokens + -(-chars_since_call // 3)
+    assert projected_old + MIN_GENERATION_TOKENS <= window, (
+        "the old constant no longer reproduces the accepted call this test is about"
+    )
+
+    # And the measured real size, at the ratio the replay found:
+    real_tokens = last_prompt_tokens + chars_since_call / 2.55
+    assert real_tokens > window

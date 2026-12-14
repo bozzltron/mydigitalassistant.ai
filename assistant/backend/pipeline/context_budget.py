@@ -29,7 +29,19 @@ CHARS_PER_TOKEN = 4
 # pre-call guard must never be generous, because the failure it prevents is a
 # hard 500. Measured on live 32k turns (2026-10-24/25): 94,623 chars →
 # 30,887 tokens, and 82,744 → 27,944 — i.e. 2.96–3.1 chars/token, not 4.
-PROJECTION_CHARS_PER_TOKEN = 3
+#
+# **2.5, not 3 (B-34, measured 2026-12-14).** Those live turns were mixed prose;
+# a JSON tool result tokenizes denser, and a tool result is what fills a context
+# until the guard matters. Measured against Ollama with the exact shape that
+# overflowed: 16,852 chars of JSON → 6,567 tokens (2.574 chars/token) and 66,006
+# → 25,928 (2.548); prose of the same size → 5.65. At 3 the guard projected the
+# 2026-11-04 scheduled turn at 29,796 and accepted it (limit 31,744); the real
+# prompt was ~33,679 tokens — 911 over the 32,768 window — and Ollama answered
+# 500 "no user query". 2.5 is the measured minimum rounded down, so the guard
+# can only err towards collapsing early, never towards sending an over-window
+# prompt. The cost is collapsing slightly sooner; the failure it prevents is a
+# dead scheduled run.
+PROJECTION_CHARS_PER_TOKEN = 2.5
 
 # The pre-call guard's hard floor. `RESERVED_OUTPUT_TOKENS` (4096) is the quality
 # target the content allowance already enforces; demanding it here would collapse
