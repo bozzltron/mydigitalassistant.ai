@@ -252,3 +252,59 @@ async def test_an_exhausted_loop_whose_wrap_up_answers_is_an_answer(tmp_path, mo
     payload = _finalize_payload(frames)
     assert payload["answer"].startswith("I found three files")
     assert payload["no_answer"] is False, "the model wrote this wrap-up; it is an answer"
+
+
+@pytest.mark.asyncio
+async def test_a_500_with_a_tool_result_is_retried_once_after_collapsing(
+    tmp_path, monkeypatch
+):
+    """B-48: a 5xx after the guard accepted the call compacts and retries once.
+
+    The 2026-11-04 scheduled prompt was accepted at a projected 29,796 and its
+    real size was over the window; Ollama answered 500. The 5xx fallback retries
+    with a *smaller model*, which would overflow the same prompt — what can answer
+    is a smaller prompt. The oldest tool results must be collapsed and the SAME
+    model retried, once.
+    """
+    from assistant.backend.pipeline import tool_executor
+    from assistant.backend.pipeline.tool_executor import ToolResult
+
+    async def fake_execute(name, args, **kwargs):
+        return ToolResult(success=True, data={"items": ["a.txt"]})
+
+    monkeypatch.setattr(tool_executor, "execute_tool", fake_execute)
+    monkeypatch.setattr(tool_executor, "format_tool_result", lambda result: "a.txt " * 400)
+
+    class Fails500Once(StubLLM):
+        def __init__(self):
+            super().__init__([])
+            self.n = 0
+
+        async def chat(self, messages, **kwargs):
+            self.calls.append({"messages": messages, **kwargs})
+            self.n += 1
+            if self.n == 1:
+                return _tool_call("list_files")
+            if self.n == 2:
+                request = httpx.Request("POST", "http://ollama/api/chat")
+                response = httpx.Response(500, request=request)
+                raise httpx.HTTPStatusError("boom", request=request, response=response)
+            return _answer("answered after collapsing")
+
+    llm = Fails500Once()
+    frames = []
+    async for frame in stream_tool_loop(
+        llm,
+        messages=[{"role": "user", "content": "what files do I have?"}],
+        tools=[{"type": "function", "function": {"name": "list_files", "parameters": {}}}],
+        model="big-model",
+        user_id="1",
+        session_id="s-compact",
+        max_turns=4,
+    ):
+        frames.append(frame)
+
+    finalize = [f for f in frames if '"type": "finalize"' in f]
+    assert finalize and "answered after collapsing" in finalize[-1]
+    # Three calls, all the same model: tool call, the 500, the retry.
+    assert [c["model"] for c in llm.calls] == ["big-model"] * 3

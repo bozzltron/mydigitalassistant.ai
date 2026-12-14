@@ -512,7 +512,7 @@ async def stream_tool_loop(
 
         return not action_performed(successful_tool_calls, action_kind)
 
-    def _collapse_for_the_next_call() -> None:
+    def _collapse_for_the_next_call(force: bool = False) -> bool:
         """Make room *before* the next call, not after the overflow.
 
         Ollama truncates an over-window prompt from the front, and the qwen3.8
@@ -526,22 +526,31 @@ async def stream_tool_loop(
         If even every result collapsed is too big, the prompt was already past
         the window; dropping history for this one call is a worse answer but not
         a failed turn.
+
+        `force=True` is the retry path (B-48): the model already answered 5xx, so
+        the projection is not trusted — it said the call would fit and it did not.
+        Returns whether anything actually changed.
         """
         nonlocal last_prompt_tokens, chars_since_call, tool_result_chars
         nonlocal tool_results_dropped, precall_collapsed
-        if not last_prompt_tokens or not context_window:
-            return
+        if not context_window:
+            return False
+        if not last_prompt_tokens and not force:
+            return False
 
         def projected() -> int:
             return last_prompt_tokens + -(-chars_since_call // PROJECTION_CHARS_PER_TOKEN)
 
-        if projected() + MIN_GENERATION_TOKENS <= context_window:
-            return
+        if not force and projected() + MIN_GENERATION_TOKENS <= context_window:
+            return False
 
         collapsed = 0
         freed = 0
         for old in tool_result_messages:
-            if projected() + MIN_GENERATION_TOKENS <= context_window:
+            fits = projected() + MIN_GENERATION_TOKENS <= context_window
+            # `force` means the model already 500'd, so the projection is not
+            # believed: collapse at least one result before letting `fits` stop us.
+            if fits and (not force or collapsed > 0):
                 break
             if old.content == DROPPED_TOOL_RESULT:
                 continue
@@ -578,6 +587,9 @@ async def stream_tool_loop(
             tool_result_chars = 0
             chars_since_call = 0
             last_prompt_tokens = 0
+            return True
+
+        return collapsed > 0
 
     def _project_outgoing(outgoing: list[ChatMessage]) -> tuple[int, str]:
         """The prompt size this call is expected to send, and how it was obtained.
@@ -628,6 +640,8 @@ async def stream_tool_loop(
             precall_collapsed,
         )
 
+    compact_retry_spent = False
+
     async def _chat_or_diagnose(**kwargs):
         """``llm_client.chat``, plus the diagnostic for the no-user-turn 500.
 
@@ -635,12 +649,38 @@ async def stream_tool_loop(
         path and forgotten on another. Nothing else changes: the arguments are the
         caller's, a success is returned unchanged, and every failure — target or
         not — is re-raised as the same exception object.
+
+        One exception, added for B-48: a retryable backend failure with a tool
+        result to collapse is first answered by collapsing the oldest results and
+        retrying the SAME model once. The 5xx on an over-window prompt is not
+        something the fallback model can answer — it would overflow too — but a
+        smaller prompt can. Spent at most once per turn.
         """
+        nonlocal compact_retry_spent
         try:
             return await llm_client.chat(**kwargs)
         except Exception as exc:
             if _is_no_user_query_error(exc):
                 _log_no_user_query_diagnostic(kwargs["messages"])
+            if (
+                _retryable_backend_error(exc)
+                and not compact_retry_spent
+                and any(m.content != DROPPED_TOOL_RESULT for m in tool_result_messages)
+                and _collapse_for_the_next_call(force=True)
+            ):
+                compact_retry_spent = True
+                logger.warning(
+                    "Backend %s on a call the pre-call guard accepted; collapsed tool "
+                    "results and retrying the same model once",
+                    type(exc).__name__,
+                )
+                reasoning_trace.append(
+                    f"model backend {type(exc).__name__}; collapsed context and retried"
+                )
+                try:
+                    return await llm_client.chat(**kwargs)
+                except Exception:
+                    logger.warning("Compact retry failed too; falling through")
             fallback = getattr(settings, "chat_fallback_model", "") or ""
             requested = kwargs.get("model") or loop_model
             if not _retryable_backend_error(exc) or not fallback or fallback == requested:
