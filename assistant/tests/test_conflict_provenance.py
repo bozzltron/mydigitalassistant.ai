@@ -56,12 +56,14 @@ class TestProvenanceIsRecorded:
         assert conflict.new_priority is not None
 
     @pytest.mark.asyncio
-    async def test_the_reliability_is_recorded_as_received_not_defaulted(self, store):
-        """`None` must stay `None`.
+    async def test_the_reliability_recorded_is_the_effective_one(self, store):
+        """The decision records the reliability it actually ran on (B-50).
 
-        The experiment's premise was that extraction supplies no reliability, so the
-        ladder falls through to recency. Recording a defaulted 0.5 instead would
-        destroy exactly the evidence needed to confirm or refute that.
+        It used to record the value *as received* — `None` stayed `None` — while
+        the ladder treated it as 0.5. B-50 made `upsert_slot` compute one effective
+        value (explicit, else `default_source_reliability(source_type)`) and use it
+        for the revision, the provenance and the update, so an unknown source
+        records 0.5 — the number the decision compared — rather than NULL.
         """
         user = await store.create_user("alice")
         frame = await store.create_frame("thing", "entity", owner_user_id=user.id)
@@ -72,9 +74,8 @@ class TestProvenanceIsRecorded:
         )
 
         assert conflict is not None
-        assert conflict.new_source_reliability is None, (
-            "the new side's reliability was defaulted; the decision can no longer be "
-            "audited for whether it ran on a real value or a fallback"
+        assert conflict.new_source_reliability == pytest.approx(0.5), (
+            "provenance must record the reliability the decision ran on"
         )
 
     @pytest.mark.asyncio

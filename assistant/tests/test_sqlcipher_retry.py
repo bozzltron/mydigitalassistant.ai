@@ -31,6 +31,11 @@ class _FakeConn:
         self.closed = False
         self.reads = 0
 
+    async def execute(self, sql, params=()):
+        # `open_checked_db` now runs `PRAGMA foreign_keys = ON` (B-52); the fake
+        # records nothing and returns a cursor-like None.
+        return None
+
     async def execute_fetchall(self, sql, params=()):
         self.reads += 1
         exc = self._failures.pop(0) if self._failures else None
