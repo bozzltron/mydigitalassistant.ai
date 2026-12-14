@@ -209,6 +209,14 @@ value (`brass tin`, with the frame and slot) and then added an aside about an
 earlier location. The counter is mention-based, so it cannot tell an aside from a
 hedge; the pre-registered bar is the asserted value, which was right.
 
+## Re-measurement after the complete `_run_turn` split
+
+Run 2026-12-13 on the finished function (988 → 226 lines, nine stages), same
+harness and bars, fresh probe account: **33/33, zero waste on every counter, zero
+hedged answers.** The goldens pin the events and rows per scenario; this pins the
+end-to-end behaviour across 36 turns, which is what makes "the split changed
+nothing" a measured claim rather than an intention.
+
 ## A scoring bug in this harness (disclosed, not hidden)
 
 The first pass scored `write` 0/3. That was wrong: `read` succeeded 3/3, which is
