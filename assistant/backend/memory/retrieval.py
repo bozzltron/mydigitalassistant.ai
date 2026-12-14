@@ -203,6 +203,7 @@ def format_memory_context(
     context: "MemoryContext",
     max_memory_chars: int | None = None,
     show_dates: bool = True,
+    kept_frames: list | None = None,
 ) -> str:
     """Format a MemoryContext as structured text for LLM injection.
 
@@ -274,12 +275,16 @@ def format_memory_context(
                 if _fits(lines, block, max_memory_chars, emitted):
                     lines.extend(block)
                     emitted += 1
+                    if kept_frames is not None:
+                        kept_frames.append(rf)
 
         for rf in other_frames[: settings.max_frames_in_prompt]:
             block = _frame_block(rf, context, show_dates)
             if _fits(lines, block, max_memory_chars, emitted):
                 lines.extend(block)
                 emitted += 1
+                if kept_frames is not None:
+                    kept_frames.append(rf)
 
     lines.extend(tail)
     return "\n".join(lines) if lines else "(no relevant memory found)"

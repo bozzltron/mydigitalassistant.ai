@@ -1081,11 +1081,19 @@ class Orchestrator:
         """
         plan_instructions = format_plan_for_prompt(plan)
         self_context = await self._get_self_context()
+        kept: list = []
+        rendered_memory = format_memory_context(
+            memory_context,
+            self._memory_char_budget(task_type, plan_instructions, self_context),
+            kept_frames=kept,
+        )
+        # B-54: what the trace reports and what the footer counts must be the
+        # memory the model was actually shown, not the candidate set the retriever
+        # returned. Budgeting drops whole frames; write the surviving ones back.
+        memory_context.formatted = rendered_memory
+        memory_context.retrieved_frames = kept
         system_prompt = build_system_prompt(
-            memory_context=format_memory_context(
-                memory_context,
-                self._memory_char_budget(task_type, plan_instructions, self_context),
-            ),
+            memory_context=rendered_memory,
             task_type=task_type,
             planinstructions=plan_instructions,
             self_context=self_context,
@@ -1216,9 +1224,17 @@ class Orchestrator:
             - system_prompt_overhead(task_type, plan_instructions, self_context)
             - len(suffix),
         )
+        kept: list = []
+        refitted_memory = format_memory_context(
+            memory_context, budget, kept_frames=kept
+        )
+        # B-54: the refit may drop more frames than the initial budget did; the
+        # trace and the footer count what is left after it, not before.
+        memory_context.formatted = refitted_memory
+        memory_context.retrieved_frames = kept
         rebuilt = (
             build_system_prompt(
-                memory_context=format_memory_context(memory_context, budget),
+                memory_context=refitted_memory,
                 task_type=task_type,
                 planinstructions=plan_instructions,
                 self_context=self_context,
