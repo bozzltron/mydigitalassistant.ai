@@ -165,12 +165,15 @@ cover *both* modes, which is why it exists.
 docker run -it --rm -v $(pwd):/app -w /app assistant ruff check .
 docker run -it --rm -v $(pwd):/app -v assistant-test-data:/app/data -w /app -e DATABASE_PATH=/app/data/assistant-test.db assistant pytest assistant/tests/ --timeout=20
 
-# Frontend
-# `-v $(pwd)/assistant:/assistant` backs the cross-tree contract test
-# (`uploadFormats.test.ts` reads SUPPORTED_UPLOAD_EXTS from the backend source).
-docker run -it --rm -v $(pwd)/frontend:/app -v $(pwd)/assistant:/assistant:ro -w /app assistant npm run lint
-docker run -it --rm -v $(pwd)/frontend:/app -v $(pwd)/assistant:/assistant:ro -w /app assistant npm run typecheck
-docker run -it --rm -v $(pwd)/frontend:/app -v $(pwd)/assistant:/assistant:ro -w /app assistant npm run test
+# Frontend — with host Node, NOT through the `assistant` image.
+# The image's runtime stage is python:3.11-slim and Node exists only in the
+# discarded frontend-builder stage, so every documented `docker run … npm` form
+# failed at container init with `exec: "npm": executable file not found` (exit 127).
+cd frontend && npm run check
+# Equivalent, and what the agents use: ./scripts/agent-gates.sh --frontend
+# The containerised form CI uses is in `run_ci.sh`: the `solid-dev` service
+# (node:22-alpine) with `assistant/` mounted read-only, because
+# `uploadFormats.test.ts` reads SUPPORTED_UPLOAD_EXTS from the backend source.
 ```
 
 `npm run check` runs lint + typecheck + tests in one pass. The typecheck gate is

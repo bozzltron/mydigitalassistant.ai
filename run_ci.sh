@@ -5,6 +5,22 @@
 
 set -e
 
+# Evidence: a failing run's output must outlive the terminal. A gate failure used
+# to be reproducible only by re-running it, and the file that held the two real
+# failures (`anim-full2.log`) was not one this script wrote. `set -e` alone would
+# let `| tee` mask a failure -- tee's status is the pipeline's -- so the status of
+# the command, not the tee, is what decides.
+LOG_DIR="${GATE_LOG_DIR:-${TMPDIR:-/tmp}/assistant-gates-$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$LOG_DIR"
+trap 'echo ""; echo "gate logs: $LOG_DIR"' EXIT
+
+run_logged() {
+  local name="$1"
+  shift
+  "$@" 2>&1 | tee "$LOG_DIR/$name.log"
+  return "${PIPESTATUS[0]}"
+}
+
 # The dead-code check runs in the image, not on the host: `ruff` is not guaranteed to be
 # installed on the machine running this (CI had none, and failed with exit 127), and the
 # image is where the pinned interpreter lives. Build it if this is a fresh checkout.
@@ -41,11 +57,11 @@ docker compose -f docker-compose.test.yml down --remove-orphans 2>/dev/null || t
 echo ""
 echo "=== Running CRITICAL-PATH tests (plain mode) ==="
 # Voice, run_now, correction, search extraction — must pass before full suite
-docker compose -f docker-compose.test.yml run --rm test-critical
+run_logged critical docker compose -f docker-compose.test.yml run --rm test-critical
 
 echo ""
 echo "=== Running FULL test suite in PLAIN mode (DB_KEY unset) ==="
-docker compose -f docker-compose.test.yml run --rm test-plain
+run_logged plain docker compose -f docker-compose.test.yml run --rm test-plain
 
 echo ""
 echo "=== Cleaning up between test runs ==="
@@ -53,7 +69,7 @@ docker compose -f docker-compose.test.yml down --remove-orphans 2>/dev/null || t
 
 echo ""
 echo "=== Running FULL test suite in ENCRYPTED mode (DB_KEY from .env) ==="
-docker compose -f docker-compose.test.yml run --rm test-encrypted
+run_logged encrypted docker compose -f docker-compose.test.yml run --rm test-encrypted
 
 echo ""
 echo "=== All CI checks passed ==="

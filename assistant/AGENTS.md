@@ -32,9 +32,11 @@ turn_timings: turn_total_ms=... episode_ms=... ... ttft_ms=...
 
 `turn_pregen` fires just before the generation call and is the total of the dead
 time in front of the first token. On the streaming path only, `ttft_ms` is the
-measured wait until the first delta. Both lines come from
-`Orchestrator._log_turn_timings`; `assistant/tests/test_turn_timings.py` pins them
-so the logging cannot be quietly demoted back to DEBUG.
+measured wait until the first delta. The two lines are built by different stages of
+the same loop since `_run_turn` was split: `turn_pregen` by
+`Orchestrator._build_turn_prompt`, `turn_timings` by `Orchestrator._finalise`.
+`assistant/tests/test_turn_timings.py` pins both — including that the loop still
+delegates to those stages — so the logging cannot be quietly demoted back to DEBUG.
 
 Read these before changing the hot path. The phases are LLM calls that already run
 concurrently in two groups — routing‖recall, then plan‖extraction — so each group

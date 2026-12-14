@@ -182,8 +182,11 @@ docker run -it --rm -v $(pwd):/app -v assistant-test-data:/app/data -w /app -e D
 
 **Frontend (TypeScript):**
 ```bash
-docker run -it --rm -v $(pwd)/frontend:/app -w /app assistant npm run test
+cd frontend && npm run check     # host Node; lint + typecheck + tests
 ```
+Do not run npm inside the `assistant` image: its runtime stage has no Node, so the
+container exits 127 before any test runs. The containerised form is in `run_ci.sh`
+(`solid-dev` service, node:22-alpine).
 
 #### 8.5 Evaluate Flaky Tests
 - Run failing tests 3x to confirm flakiness
@@ -200,7 +203,7 @@ docker run -it --rm -v $(pwd):/app -w /app assistant ruff check .
 
 **Frontend (TypeScript) — Principal TypeScript Engineer review:**
 ```bash
-docker run -it --rm -v $(pwd)/frontend:/app -w /app assistant npm run lint
+cd frontend && npm run lint      # host Node (see §8.4 for why not the image)
 # Code must pass principal TypeScript engineer standards: strict mode, no any, proper types
 ```
 
