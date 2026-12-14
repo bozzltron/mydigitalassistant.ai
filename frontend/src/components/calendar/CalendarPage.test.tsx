@@ -180,3 +180,27 @@ describe('CalendarPage', () => {
     expect(alert.textContent).toMatch(/not a valid iCalendar/)
   })
 })
+
+describe('CalendarPage month navigation', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('moves to the next and previous month and returns to today', async () => {
+    vi.mocked(getCalendar).mockResolvedValue(calendar())
+    render(() => <CalendarPage />)
+
+    const now = new Date()
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    await screen.findByRole('table', { name: monthLabel(now) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+    expect(screen.getByRole('table', { name: monthLabel(next) })).toBeTruthy()
+    expect(screen.getByText(monthLabel(next))).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    expect(screen.getByRole('table', { name: monthLabel(now) })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    expect(screen.getByRole('table', { name: monthLabel(now) })).toBeTruthy()
+  })
+})
