@@ -25,7 +25,7 @@ of it was built; this page is the record.
 | **Footprint** | **275 MB** (`Electron.app`) | **11 MB** binary (uses the system WebKit) | 0 — a browser tab | 0 |
 | **Memory with the app open** | **498 MB** across 7 processes | **112 MB** + ~35 MB WebKit web-content | one browser tab | one browser tab |
 | **Owns the backend** (`docker compose up`, wait for health, surface failure) | **Yes**, measured: started a stopped Compose project and reported `healthy` in **1.5 s**, reading Docker's own healthcheck so no TLS is involved. | Assessed, not measured: `std::process::Command` does the same; nothing about it is Tauri-specific. | **No** — a page cannot start a local process. | Manual: a terminal and `docker compose up -d`. |
-| **Self-signed Caddy cert** | Loads, with an 8-line `certificate-error` handler scoped to `localhost`. | Loads with no extra code — its macOS webview accepts the server trust. | Browser warning (the cert is untrusted: `curl` without `-k` fails). | Browser warning. |
+| **Local Caddy cert** | Loads with no override — the cert is now trusted (B-44). | Loads with no extra code. | Loads with no warning once `scripts/local-cert.sh` has run. | Loads with no warning once `scripts/local-cert.sh` has run. |
 | **Update path** | `electron-updater` → a remote feed. Must stay opt-in under the no-phone-home rule. | `tauri-plugin-updater` → a remote feed, same rule. | Browser-managed. | None. |
 | **Cross-platform** | macOS measured here. Windows/Linux need CI runners with their SDKs. | Same. Rust toolchain added to the build path. | — | — |
 
@@ -68,11 +68,11 @@ were load-bearing. They are not: the shell has no Node code beyond spawning
 
 ## Prerequisites this measurement found (independent of the shell)
 
-1. **Trust the local certificate once.** Today the cert is untrusted: `curl`
-   without `-k` fails and every browser warns. Electron needed a scoped override;
-   Tauri happened to accept it. A trusted local cert (mkcert, or `caddy trust`)
-   removes the warning for the browser path *and* the per-shell overrides. This is
-   the highest-value fix whichever packaging wins.
+1. ~~**Trust the local certificate once.**~~ **Done (B-44).** `scripts/local-cert.sh`
+   issues a mkcert-signed leaf with SANs (`localhost`, `127.0.0.1`, `::1`) and trusts
+   the local CA once. `curl` without `-k` returns 200 on both 8443 and 8444, and the
+   Electron `certificate-error` override is deleted — it existed only because the
+   cert was untrusted.
 2. **The shell must own Docker.** The backend is a Compose project; measured
    cold start is 1.2 s from container start to `Assistant started`, and a shell
    can wait on Docker's healthcheck rather than polling the app. A missing Docker
@@ -97,7 +97,7 @@ were load-bearing. They are not: the shell has no Node code beyond spawning
 
 ## Method
 
-- Electron: `BrowserWindow` + scoped `certificate-error` handler; cold start from
+- Electron: `BrowserWindow` (no certificate override — the local cert is trusted, B-44); cold start from
   `process.uptime()` at `did-finish-load`; memory summed over its process tree.
 - Tauri: `build.frontendDist` pointing at `https://localhost:8444/`, cold start
   from `Instant` in `main()` to `PageLoadEvent::Finished`; memory = binary RSS +

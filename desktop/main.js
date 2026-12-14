@@ -472,24 +472,6 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus()
   })
 
-  // Caddy serves a self-signed certificate for localhost. Trust is scoped to
-  // loopback, never disabled globally.
-  app.on('certificate-error', (event, _webContents, url, _error, _cert, callback) => {
-    const host = (() => {
-      try {
-        return new URL(url).hostname
-      } catch {
-        return ''
-      }
-    })()
-    if (host === 'localhost' || host === '127.0.0.1') {
-      event.preventDefault()
-      callback(true)
-    } else {
-      callback(false)
-    }
-  })
-
   app.whenReady().then(async () => {
     updater = createUpdater({
       autoUpdater,

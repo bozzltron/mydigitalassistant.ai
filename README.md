@@ -187,8 +187,10 @@ Operator detail, including the first-run `.env` and the brain-volume guard, is i
 
 3. **Open the assistant:** https://localhost:8443
 
-   The TLS certificate is self-signed for localhost, so your browser will warn
-   once — accept it for this origin.
+   Run `./scripts/local-cert.sh` once per machine (it uses `mkcert`, already
+   installed on this host): it issues a certificate signed by a local CA and
+   trusts that CA, so the browser loads `https://localhost:8443` with no warning.
+   Without it the old self-signed cert is untrusted and the browser warns.
 
 4. **Check health:**
 
