@@ -70,8 +70,14 @@ services:
     environment:
       - DATABASE_PATH=/app/data/assistant-test.db
       - DB_KEY=
-      # See conftest.pytest_sessionfinish: exits after the summary so a lingering
-      # aiosqlite thread cannot hang the gate.
+      # `ASSISTANT_TEST_HARD_EXIT` makes pytest exit immediately after printing the
+      # summary, so a lingering aiosqlite thread cannot hang the gate. That exit
+      # discards *buffered* stdout, and stdout is block-buffered whenever it is a pipe
+      # — which it is under `run_ci.sh`'s tee. Without this, the kept log ends in the
+      # warnings and has no `N passed` line at all: the gate keeps evidence of the
+      # failures but not of the run. Unbuffered, the summary is written as printed.
+      - PYTHONUNBUFFERED=1
+      - PYTHONUNBUFFERED=1
       - ASSISTANT_TEST_HARD_EXIT=1
     command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short --timeout=20']
     user: root
@@ -91,6 +97,7 @@ services:
       - .env
     environment:
       - DATABASE_PATH=/app/data/assistant-test-encrypted.db
+      - PYTHONUNBUFFERED=1
       - ASSISTANT_TEST_HARD_EXIT=1
     command: ["sh", "-c", 'pip install -e ".[dev]" && pytest assistant/tests/ -q --tb=short --timeout=20']
     user: root
