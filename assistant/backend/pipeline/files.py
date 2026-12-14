@@ -947,25 +947,30 @@ async def apply_file_to_memory(
         if stale_rows:
             await store.prune_frames(stale_rows)
 
-    await store.upsert_slot(
+    # B-49: deterministic file shape is a derivation, not a claim. Going through
+    # `upsert_slot` put it through belief revision, where a re-read of the same
+    # file competed with the promoted old value and lost — the audit measured 261
+    # size/profile conflicts on zero disputes. `set_derived_slot` writes the new
+    # value over the old with no conflict and no confidence bump.
+    await store.set_derived_slot(
         frame_id=frame.id, key="file_name", value=display_name,
-        source_type=source_type, source_reliability=source_reliability,
+        source_type=source_type,
     )
-    await store.upsert_slot(
+    await store.set_derived_slot(
         frame_id=frame.id, key="file_size", value=str(len(content_bytes)),
-        source_type=source_type, source_reliability=source_reliability,
+        source_type=source_type,
     )
-    await store.upsert_slot(
+    await store.set_derived_slot(
         frame_id=frame.id, key="file_ext", value=ext,
-        source_type=source_type, source_reliability=source_reliability,
+        source_type=source_type,
     )
     # The sandbox-relative path (for an upload, the flattened on-disk name —
     # uploads have no subdirectories). read_file step 2 maps a frame name to this
     # value, and list_files reports it, so a nested tool-written file
     # ('notes/x.txt') must keep its path here, not just its basename.
-    await store.upsert_slot(
+    await store.set_derived_slot(
         frame_id=frame.id, key="file_safe_name", value=safe_filename,
-        source_type=source_type, source_reliability=source_reliability,
+        source_type=source_type,
     )
 
     # The deterministic profile: what the file IS, computed rather than inferred.
@@ -977,9 +982,9 @@ async def apply_file_to_memory(
     # CPU-bound like the extractor above, so it runs off-thread for the same
     # reason: a large file must not block the event loop.
     profile = await asyncio.to_thread(build_profile, ext, content_bytes)
-    await store.upsert_slot(
+    await store.set_derived_slot(
         frame_id=frame.id, key="file_profile", value=json.dumps(profile),
-        source_type=source_type, source_reliability=source_reliability,
+        source_type=source_type,
     )
 
     entity_cap = settings.file_max_entity_slots
@@ -993,14 +998,14 @@ async def apply_file_to_memory(
     row_count = 0
     if ext == "csv" and extraction_result.row_data:
         row_count = len(extraction_result.row_data)
-        await store.upsert_slot(
+        await store.set_derived_slot(
             frame_id=frame.id, key="row_count", value=str(row_count),
-            source_type=source_type, source_reliability=source_reliability,
+            source_type=source_type,
         )
-        await store.upsert_slot(
+        await store.set_derived_slot(
             frame_id=frame.id, key="columns",
             value=json.dumps(list(extraction_result.row_data[0].keys())),
-            source_type=source_type, source_reliability=source_reliability,
+            source_type=source_type,
         )
         row_frame_cap = settings.csv_max_row_frames
         if row_count > row_frame_cap:

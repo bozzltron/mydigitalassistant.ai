@@ -166,3 +166,44 @@ def test_format_memory_context_renders_the_profile_not_raw_json():
     assert "profile: csv" in formatted
     assert "state: TX 30, CA 10" in formatted
     assert '"kind"' not in formatted  # the raw JSON slot is not dumped
+
+
+@pytest.mark.asyncio
+async def test_editing_a_file_replaces_its_metadata_with_no_conflict(store):
+    """B-49: deterministic file shape is a derivation, not a claim to revise.
+
+    The audit measured 261 size/profile conflicts on zero disputes: re-reading the
+    same file promoted the old value (repeat discount, 0.5 -> 0.65), then an edit
+    with different content arrived at 0.5 and LOST the ladder — the stale metadata
+    beat the current file.
+    """
+    from assistant.backend.pipeline.files import apply_file_to_memory
+
+    user = await store.create_user("b49_user")
+    common = dict(
+        frame_name="file_b49.csv",
+        safe_filename="b49.csv",
+        ext="csv",
+        user_id=user.id or 1,
+        source_type="file_create",
+        source_reliability=0.8,
+    )
+    first = "email,state\n" + "\n".join(f"a{i}@x.com,TX" for i in range(5))
+    edited = "email,state\n" + "\n".join(f"b{i}@x.com,TX" for i in range(12))
+
+    await apply_file_to_memory(store, content_bytes=first.encode(), **common)
+    # A second read of the same bytes: this is what used to promote the old value.
+    await apply_file_to_memory(store, content_bytes=first.encode(), **common)
+    summary = await apply_file_to_memory(store, content_bytes=edited.encode(), **common)
+
+    slots = {s.key: s.value for s in await store.get_slots_for_frame(summary["frame_id"])}
+    assert slots["file_size"] == str(len(edited.encode())), "stale file_size beat the edited file"
+    assert slots["row_count"] == "12"
+
+    metadata_keys = {
+        "file_name", "file_size", "file_ext", "file_safe_name", "file_profile",
+        "row_count", "columns",
+    }
+    conflicts = await store.get_conflicts_for_frame(summary["frame_id"])
+    meta = [c for c in conflicts if c.slot_key in metadata_keys]
+    assert meta == [], f"deterministic metadata created conflicts: {[c.slot_key for c in meta]}"
