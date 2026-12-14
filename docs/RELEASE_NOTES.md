@@ -1,5 +1,60 @@
 # MyDigitalAssistant.ai — release notes
 
+## v0.11.24-alpha
+
+**qwen4 is the chat/tools model, a correction now beats the value it corrects, and the
+900-line loop is nine named stages.**
+
+- **The fleet is qwen4.** `qwen4:35b-a3b-q4_K_M` is the default chat and tools model in
+  code, compose and `.env`; MAX is off (`MAX_MODEL` empty) so the 27B no longer competes
+  for memory; `qwen3.5:9b` stays as the 5xx fallback and revert path. Chosen on measured
+  latency at realistic context (21.6 s vs 115 s), not on measured quality — the quality
+  harness tied all three models. See `docs/MODEL_SELECTION.md` and
+  `assistant/experiments/qwen4/result.md`.
+- **A user's correction now wins.** Told the spare key was in the blue drawer, then the
+  green box, then the brass tin, the assistant answered "blue drawer" every time. Three
+  causes were fixed: the same fact landed on three frames; a correction arrived as
+  search-level reliability (`conversation` had no reliability entry) while its
+  priority defaulted to the forgotten floor; and the prompt told the model to prefer
+  episodes over slots. A same-speaker contradiction now resolves on recency before the
+  belief ladder, and a question can no longer overwrite a fact with the placeholder
+  `unknown`.
+- **A failed run no longer lies in memory.** A scheduled run whose generation failed
+  still filed the failure sentence as the assistant's episode, and an exhausted loop
+  whose wrap-up failed was recorded as a completed run. Both now fail properly (B-29,
+  B-30); a 5xx after an accepted projection gets one compact retry of the same model
+  before falling back (B-48), and the pre-call projection is 2.5 chars/token measured
+  on JSON tool results (B-34).
+- **`_run_turn` is nine stages.** The single cognitive loop went from 988 to 226 lines
+  (`_open_turn`, `_classify_and_recall`, `_plan_and_extract`, `_resolve_turn_kind`,
+  `_assemble_turn_prompt`, `_search_for_turn`, `_build_turn_prompt`, `_generate`,
+  `_finalise`) behind a golden-characterisation test that compares the events and rows
+  of a turn byte-for-byte. The 12×3 pipeline harness still measures 33/33 with zero
+  wasted cycles.
+- **Memory hygiene from the audit sweep.** File metadata is derived, not revised
+  (B-49); revisions carry the source's default reliability (B-50); the embedding top-up
+  detects stale content, not only stale counts (B-51); the shared connection helper
+  enforces foreign keys (B-52); summarisation prioritises missing and stale sessions
+  (B-53); the trace reports the memory that was actually rendered, not the candidate
+  set (B-54).
+- **Per-account encryption and portable backups.** A key decides encryption: a brain
+  with a key is never opened plain, `assistant db encrypt` migrates an existing brain,
+  and backup/restore key bundles by the brain's key rather than the legacy `DB_KEY`.
+- **The loop stops repeating itself.** A repeating tool call is answered from the
+  transcript instead of re-run, the loop brakes and answers after two stalled rounds,
+  and a backend 500 retries once with the fallback model (was: an empty turn).
+- **Observability and the gate.** `action_ms` timing for the routing group's third
+  member (B-32), a test pinning that the group really runs concurrently (B-35), a
+  durable rotating log file so evidence survives a rebuild (B-28), gate pytest output
+  kept on disk (B-08), and `gates.<gate>.hits` derived from the ledger at commit (B-37).
+- **Trusted local certificate.** `scripts/local-cert.sh` issues a mkcert certificate
+  with SANs and trusts the CA once; browsers load `https://localhost` without a warning
+  and the Electron `certificate-error` override is deleted (desktop shell **0.1.1**).
+- **Smaller:** reduced-motion for every animation (B-13), month-to-month calendar
+  navigation pinned by tests (B-42), arrival-marker regression tests (B-11, B-12), the
+  documented frontend gate now actually runs (`cd frontend && npm run check`, B-10),
+  and `human_minutes` removed from the workflow (B-36).
+
 ## v0.11.23-alpha
 
 **A desktop app that owns the Docker stack, a calendar view over the file the agent
