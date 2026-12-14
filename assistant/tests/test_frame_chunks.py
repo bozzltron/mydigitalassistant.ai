@@ -426,7 +426,8 @@ async def test_a_corrected_slot_replaces_what_the_frame_answers(tmp_path):
     assert frame.id in await ranks(old)
     assert frame.id not in await ranks(new)
 
-    # The housekeeping check cannot see this one, and correctly does nothing.
+    # No edit has happened yet, so the top-up still sees nothing stale (the
+    # count is unchanged and nothing is newer than the vectors).
     assert await store.embed_stale_frames(embed, MODEL) == 0
     assert frame.id in await ranks(old)
 
@@ -458,3 +459,39 @@ async def test_a_frame_that_loses_slots_is_picked_up(tmp_path):
     assert await store.embed_stale_frames(embed, MODEL) == 1
     assert await store.count_frame_embedding_chunks(fid, MODEL) == 1
 
+
+
+async def test_a_value_edit_makes_the_frame_stale_for_the_top_up(tmp_path):
+    """B-51: a slot newer than its vectors is stale even when the count matches.
+
+    The count-only check measured 0 stale frames while 140 live frames had slot
+    updates newer than their vectors. This is the freshness half.
+    """
+    store = await _store(tmp_path)
+    frame = await store.create_frame("why_not", "entity")
+    await store.upsert_slot(frame.id, "label", "Nonesuch Records")
+    for i in range(6):
+        await store.upsert_slot(frame.id, f"key_{i}", "filler")
+    embed, _ = await _embedder()
+    await store.embed_frames([frame.id], embed, MODEL)
+
+    # The vectors were written before the edit. Timestamps are second-precision,
+    # so backdate them to make the ordering explicit.
+    async with store._connect() as db:
+        await db.execute(
+            "UPDATE frame_embeddings SET updated_at = datetime('now', '-1 hour') "
+            "WHERE frame_id = ?",
+            (frame.id,),
+        )
+        await db.commit()
+
+    # Same slot count, new value — the case count alone cannot see.
+    await store.upsert_slot(frame.id, "label", "Friend Music Records")
+
+    assert await store.embed_stale_frames(embed, MODEL) == 1
+    new = await embed("entity: why_not\n  label = Friend Music Records")
+    ranks = [
+        f.id
+        for f, _, _ in await store.search_similar_frames(new, None, MODEL, 5, 0.05)
+    ]
+    assert frame.id in ranks, "the frame still answers to the old text"

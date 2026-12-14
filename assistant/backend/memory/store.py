@@ -1109,10 +1109,11 @@ class MemoryStore:
         notices. Rather than audit call sites -- and rely on every future one
         remembering -- this checks the invariant directly: a frame's stored
         vector count must equal what its slots imply (1 below the threshold,
-        1 + slot count at or above it).
+        1 + slot count at or above it), **and** no slot may be newer than its
+        vectors (B-51 — a value edit keeps the count, so count alone missed it).
 
-        The check is two grouped counts, so it stays cheap on a full pass.
-        Returns how many frames were re-embedded.
+        The check is grouped counts plus two MAX(updated_at), so it stays cheap
+        on a full pass. Returns how many frames were re-embedded.
         """
         async with self._connect() as db:
             rows = await db.execute_fetchall(
@@ -1120,21 +1121,29 @@ class MemoryStore:
                 SELECT f.id
                 FROM frames f
                 LEFT JOIN (
-                    SELECT frame_id, COUNT(*) AS n
+                    SELECT frame_id, COUNT(*) AS n, MAX(updated_at) AS latest
                     FROM slots GROUP BY frame_id
                 ) s ON s.frame_id = f.id
                 LEFT JOIN (
-                    SELECT frame_id, COUNT(*) AS n
+                    SELECT frame_id, COUNT(*) AS n, MAX(updated_at) AS latest
                     FROM frame_embeddings
                     WHERE embedding_model = ?
                     GROUP BY frame_id
                 ) e ON e.frame_id = f.id
                 WHERE f.deleted_at IS NULL
                   AND f.priority > 0
-                  AND COALESCE(e.n, 0) != CASE
-                        WHEN COALESCE(s.n, 0) < ? THEN 1
-                        ELSE COALESCE(s.n, 0) + 1
-                      END
+                  AND (
+                    COALESCE(e.n, 0) != CASE
+                          WHEN COALESCE(s.n, 0) < ? THEN 1
+                          ELSE COALESCE(s.n, 0) + 1
+                        END
+                    -- B-51: content freshness, not only vector count. A slot whose
+                    -- value changed keeps the count, so the old check saw nothing
+                    -- (the audit measured 140 frames whose slots were newer than
+                    -- their vectors). The timestamps are UTC ISO text, so text
+                    -- comparison is chronological.
+                    OR COALESCE(s.latest, '') > COALESCE(e.latest, '')
+                  )
                 ORDER BY f.updated_at DESC
                 LIMIT ?
                 """,
