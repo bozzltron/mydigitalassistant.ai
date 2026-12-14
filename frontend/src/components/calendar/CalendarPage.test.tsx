@@ -204,3 +204,33 @@ describe('CalendarPage month navigation', () => {
     expect(screen.getByRole('table', { name: monthLabel(now) })).toBeTruthy()
   })
 })
+
+describe('CalendarPage task chips are keyboard reachable', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('focuses a task chip with the keyboard', async () => {
+    // B-43 residual: the chip is a plain <a href="/tasks">. A link is natively
+    // focusable and Enter follows it — this pins that nothing sets tabindex=-1 or
+    // replaces it with a click-only element, so Tab/Enter really do reach it.
+    vi.mocked(getCalendar).mockResolvedValue(
+      calendar({
+        tasks: [
+          {
+            id: 1,
+            name: 'briefing',
+            next_run: `${today}T08:00:00`,
+            last_run: null,
+            enabled: true,
+          },
+        ],
+      })
+    )
+
+    render(() => <CalendarPage />)
+
+    const chip = await screen.findByRole('link', { name: /briefing/ })
+    chip.focus()
+    expect(document.activeElement).toBe(chip)
+    expect(chip.getAttribute('tabindex')).not.toBe('-1')
+  })
+})
