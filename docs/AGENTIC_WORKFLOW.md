@@ -538,8 +538,10 @@ to run:
 - **`dispatched`** — whether the gate actually ran. A gate that was never dispatched is
   **unmeasured**, never `0 hits`. Without this field the 6-run kill criterion deletes gates
   nobody invoked, which is how the reviewer would have been retired before its first run.
-- **`rows` / `hits`** — the verifier counts these from the ledger: rows opened, and rows that
-  survived (not rejected). `precision = hits / rows`.
+- **`rows` / `hits`** — derived from the ledger by `scripts/ledger-audit.py --fill-hits`,
+  which `agent-gates.sh` runs at commit, before the schema test: rows opened, and rows
+  that survived (not rejected). The verifier writes `hits: null` and does not count them
+  itself — a session scoring its own precision is what `B-19` forbids. `precision = hits / rows`.
 - **`msgs` / `tok_in` / `tok_out`** — the orchestrator fills these from the harness store,
   because the verifier has no access to it and only the dispatcher holds the session ids.
 - **Token accounting has a trap.** `tokens.input` is the *uncached* delta; providers that

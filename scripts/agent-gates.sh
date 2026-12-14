@@ -63,7 +63,12 @@ if [ "$MODE" = "full" ]; then
   run_id="$(git log -1 --format=%B 2>/dev/null | sed -n 's/^Run-ID: *//p' | head -1)"
   if [ -n "$run_id" ]; then
     echo "== full gates: ledger audit ($run_id) =="
-    ./scripts/ledger-audit.py --run "$run_id"
+    # Fill gates.<gate>.rows/hits from the ledger BEFORE pytest's schema test runs.
+    # The verifier writes `hits: null` and nothing filled it, so every run's first
+    # log line went red until a human typed the numbers in (B-37). The numbers are
+    # derived from the ledger, not self-reported — a fill is a change to log.jsonl,
+    # so the gate reports a dirty tree and the commit carries it.
+    ./scripts/ledger-audit.py --run "$run_id" --fill-hits
   else
     echo "== full gates: ledger audit — no Run-ID trailer in HEAD, nothing to audit =="
   fi

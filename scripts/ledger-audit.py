@@ -367,6 +367,100 @@ def _count(ledger_path: Path) -> tuple[int, int]:
     return rows, hits
 
 
+def _count_by_gate(ledger_path: Path) -> dict[str, tuple[int, int]]:
+    """(rows, hits) per gate, derived from the ledger's `src` column.
+
+    Same rule as `_count`: a row counts as a hit when it is closed and not
+    rejected. The `src` prefix on each row *is* the gate that opened it, so this
+    is the attribution the log line's per-gate numbers need — B-37: the verifier
+    wrote `hits: null` and the dispatcher filled it by hand, which is a number
+    nobody owned.
+    """
+    text = ledger_path.read_text(encoding="utf-8")
+    amendments, _ = _amendments(text)
+    out: dict[str, tuple[int, int]] = {}
+    in_amendments = False
+    for line in text.splitlines():
+        if ANY_HEADING.match(line):
+            in_amendments = bool(AMENDMENT_HEADING.match(line))
+            continue
+        if in_amendments or not ROW.match(line):
+            continue
+        cells_ = cells(line)
+        if len(cells_) != 8:
+            continue
+        gate = cells_[1].strip().strip("*`").lower()
+        rid, disposition, closed = cells_[0], cells_[6], cells_[7]
+        amendment = amendments.get(rid) or {}
+        disposition = amendment.get("disposition") or disposition
+        rows, hits = out.get(gate, (0, 0))
+        rows += 1
+        if closed.strip() and not disposition.strip("*` ").lower().startswith("reject"):
+            hits += 1
+        out[gate] = (rows, hits)
+    return out
+
+
+def fill_hits(run_id: str, ledger_path: Path, log_path: Path) -> list[str]:
+    """Write `gates.<gate>.rows/hits` into the run's log line from the ledger.
+
+    B-37. The verifier writes `hits: null`; nothing filled it before the schema
+    test, so every run's first log line failed the test until a human typed the
+    numbers in. This derives them from the ledger instead — a number the counting
+    session did not author, which is what `B-19` requires.
+
+    Only gates marked `dispatched: true` are filled: a gate that did not run
+    opened nothing, and writing rows on it is the exact shape the schema test
+    rejects. If the ledger holds rows for a gate the log says was not dispatched,
+    that disagreement is reported rather than papered over.
+    """
+    messages: list[str] = []
+    by_gate = _count_by_gate(ledger_path)
+
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    hit_line = None
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if entry.get("run_id") == run_id:
+            hit_line = index
+    if hit_line is None:
+        return [f"no log.jsonl line for run {run_id!r}; nothing to fill"]
+
+    entry = json.loads(lines[hit_line])
+    gates = entry.get("gates") or {}
+    for name, record in gates.items():
+        if not isinstance(record, dict):
+            continue
+        rows, hits = by_gate.get(name.lower(), (0, 0))
+        if record.get("dispatched") is False:
+            if rows:
+                messages.append(
+                    f"{name}: ledger has {rows} rows but the log says not dispatched"
+                )
+            record["rows"], record["hits"] = 0, 0
+            continue
+        if record.get("rows") != rows or record.get("hits") != hits:
+            messages.append(
+                f"{name}: rows {record.get('rows')} -> {rows}, "
+                f"hits {record.get('hits')} -> {hits}"
+            )
+        record["rows"], record["hits"] = rows, hits
+
+    # gates present in the ledger but absent from the log's gates object
+    for gate, (rows, _hits) in by_gate.items():
+        if gate not in {k.lower() for k in gates}:
+            messages.append(f"{gate}: {rows} rows in the ledger, no such gate in the log")
+
+    lines[hit_line] = json.dumps(entry, ensure_ascii=False)
+    log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return messages
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Audit a run's ledger.")
     parser.add_argument("--run", help="run ID, e.g. 2026-10-29-si03")
@@ -380,6 +474,12 @@ def main(argv: list[str]) -> int:
         help="print `rows=N hits=M` derived from the ledger's closed cells (for the "
              "log line, which the dispatcher fills at commit)",
     )
+    parser.add_argument(
+        "--fill-hits",
+        action="store_true",
+        help="derive gates.<gate>.rows/hits from the ledger and write them into the "
+             "run's log.jsonl line before auditing (B-37)",
+    )
     args = parser.parse_args(argv)
 
     resolved = _resolve(args)
@@ -387,6 +487,11 @@ def main(argv: list[str]) -> int:
         print("ledger-audit: nothing to audit (no ledger found)", file=sys.stderr)
         return 2
     ledger, backlog, log, root = resolved
+
+    if args.fill_hits:
+        run_id = args.run or ledger.parent.name
+        for message in fill_hits(run_id, ledger, log):
+            print(f"ledger-audit: fill — {message}")
 
     problems, rows = audit(ledger, backlog=backlog, log=log, root=root)
     if args.hits:

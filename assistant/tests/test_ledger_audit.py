@@ -261,3 +261,78 @@ def test_a_missing_path_without_the_removed_marker_still_fails(env):
     build, run = env
     problems, _ = run(build(row(disposition="fix `notes/parked.md`")))
     assert any("none of those exist" in p for p in problems), problems
+
+
+# --- B-37: the commit-time fill of gates.<gate>.rows/hits --------------------
+
+def _closed_row(rid, src, closed="done", disposition="fix `README.md`"):
+    """A ledger row with a `closed` cell, so it counts as a hit."""
+    return (
+        f"| {rid} | {src} | S2 | a defect | `README.md` | wrong if the test passes "
+        f"| {disposition} | {closed} |\n"
+    )
+
+
+def _log_line(run_id, gates):
+    return {"run_id": run_id, "verdict": "PASS", "gates": gates}
+
+
+def _gates(reviewer_dispatched=True, tester_dispatched=False):
+    return {
+        "reviewer": {"dispatched": reviewer_dispatched, "rows": 0, "hits": None},
+        "tester": {"dispatched": tester_dispatched, "rows": 0, "hits": 0},
+    }
+
+
+def test_fill_hits_writes_the_counts_the_ledger_derives(env):
+    """B-37: the numbers come from the ledger, not from the verifier's self-report.
+
+    The verifier writes `hits: null`; before this the gate failed the schema test on
+    every run's first log line until a human typed the numbers in.
+    """
+    build, _run = env
+    run_id = "2026-01-01-abcd"
+    rows = (
+        _closed_row("r-01", "reviewer")          # closed -> a hit
+        # open -> a row, not a hit
+        + _closed_row("r-02", "reviewer", closed="", disposition="fix `README.md`")
+    )
+    ledger = build(rows, log_entries=[_log_line(run_id, _gates())])
+
+    messages = ledger_audit.fill_hits(run_id, ledger, ledger.parents[1] / "log.jsonl")
+
+    entry = json.loads((ledger.parents[1] / "log.jsonl").read_text().strip())
+    assert entry["gates"]["reviewer"]["rows"] == 2
+    assert entry["gates"]["reviewer"]["hits"] == 1
+    assert entry["gates"]["tester"] == {"dispatched": False, "rows": 0, "hits": 0}
+    assert any("reviewer" in m for m in messages), messages
+
+
+def test_fill_hits_reports_rows_for_a_gate_that_did_not_run(env):
+    """A gate the log says was not dispatched must not be given its rows."""
+    build, _run = env
+    run_id = "2026-01-01-abcd"
+    ledger = build(
+        _closed_row("r-01", "tester") + _closed_row("r-02", "reviewer"),
+        log_entries=[_log_line(run_id, _gates(tester_dispatched=False))],
+    )
+
+    messages = ledger_audit.fill_hits(run_id, ledger, ledger.parents[1] / "log.jsonl")
+
+    entry = json.loads((ledger.parents[1] / "log.jsonl").read_text().strip())
+    assert entry["gates"]["tester"]["rows"] == 0
+    assert entry["gates"]["tester"]["hits"] == 0
+    assert any("tester" in m and "not dispatched" in m for m in messages), messages
+
+
+def test_fill_hits_is_idempotent(env):
+    build, _run = env
+    run_id = "2026-01-01-abcd"
+    ledger = build(_closed_row("r-01", "reviewer"), log_entries=[_log_line(run_id, _gates())])
+    log = ledger.parents[1] / "log.jsonl"
+
+    ledger_audit.fill_hits(run_id, ledger, log)
+    first = log.read_text()
+    ledger_audit.fill_hits(run_id, ledger, log)
+
+    assert log.read_text() == first, "a second fill changed the line"
