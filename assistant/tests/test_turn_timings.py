@@ -173,11 +173,21 @@ def streaming_source() -> str:
     from assistant.backend.pipeline import orchestrator as orch_module
 
     loop = inspect.getsource(orch_module.Orchestrator._run_turn)
-    finalise = inspect.getsource(orch_module.Orchestrator._finalise)
-    # The delegation is part of the invariant: if `_run_turn` stopped calling the
-    # stage, the assembled source would describe code the turn never reaches.
-    assert "_finalise(" in loop, "_run_turn no longer delegates to _finalise"
-    return loop + "\n" + finalise
+    stages = {
+        "assembly": (
+            orch_module.Orchestrator._assemble_turn_prompt,
+            "_assemble_turn_prompt(",
+        ),
+        "prompt": (orch_module.Orchestrator._build_turn_prompt, "_build_turn_prompt("),
+        "finalise": (orch_module.Orchestrator._finalise, "_finalise("),
+    }
+    parts = [loop]
+    for label, (fn, call) in stages.items():
+        # The delegation is part of the invariant: if `_run_turn` stopped calling a
+        # stage, the assembled source would describe code the turn never reaches.
+        assert call in loop, f"_run_turn no longer delegates to the {label} stage"
+        parts.append(inspect.getsource(fn))
+    return "\n".join(parts)
 
 
 class TestStreamingPathIsInstrumented:
@@ -257,12 +267,18 @@ class TestNonStreamingPathIsInstrumented:
 
         loop_source = inspect.getsource(orch_module.Orchestrator._run_turn)
         finalise_source = inspect.getsource(orch_module.Orchestrator._finalise)
-        assert "turn_pregen:" in loop_source
+        prompt_source = inspect.getsource(orch_module.Orchestrator._build_turn_prompt)
+        # `turn_pregen` moved with the pre-generation work it measures.
+        assert "turn_pregen:" in prompt_source
+        assert "_build_turn_prompt(" in loop_source, (
+            "the loop no longer reaches the stage that logs turn_pregen"
+        )
         assert "_log_turn_timings" in finalise_source
         assert "_finalise(" in loop_source, "the loop stopped calling the timing stage"
         # Search is logged inside the pre-generation span, so a slow search turn
-        # cannot hide behind a low pregen_ms.
-        assert "search_ms" in loop_source
+        # cannot hide behind a low pregen_ms. The span is emitted by the prompt
+        # stage, which is where `search_ms` is written now.
+        assert "search_ms" in prompt_source
 
 
 class TestEachPhaseReportsItsOwnCost:

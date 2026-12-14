@@ -47,10 +47,17 @@ class TestPromptAssemblyIsShared:
             assert (
                 "format_memory_context(" not in source
             ), f"{name} inlines prompt assembly instead of using the shared loop"
-        # The loop is where assembly lives now, and it must use the helper.
+        # The loop is where assembly lives, one level down since the split: it
+        # reaches the stage, and the stage uses the helper. Asserting the chain
+        # rather than the call's address keeps the invariant ("inside the one
+        # loop") without pinning which function holds the line.
         loop = _function_source(Orchestrator._run_turn)
-        assert "_assemble_prompt(" in loop
-        assert "memory_context=format_memory_context(" not in loop
+        assert "_assemble_turn_prompt(" in loop, (
+            "_run_turn no longer reaches the assembly stage"
+        )
+        assembly = _function_source(Orchestrator._assemble_turn_prompt)
+        assert "_assemble_prompt(" in assembly
+        assert "memory_context=format_memory_context(" not in assembly
 
     def test_scheduled_path_delegates_to_the_single_loop(self):
         """The scheduled path now runs the one loop, not its own copy."""
@@ -209,10 +216,21 @@ def test_each_public_path_delegates_to_the_loop(fn):
 
 
 def test_the_loop_sizes_memory_before_building_the_prompt():
-    """The single loop sizes memory and builds the prompt through the helper."""
-    source = _function_source(Orchestrator._run_turn)
-    assert "_assemble_prompt(" in source
-    assert "format_memory_context(" not in source
+    """The single loop sizes memory and builds the prompt through the helper.
+
+    The loop was split into named stages (plans/2026-12-13-run-turn-split.md), so
+    the assembly moved one level down into `_assemble_turn_prompt`. The invariant
+    is that it happens *inside* the one loop's delegation chain — not which
+    function holds the call — so the chain is asserted, including that the stage
+    is still reached from `_run_turn`.
+    """
+    loop_source = _function_source(Orchestrator._run_turn)
+    assert "_assemble_turn_prompt(" in loop_source, (
+        "_run_turn no longer assembles the prompt through the stage"
+    )
+    assembly_source = _function_source(Orchestrator._assemble_turn_prompt)
+    assert "_assemble_prompt(" in assembly_source
+    assert "format_memory_context(" not in assembly_source
 
 
 def test_system_prompt_does_not_duplicate_the_tool_schemas():

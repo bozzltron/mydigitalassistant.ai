@@ -481,6 +481,41 @@ class SearchOutcome:
 
 
 @dataclass
+class TurnPrompt:
+    """The finished prompt and the numbers that describe its fixed cost.
+
+    `tool_schema_chars` starts at zero and is set by the generation stage when
+    tools are enabled: the schemas are added by Ollama from `tools`, not from the
+    system prompt, so only generation knows their size.
+    """
+
+    prompt: str
+    messages: list
+    messages_dict: list
+    history_messages: list
+    history_pool: int
+    system_prompt_chars: int
+    history_chars: int
+    tool_schema_chars: int
+
+
+@dataclass
+class PromptParts:
+    """The assembled prompt, and the pieces the cap must protect.
+
+    These four travel together across the search call, which is why they are a
+    record rather than four locals: assembly produces them, search extends
+    `prompt`, and message building needs the other three to fit the cap without
+    cutting into a memory frame.
+    """
+
+    prompt: str
+    prompt_with_memory: str
+    plan_instructions: str
+    self_context: str
+
+
+@dataclass
 class TurnTimings:
     """Per-member phase costs. Each is None when its phase did not run."""
 
@@ -1684,7 +1719,6 @@ class Orchestrator:
         UI updates.
         """
         # Import here to avoid circular imports
-        from assistant.backend.pipeline.llm_client import ChatMessage
         from assistant.backend.pipeline.streaming import (
             MetaEvent,
             serialize_event,
@@ -1771,44 +1805,18 @@ class Orchestrator:
 
         stored_slots = extraction_summary.get("slots") or []
 
-        # 7. Build system prompt with memory context + reasoner guidance
-        prompt_with_memory, plan_instructions, self_context = await self._assemble_prompt(
-            plan, memory_context, task_type=task_type.value
+        # 7. Assemble the prompt: memory, plan guidance, facts stored this turn,
+        # supplied content, and any computed result.
+        parts = await self._assemble_turn_prompt(
+            request,
+            plan,
+            memory_context,
+            task_type,
+            stored_slots,
+            extraction_summary,
+            progress,
         )
-        system_prompt = prompt_with_memory
-
-        if stored_slots:
-            lines = [f"- {s['frame_name']}.{s['key']} = {s['value']}" for s in stored_slots]
-            system_prompt += (
-                "\n\n**Facts you just stored this turn:**\n"
-                + "\n".join(lines)
-                + "\nAcknowledge these naturally, in your own words."
-            )
-
-        system_prompt = await self._render_supplied_content(
-            system_prompt, extraction_summary
-        )
-
-        # Math computation path
-        computation_result = None
-        if await self._detect_math_intent(request.message):
-            if self.llm_client.math_model:
-                try:
-                    await self._report(progress, "computing", "running mathematical computation")
-                    computation_result = await self.llm_client.execute_python(
-                        f"Solve this step by step: {request.message}"
-                    )
-                    logger.info("Math computation completed: %d chars", len(computation_result))
-                except Exception as e:
-                    logger.warning("Math computation failed: %s", e)
-
-        if computation_result:
-            system_prompt += (
-                f"\n\n**Computed Result (verified via Python execution):**\n"
-                f"{computation_result}\n"
-                f"Incorporate this result into your response. Cite as 'computed'."
-            )
-            await self._remember_computation(computation_result)
+        system_prompt = parts.prompt
 
         # 7b. Execute search when the plan asks for it. The stage returns what it
         # found and the prompt it extended; a query the user must approve comes
@@ -1829,94 +1837,42 @@ class Orchestrator:
             yield _finalize_event(search.consent.message)
             return
 
-        system_prompt = search.prompt
-        search_results = search.results
+        parts.prompt = search.prompt
+        system_prompt = parts.prompt
         search_info = search.info
         citations = search.citations
         search_extraction_summary = search.extraction_summary
         stream_search_s = search.seconds
 
-        # Build conversation history. `history_pool` is how many turns the session
-        # read returned *before* the bounds, logged so a turn that carried no
-        # history can be told from a fresh session (see `context_fixed`).
-        history_messages: list[ChatMessage] = []
-        history_pool = 0
-        if session_id:
-            # Owner-scoped in SQL now; bound to the tail we can use
-            # (`verbatim_history_turns` prior turns plus the current one, which
-            # `[:-1]` drops).
-            session_episodes = await self.store.get_episodes_for_session(
-                session_id,
-                user_id=request.user_id,
-                limit=settings.verbatim_history_turns + 1,
-            )
-            history_pool = len(session_episodes)
-            prior_turns = session_episodes[:-1]
-            max_turns = min(len(prior_turns), settings.verbatim_history_turns)
-            prior_turns = prior_turns[-max_turns:] if max_turns > 0 else []
-            history_messages = self._bounded_history(prior_turns)
-
-        # Hard limit on system prompt
-        system_prompt, truncated = self._fit_prompt_to_cap(
-            prompt_with_memory,
-            system_prompt,
+        # 7c. History, messages, and the numbers that describe the prompt's fixed
+        # cost. The phase timings are final now except `ttft`, which generation
+        # fills in on the shared record.
+        timings = TurnTimings(
+            routing=routing_time,
+            recall=recall_time,
+            action=action_time,
+            plan=plan_time,
+            extraction=extraction_time,
+            search=stream_search_s,
+        )
+        prompt = await self._build_turn_prompt(
+            request,
+            session_id,
+            parts,
+            search.results,
             memory_context,
-            task_type.value,
-            plan_instructions,
-            self_context,
+            task_type,
+            turn_start,
+            timings,
         )
-
-        # Structured logging
-        logger.info(
-            "context_stats: prompt_chars=%d frames=%d episodes=%d search_results=%d truncated=%s",
-            len(system_prompt),
-            len(memory_context.retrieved_frames),
-            len(memory_context.recent_episodes),
-            len(search_results),
-            truncated,
-        )
-
-        # Build messages
-        messages = [ChatMessage(role="system", content=system_prompt)]
-        messages.extend(history_messages)
-        messages.append(
-            ChatMessage(
-                role="user",
-                content=request.user_turn_override or request.message,
-            )
-        )
-
-        # Convert to dict format for streaming
-        messages_dict = [m.model_dump() for m in messages]
-
-        # The window's fixed cost, measured in chars, so `context_usage` can show
-        # where the prompt went rather than only how big it got. Tool schemas are
-        # added by Ollama from `tools`, not from `system_prompt`, so they are the
-        # part the 12k system-prompt cap does not see.
-        system_prompt_chars = len(system_prompt)
-        history_chars = sum(len(m.content) for m in history_messages)
-        tool_schema_chars = 0
-
-        # Everything above the generation call is dead time for the user: no text
-        # has been emitted yet, so this span is exactly what they wait through
-        # before the first word. It is *not* the whole wait on the default
-        # configuration -- the tool loop emits one whole-answer event, so
-        # `ttft_ms` ≈ `turn_total_ms` (measured 71/71 turns, 2026-11-09) -- but it
-        # is the part that could be removed without touching generation, which is
-        # why it is logged separately.
-        pregen_parts = [f"pregen_ms={(time.monotonic() - turn_start) * 1000:.0f}"]
-        for label, value in (
-            ("routing_ms", routing_time),
-            ("recall_ms", recall_time),
-            ("plan_ms", plan_time),
-            ("extraction_ms", extraction_time),
-            ("search_ms", stream_search_s),
-        ):
-            # A phase that did not run is omitted, not reported as a number:
-            # `routing_ms` is absent on `skip_route` turns.
-            if value is not None:
-                pregen_parts.append(f"{label}={value * 1000:.0f}")
-        logger.info("turn_pregen: " + " ".join(pregen_parts))
+        system_prompt = prompt.prompt
+        messages = prompt.messages
+        messages_dict = prompt.messages_dict
+        history_messages = prompt.history_messages
+        history_pool = prompt.history_pool
+        system_prompt_chars = prompt.system_prompt_chars
+        history_chars = prompt.history_chars
+        tool_schema_chars = prompt.tool_schema_chars
 
         # Initialised before either branch so a generation failure has something
         # to fall back to. The streaming path -- which the frontend actually
@@ -2153,20 +2109,14 @@ class Orchestrator:
         if not (final_answer or "").strip():
             generation_failed = True
 
+        timings.ttft = ttft_s
+
         # 7. Finalise: persistence, footers, timings, meta. Extracted verbatim;
         # the stage reads from the records rather than from two dozen locals.
         async for event in self._finalise(
             request,
             opening,
-            timings=TurnTimings(
-                routing=routing_time,
-                recall=recall_time,
-                action=action_time,
-                plan=plan_time,
-                extraction=extraction_time,
-                search=stream_search_s,
-                ttft=ttft_s,
-            ),
+            timings=timings,
             context_cost=TurnContextCost(
                 history_turns=len(history_messages),
                 history_pool=history_pool,
@@ -2731,6 +2681,181 @@ class Orchestrator:
             seconds=seconds,
         )
 
+
+    async def _assemble_turn_prompt(
+        self,
+        request: ChatRequest,
+        plan: object,
+        memory_context: object,
+        task_type: "TaskType",
+        stored_slots: list,
+        extraction_summary: dict,
+        progress: "Callable[[str, str], Awaitable[None]] | None",
+    ) -> PromptParts:
+        """Stage 7a: assemble the prompt from memory, guidance and this turn.
+
+        Moved verbatim out of `_run_turn`. `computation_result` stays local: it is
+        appended to the prompt and remembered, and nothing downstream reads it.
+        """
+        prompt_with_memory, plan_instructions, self_context = await self._assemble_prompt(
+            plan, memory_context, task_type=task_type.value
+        )
+        system_prompt = prompt_with_memory
+
+        if stored_slots:
+            lines = [f"- {s['frame_name']}.{s['key']} = {s['value']}" for s in stored_slots]
+            system_prompt += (
+                "\n\n**Facts you just stored this turn:**\n"
+                + "\n".join(lines)
+                + "\nAcknowledge these naturally, in your own words."
+            )
+
+        system_prompt = await self._render_supplied_content(
+            system_prompt, extraction_summary
+        )
+
+        # Math computation path
+        computation_result = None
+        if await self._detect_math_intent(request.message):
+            if self.llm_client.math_model:
+                try:
+                    await self._report(progress, "computing", "running mathematical computation")
+                    computation_result = await self.llm_client.execute_python(
+                        f"Solve this step by step: {request.message}"
+                    )
+                    logger.info("Math computation completed: %d chars", len(computation_result))
+                except Exception as e:
+                    logger.warning("Math computation failed: %s", e)
+
+        if computation_result:
+            system_prompt += (
+                f"\n\n**Computed Result (verified via Python execution):**\n"
+                f"{computation_result}\n"
+                f"Incorporate this result into your response. Cite as 'computed'."
+            )
+            await self._remember_computation(computation_result)
+
+
+        return PromptParts(
+            prompt=system_prompt,
+            prompt_with_memory=prompt_with_memory,
+            plan_instructions=plan_instructions,
+            self_context=self_context,
+        )
+
+    async def _build_turn_prompt(
+        self,
+        request: ChatRequest,
+        session_id: str,
+        parts: PromptParts,
+        search_results: list,
+        memory_context: object,
+        task_type: "TaskType",
+        turn_start: float,
+        timings: TurnTimings,
+    ) -> TurnPrompt:
+        """Stage 7c: history, messages, and the prompt's fixed cost.
+
+        Moved verbatim out of `_run_turn`. Every input is a real one: the record
+        from assembly, what search returned, the memory context and task type the
+        cap and its log name, and the shared timings for the `turn_pregen` line.
+        Synchronous, because nothing here awaits.
+        """
+        from assistant.backend.pipeline.llm_client import ChatMessage
+
+        system_prompt = parts.prompt
+        # read returned *before* the bounds, logged so a turn that carried no
+        # history can be told from a fresh session (see `context_fixed`).
+        history_messages: list[ChatMessage] = []
+        history_pool = 0
+        if session_id:
+            # Owner-scoped in SQL now; bound to the tail we can use
+            # (`verbatim_history_turns` prior turns plus the current one, which
+            # `[:-1]` drops).
+            session_episodes = await self.store.get_episodes_for_session(
+                session_id,
+                user_id=request.user_id,
+                limit=settings.verbatim_history_turns + 1,
+            )
+            history_pool = len(session_episodes)
+            prior_turns = session_episodes[:-1]
+            max_turns = min(len(prior_turns), settings.verbatim_history_turns)
+            prior_turns = prior_turns[-max_turns:] if max_turns > 0 else []
+            history_messages = self._bounded_history(prior_turns)
+
+        # Hard limit on system prompt
+        system_prompt, truncated = self._fit_prompt_to_cap(
+            parts.prompt_with_memory,
+            system_prompt,
+            memory_context,
+            task_type.value,
+            parts.plan_instructions,
+            parts.self_context,
+        )
+
+        # Structured logging
+        logger.info(
+            "context_stats: prompt_chars=%d frames=%d episodes=%d search_results=%d truncated=%s",
+            len(system_prompt),
+            len(memory_context.retrieved_frames),
+            len(memory_context.recent_episodes),
+            len(search_results),
+            truncated,
+        )
+
+        # Build messages
+        messages = [ChatMessage(role="system", content=system_prompt)]
+        messages.extend(history_messages)
+        messages.append(
+            ChatMessage(
+                role="user",
+                content=request.user_turn_override or request.message,
+            )
+        )
+
+        # Convert to dict format for streaming
+        messages_dict = [m.model_dump() for m in messages]
+
+        # The window's fixed cost, measured in chars, so `context_usage` can show
+        # where the prompt went rather than only how big it got. Tool schemas are
+        # added by Ollama from `tools`, not from `system_prompt`, so they are the
+        # part the 12k system-prompt cap does not see.
+        system_prompt_chars = len(system_prompt)
+        history_chars = sum(len(m.content) for m in history_messages)
+        tool_schema_chars = 0
+
+        # Everything above the generation call is dead time for the user: no text
+        # has been emitted yet, so this span is exactly what they wait through
+        # before the first word. It is *not* the whole wait on the default
+        # configuration -- the tool loop emits one whole-answer event, so
+        # `ttft_ms` ≈ `turn_total_ms` (measured 71/71 turns, 2026-11-09) -- but it
+        # is the part that could be removed without touching generation, which is
+        # why it is logged separately.
+        pregen_parts = [f"pregen_ms={(time.monotonic() - turn_start) * 1000:.0f}"]
+        for label, value in (
+            ("routing_ms", timings.routing),
+            ("recall_ms", timings.recall),
+            ("plan_ms", timings.plan),
+            ("extraction_ms", timings.extraction),
+            ("search_ms", timings.search),
+        ):
+            # A phase that did not run is omitted, not reported as a number:
+            # `routing_ms` is absent on `skip_route` turns.
+            if value is not None:
+                pregen_parts.append(f"{label}={value * 1000:.0f}")
+        logger.info("turn_pregen: " + " ".join(pregen_parts))
+
+
+        return TurnPrompt(
+            prompt=system_prompt,
+            messages=messages,
+            messages_dict=messages_dict,
+            history_messages=history_messages,
+            history_pool=history_pool,
+            system_prompt_chars=system_prompt_chars,
+            history_chars=history_chars,
+            tool_schema_chars=tool_schema_chars,
+        )
 
     async def _finalise(
         self,
