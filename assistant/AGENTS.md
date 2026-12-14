@@ -57,8 +57,8 @@ first.
 
 ### The tool loop's context window is the whole turn's budget
 
-The tool loop sends the system prompt **plus every tool schema** (~17.8k chars /
-~4.4k tokens for the builtin set, 19 tools) **plus history** in one prompt, so it is the
+The tool loop sends the system prompt **plus every tool schema** (~21.3k chars /
+~5.3k tokens for the builtin set, 22 tools with search on) **plus history** in one prompt, so it is the
 largest prompt in the system and the one that overflows first. At
 `CHAT_NUM_CTX=8192` a live turn reached 8169 prompt tokens, generated 23, and was
 cut off — `llama-server` logged `n_tokens = 8191, truncated = 1`, Ollama returned
@@ -828,7 +828,7 @@ assistant/backend/memory/retrieval.py          # Include summary frames in retri
 ### Configuration (`.env`)
 ```bash
 SUMMARIZATION_ENABLED=true
-SUMMARIZATION_INTERVAL_HOURS=24          # daily
+SUMMARIZATION_INTERVAL_HOURS=6           # every 6 hours
 SUMMARIZATION_MIN_TURNS=10               # minimum turns before summarizing
 SUMMARIZATION_MAX_SESSIONS_PER_RUN=5     # limit per scheduler tick
 SUMMARIZATION_MAX_CHARS=4000             # max input chars to utility model

@@ -74,7 +74,8 @@ fi
 
 # name|set|required|approx size|role it serves
 MODELS=(
-  "qwen3.5:9b|runtime|yes|6.6 GB|chat + tools (one loaded runner serves both, sharing one context window)"
+  "qwen4:35b-a3b-q4_K_M|runtime|yes|36 GB on disk, 22.2 GB resident|chat + tools (one loaded runner serves both, sharing one context window)"
+  "qwen3.5:9b|runtime|yes|6.6 GB|5xx fallback (CHAT_FALLBACK_MODEL) and revert path"
   "qwen3.5:4b|runtime|yes|3.4 GB|utility extraction, task routing, and the compute tool (already warm)"
   "qwen3-embedding:0.6b|runtime|yes|0.6 GB|frame/query embeddings (1024-dim); retrieval is dead without it"
   "tev1:0.8b|runtime|yes|0.8 GB|the decision model: needs_action / completion nudge"

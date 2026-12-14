@@ -85,7 +85,7 @@ Measured in this image (2026-10-07):
 
 | Component | Chars | ≈Tokens (÷4) | Notes |
 |---|---|---|---|
-| **Tool schemas** | **17,778** | **4,444** | 19 tools, sent on **every** tool-loop round |
+| **Tool schemas** | **21,345** | **5,336** | 22 tools with search on (21 with it off), sent on **every** tool-loop round — re-measured 2026-12-14 |
 | System prompt cap | 12,000 | 3,000 | `max_system_prompt_chars` |
 | — measured overhead | 3,118 / 2,378 | 780 / 595 | functional / introspective, before memory |
 | Memory section | 12,000 − overhead − appends | — | ≤10 frames, ≤10 episodes, digests ≤240 chars |

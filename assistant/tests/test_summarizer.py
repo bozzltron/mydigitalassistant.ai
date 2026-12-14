@@ -302,9 +302,6 @@ async def test_existing_summary_reads_the_stored_prose(store):
     assert await summarizer._existing_summary("no_such_session", user.id) is None
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
 @pytest.mark.asyncio
 async def test_run_summarization_prefers_missing_over_newest(store, monkeypatch):
     """B-53: the per-run cap must go to missing/stale summaries first.
@@ -393,3 +390,7 @@ async def test_run_summarization_skips_a_current_summary(store, monkeypatch):
 
     slots = await store.get_conversation_summary_slots("s-only", user.id)
     assert slots["summary"] == "MARKER", "a current summary was re-summarized"
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

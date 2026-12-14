@@ -239,7 +239,7 @@ Per-user conversation turns. Each episode belongs to a `session_id`.
 
 ### 4.5 Conflicts
 
-When a new slot value contradicts an existing one, a conflict is logged. Auto-resolution picks the winner based on confidence, recency, and source reliability. Manual override is available via the API/CLI.
+When a new slot value contradicts an existing one, a conflict is logged. If both statements are the user's own, recency decides first (B-46); across different sources auto-resolution picks the winner based on source reliability, confidence, priority, and recency. Manual override is available via the API/CLI.
 
 ---
 
@@ -264,7 +264,7 @@ Defined in `backend/memory/confidence.py`:
 
 - New fact confidence: `0.5`
 - Repeated same value: `conf = 1 - (1 - conf) * 0.7` (bounded)
-- Conflicting value: auto-resolve based on confidence, source reliability, and recency
+- Conflicting value: recency first for a same-speaker contradiction (B-46), else auto-resolve based on source reliability, confidence, priority and recency
 - Priority is independent of confidence; explicit commands can bump priority
 
 ### 5.3 Search-learn flow

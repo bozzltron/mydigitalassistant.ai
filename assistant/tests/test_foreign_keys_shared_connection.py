@@ -34,3 +34,18 @@ async def test_open_checked_db_enforces_foreign_keys(tmp_path):
                 (999_999, 999_999, "k", None, "v", "test"),
             )
             await db.commit()
+
+    # r-08: the audit's own measure — a delete cascades instead of orphaning, and
+    # `PRAGMA foreign_key_check` comes back clean on a healthy brain.
+    async with open_checked_db(path) as db:
+        frame = await db.execute(
+            "INSERT INTO frames (name, type, confidence) VALUES ('fk_probe', 'entity', 0.5)"
+        )
+        frame_id = frame.lastrowid
+        await db.execute(
+            "INSERT INTO slots (frame_id, key, value) VALUES (?, 'k', 'v')", (frame_id,)
+        )
+        await db.execute("DELETE FROM frames WHERE id = ?", (frame_id,))
+        await db.commit()
+        violations = await db.execute_fetchall("PRAGMA foreign_key_check")
+        assert violations == [], f"foreign_key_check reported {violations}"

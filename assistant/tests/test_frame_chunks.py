@@ -460,7 +460,6 @@ async def test_a_frame_that_loses_slots_is_picked_up(tmp_path):
     assert await store.count_frame_embedding_chunks(fid, MODEL) == 1
 
 
-
 async def test_a_value_edit_makes_the_frame_stale_for_the_top_up(tmp_path):
     """B-51: a slot newer than its vectors is stale even when the count matches.
 
@@ -489,6 +488,10 @@ async def test_a_value_edit_makes_the_frame_stale_for_the_top_up(tmp_path):
     await store.upsert_slot(frame.id, "label", "Friend Music Records")
 
     assert await store.embed_stale_frames(embed, MODEL) == 1
+    # r-04: re-embedding must not make it stale again on the next pass.
+    assert await store.embed_stale_frames(embed, MODEL) == 0, (
+        "the top-up re-selected a frame it had just re-embedded"
+    )
     new = await embed("entity: why_not\n  label = Friend Music Records")
     ranks = [
         f.id

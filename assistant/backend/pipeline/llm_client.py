@@ -164,7 +164,7 @@ class OllamaClient:
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:11434",
-        chat_model: str = "qwen3.5:9b",
+        chat_model: str = "qwen4:35b-a3b-q4_K_M",
         utility_model: str = "qwen3.5:4b",
         embedding_model: str = "qwen3-embedding:0.6b",
         coder_model: str = "",
@@ -176,7 +176,7 @@ class OllamaClient:
         chat_num_ctx: int = 16384,
         utility_num_ctx: int = 4096,
         keep_alive: str = "30m",
-        tools_model: str = "qwen3.5:9b",
+        tools_model: str = "qwen4:35b-a3b-q4_K_M",
         tools_num_ctx: int = 16384,
         tools_keep_alive: str = "-1",
         max_model: str = "",

@@ -19,7 +19,7 @@ A living document. This is a household assistant, not SaaS. The strategy is prop
 ## 2. What to test (in scope)
 ### Business logic — always test
 - Confidence math (`backend/memory/confidence.py`): bump formula, conflict resolution, recency bias, boundary clamping.
-- Conflict auto-resolution: each resolution matrix branch (`NEW_WINS`, `EXISTING_WINS`, recency tiebreaker).
+- Conflict auto-resolution: each resolution matrix branch (`NEW_WINS`, `EXISTING_WINS`, recency tiebreaker) **and** the same-speaker recency short-circuit ahead of the ladder (B-46: `test_correction_recency.py`).
 - Memory store CRUD (`backend/memory/store.py`): create, read, update, delete, frame merge, slot history, embedding CRUD.
 - Association graph: add association, directional query, hop traversal, cycle prevention in `_graph_walk`.
 - Episode logging + per-user isolation: episodes scoped to user, never visible across users.
@@ -232,8 +232,10 @@ cannot assert needs an explicit `# no-assert-ok: <reason>` marker — deliberate
 noisy so it is not used casually.
 
 ### Known gaps to close
-- **Scheduled-task execution:** No integration test fires a due task through the
-  scheduler and asserts the output episode + daily-run frame + associations.
+- **Scheduled-task execution:** covered now — `test_daily_schedule_experiment.py`
+  fires a due task through `orchestrator.run_scheduled_task` and asserts the assistant
+  episode, the `daily_run_*` frame and its associations; `test_scheduled_generation_failure.py`
+  pins the failure path.
 - **Schema-only tests:** `test_schema.py` validates Pydantic models, which is
   framework behavior per section 4. Consider removing or replacing with behavior
   that exercises the models through real store/pipeline code.

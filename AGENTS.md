@@ -141,6 +141,13 @@ it works.
   `all` — this host runs other stacks, and a global autoheal would restart them.
 - Logs are rotated (json-file defaults to unbounded and the app logs per turn and
   per LLM call).
+- **Durable log file.** Docker's json-file logs die with the container, so a rebuild
+  erased the evidence of whatever the previous build was doing (B-28). With
+  `LOG_FILE` set, `backend/logging_setup.py` also writes a rotating file (10 MB × 5)
+  at `/app/brain/logs/assistant.log`, inside the brain volume — `.env.example` turns
+  it on for a deployment; the code default is empty, so a bare `docker run` and the
+  suite write nothing. The sink is best-effort: an unwritable path warns and falls
+  back to stdout rather than failing startup.
 
 ## Pre-Commit Flow (Required)
 **Before every commit, run both lint and tests in Docker.**

@@ -49,7 +49,7 @@ repo does not have.
 | **Association** | A weighted link between two frames, learned from co-occurrence. | edge, relation | `memory/store.py` |
 | **Episode** | One turn or exchange as it happened, used for recall and summarisation. | transcript entry | `pipeline/transcript.py` |
 | **Conflict** | Two incompatible values for the same slot, recorded rather than overwritten. | contradiction, clash | `memory/consolidate.py` |
-| **Confidence ladder** | The single place that decides which of two competing claims wins, using source reliability and evidence. | scoring, ranking | `memory/confidence.py` |
+| **Confidence ladder** | Decides which of two competing claims wins, using source reliability and evidence. For a contradiction between the same speaker's own statements it is bypassed: recency decides first (B-46). | scoring, ranking | `memory/confidence.py` |
 | **Consolidation** | The maintenance pass that merges duplicate frames and resolves conflicts between scheduled ticks. | dedupe, merge, GC | `memory/consolidate.py` |
 | **Correction** | The user telling the assistant it is wrong, parsed, validated and applied to memory. | feedback, fix | `pipeline/tools.py` |
 | **Retrieval** | How memory reaches the prompt: embed → vector search → graph walk → context budget. | RAG, recall | `memory/retrieval.py` |

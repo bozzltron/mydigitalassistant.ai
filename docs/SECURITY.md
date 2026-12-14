@@ -59,7 +59,7 @@ assistant-verify-security
 Or directly:
 
 ```bash
-python scripts/verify_security.py
+python -m assistant.scripts.verify_security
 ```
 
 This checks:

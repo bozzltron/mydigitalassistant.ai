@@ -181,8 +181,8 @@ class Settings(BaseSettings):
     ollama_keep_alive: str = "-1"
 
     # Dedicated tools model for fast function calling (Phase: Performance)
-    # qwen3.5:9b matches the chat model so the whole turn (tool calls + final
-    # answer) runs on the same brain with hot KV cache reuse.
+    # qwen4:35b-a3b-q4_K_M matches the chat model so the whole turn (tool calls +
+    # final answer) runs on the same brain with hot KV cache reuse.
     tools_model: str = "qwen4:35b-a3b-q4_K_M"
     # Only used when tools_model differs from chat_model. When they are the same
     # model (the default), they share one loaded runner and therefore one context
