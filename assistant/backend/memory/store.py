@@ -1447,6 +1447,16 @@ class MemoryStore:
                 f"upsert_slot refused a placeholder value {value!r} "
                 f"(frame_id={frame_id}, key={key!r})"
             )
+        # One effective reliability for the whole call (B-50). It used to be
+        # computed only for the insert; a revision passed the raw ``None`` into
+        # `revise`, which defaulted that side to 0.5 — so a `user` fact revised
+        # without an explicit reliability was compared as if it were a search
+        # result, and a winner was saved with NULL reliability.
+        eff_rel = (
+            source_reliability
+            if source_reliability is not None
+            else default_source_reliability(source_type)
+        )
         async with self._connect() as db:
             existing = await db.execute_fetchall(
                 "SELECT id, value, confidence, essential, source_reliability, priority, "
@@ -1454,11 +1464,6 @@ class MemoryStore:
                 (frame_id, key),
             )
             if not existing:
-                eff_rel = (
-                    source_reliability
-                    if source_reliability is not None
-                    else default_source_reliability(source_type)
-                )
                 cursor = await db.execute(
                     "INSERT INTO slots "
                     "(frame_id, key, value, confidence, essential, priority, "
@@ -1551,7 +1556,7 @@ class MemoryStore:
                 existing_slot=existing_slot,
                 new_value=value,
                 source_type=source_type,
-                new_source_reliability=source_reliability,
+                new_source_reliability=eff_rel,
                 new_priority=priority,
             )
 
@@ -1567,7 +1572,7 @@ class MemoryStore:
                 # decision actually ran on.
                 provenance = (
                     existing_rel,
-                    source_reliability,
+                    eff_rel,
                     existing_confidence,
                     initial_confidence(),
                     existing_pri,
@@ -1582,7 +1587,7 @@ class MemoryStore:
                         "last_strengthened_at = datetime('now') "
                         "WHERE id = ?",
                         (value, initial_confidence(), existing_essential, source_episode_id,
-                         source_type, source_url, source_reliability, observed_at, slot_id),
+                         source_type, source_url, eff_rel, observed_at, slot_id),
                     )
                     await db.execute(
                         """
