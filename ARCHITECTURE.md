@@ -106,9 +106,9 @@ Implemented in `assistant/backend/memory/`.
 - Requests carry `keep_alive` (default `30m`, `OLLAMA_KEEP_ALIVE`) so models stay
   resident between turns; reloading a 27B model costs tens of seconds.
 - Supports six model roles (see `docs/MODEL_SELECTION.md` for the fleet and re-assessment process):
-  - `chat_model` — user-facing responses (default `qwen3.5:9b`)
+  - `chat_model` — user-facing responses (default `qwen4:35b-a3b-q4_K_M`)
   - `utility_model` — cheap classification/routing/extraction (default `qwen3.5:4b`)
-  - `tools_model` — tool loop (same brain as chat by default, `qwen3.5:9b`)
+  - `tools_model` — tool loop (same brain as chat by default, `qwen4:35b-a3b-q4_K_M`)
   - `embedding_model` — frame/query vectors (default `qwen3-embedding:0.6b`, 1024-dim)
   - `max_model` — on-demand escalation tier (empty by default; set it, e.g. to
     `qwen3.8:27b`, to add one; think on, `keep_alive=10m`. Empty means escalation falls
@@ -319,9 +319,9 @@ Environment variables (via Pydantic Settings / `.env`):
 |----------|---------|---------|
 | `OLLAMA_URL` | Ollama base URL | `http://127.0.0.1:11434` |
 | `OLLAMA_KEEP_ALIVE` | How long Ollama keeps models resident between requests | `-1` (never unload) |
-| `CHAT_MODEL` | User-facing chat model | `qwen3.5:9b` |
+| `CHAT_MODEL` | User-facing chat model | `qwen4:35b-a3b-q4_K_M` |
 | `UTILITY_MODEL` | Routing / cheap extraction | `qwen3.5:4b` |
-| `TOOLS_MODEL` | Tool loop (default = chat model) | `qwen3.5:9b` |
+| `TOOLS_MODEL` | Tool loop (default = chat model) | `qwen4:35b-a3b-q4_K_M` |
 | `EMBEDDING_MODEL` | Embedding model (1024-dim) | `qwen3-embedding:0.6b` |
 | `MAX_MODEL` | On-demand escalation tier (empty = thinking-mode on the chat model) | `""` |
 | `MATH_MODEL` | On-demand `compute` tool (empty disables the tool) | `qwen3.5:4b` (the utility model) |

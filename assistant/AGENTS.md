@@ -451,7 +451,10 @@ Writing memory about it always needs an account.
 - Slots: key/value pairs on a frame, each with confidence + source episode.
 - Associations: typed relations between frames (graph), each with confidence.
 - Episodes: per-user conversation turns, linked to touched frames.
-- Conflicts: when a new slot value contradicts existing — auto-resolve by a fixed ladder
+- Conflicts: when a new slot value contradicts existing — a **same-speaker** contradiction
+  (both sides from the user: `user`, `user_correction`, `conversation`, `manual_override`)
+  resolves on **recency first**: the user's later statement wins over the value it
+  corrects (B-46). Across different sources, auto-resolve by the fixed ladder
   (source_reliability → confidence → priority → recency tiebreak). Old value preserved
   in slot_history, flagged for user review via CLI or web UI.
 - Embeddings: frame type + name + slot key=value lines, via qwen3-embedding:0.6b, stored
@@ -510,9 +513,12 @@ Writing memory about it always needs an account.
 ## Confidence rules (assistant/backend/memory/confidence.py)
 - New slot value: confidence 0.5.
 - Repeated same value: confidence increases: `conf = 1 - (1-conf)*0.7` (bounded).
-- Conflicting value: auto-resolve by a fixed ladder — source_reliability →
-  confidence → priority → recency tiebreak; loser value → slot_history.
-  Both logged in conflicts table.
+- Conflicting value: a same-speaker contradiction (both sides from the user) resolves on
+  recency — the later statement wins (B-46). Otherwise, auto-resolve by a fixed ladder —
+  source_reliability → confidence → priority → recency tiebreak; loser value →
+  slot_history. Both logged in conflicts table. A revision carries the source's default
+  reliability when none is passed (B-50): one effective reliability is used for the
+  decision, the provenance row and the stored slot.
 - **The assistant's own name is the one deliberate exception.** A user-stated
   `identity_name.full_name` is written at `source_reliability` 1.0 (the
   `manual_override` ceiling), so a rename supersedes the stored name instead of
@@ -570,12 +576,13 @@ Role-based model selection. Configurable in `.env`: `CHAT_MODEL`, `UTILITY_MODEL
 `EMBEDDING_MODEL`, `TOOLS_MODEL`, `MAX_MODEL`, `MATH_MODEL`, `CODER_MODEL`
 (reserved, empty = chat model), `OLLAMA_URL`. See `docs/MODEL_SELECTION.md` for
 the assessment criteria, memory budget, and re-evaluation process.
-- Chat model (default `qwen3.5:9b`): user-facing responses. Thinking-capable models accept
+- Chat model (default `qwen4:35b-a3b-q4_K_M`): user-facing responses. Thinking-capable models accept
   per-request `think=True/False` (`OllamaClient.chat`); inline `<think>` tags are parsed
   out by the LLM client into a separate `thinking` field on the internal response.
 - Utility model (default `qwen3.5:4b`): extraction, task-routing fallback.
-- Tools model (default `qwen3.5:9b`): drives the tool loop; same brain as chat so
-  tool calls + final answer share the hot KV cache.
+- Tools model (default `qwen4:35b-a3b-q4_K_M`, the same model as chat): drives the tool
+  loop; same brain as chat so tool calls + final answer share the hot KV cache. The
+  5xx fallback is `qwen3.5:9b` (`CHAT_FALLBACK_MODEL`, kept as the revert path).
 - Embedding model (default `qwen3-embedding:0.6b`, 1024-dim): frame/query embeddings.
 - Max model (opt-in; empty by default — set `MAX_MODEL`, e.g. `qwen3.8:27b`):
   on-demand escalation tier (auto reasoner or "Max" UI toggle); think on,

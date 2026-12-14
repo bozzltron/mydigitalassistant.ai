@@ -51,12 +51,12 @@ Resolved in one place — `OllamaClient._num_ctx_for` (`llm_client.py`):
 
 | Role | Default model | `num_ctx` | Residency |
 |---|---|---|---|
-| Chat | `qwen3.5:9b` | 32,768 | warm (`-1`) |
-| Tools | `qwen3.5:9b` (**shares chat**) | 32,768 (the chat window) | warm |
+| Chat | `qwen4:35b-a3b-q4_K_M` | 32,768 | warm (`-1`) |
+| Tools | `qwen4:35b-a3b-q4_K_M` (**shares chat**) | 32,768 (the chat window) | warm |
 | Utility | `qwen3.5:4b` | 4,096 | warm |
 | Embedding | `qwen3-embedding:0.6b` | — | warm |
 | Max | empty → chat | 32,768 | on-demand `10m` |
-| Math | empty → off | 4,096 | on-demand `10m` |
+| Math | `qwen3.5:4b` (the utility runner) | 4,096 | warm (shares utility) |
 
 Because `tools_model == chat_model`, **one runner and one window serve the whole
 turn**: tool calls and the final answer share the 32,768 that the tool loop
@@ -172,8 +172,12 @@ the window, Ollama truncated the prompt from the front, the qwen3.8 renderer the
 found no user turn and returned **HTTP 500** (`no user query found in messages`).
 
 The loop now projects the next prompt from the **last measured `prompt_eval_count`**
-plus the chars appended since, at 3 chars/token, and collapses the oldest tool results
-to the marker until `projected + 1,024 ≤ window` — before the request. If even every
+plus the chars appended since, at **2.5 chars/token** (B-34: JSON tool results measure
+2.55–2.57; 3 was measured on prose and let a 2026-11-04 scheduled prompt through at a
+projected 29,796 when its real size was over the window), and collapses the oldest tool
+results to the marker until `projected + 1,024 ≤ window` — before the request. If the
+call still answers 5xx, one more collapse and a retry of the same model follows
+(B-48) — a smaller fallback model would overflow the same prompt. If even every
 result collapsed is too big, it drops history for that call (`compact_messages`)
 rather than sending a prompt that is guaranteed to fail. Both events log:
 `tool_loop_precall_collapse:` and `tool_loop_precall_compact:`.

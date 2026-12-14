@@ -63,7 +63,7 @@ Each optional tier costs a model load. **The minimum fleet is four models**
 
 | role | model | required? |
 |---|---|---|
-| chat + tools | `qwen3.5:9b` | **yes** — one runner, shared context |
+| chat + tools | `qwen4:35b-a3b-q4_K_M` | **yes** — one runner, shared context |
 | utility (routing, extraction, summarisation) | `qwen3.5:4b` | **yes** |
 | embedding | `qwen3-embedding:0.6b` | **yes** |
 | action judgement | `tev1:0.8b` | **yes** — it fixed a real "announced the file but never wrote it" bug |

@@ -33,7 +33,7 @@ call the tool. The system prompt *asks* for the tool call; nothing enforces it.
 ## Which models can do it
 
 Any model advertising the Ollama **`tools`** capability (`supports_tools()`, probed via
-`/api/show`). In the shipped fleet that is the chat/tools model (`qwen3.5:9b`), the
+`/api/show`). In the shipped fleet that is the chat/tools model (`qwen4:35b-a3b-q4_K_M`), the
 utility model (`qwen3.5:4b`), the math model and the max tier. The **decision models
 (`tev1:0.8b`, `nimble`) are not tool models** — they answer typed questions, they do not
 write code.

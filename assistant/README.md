@@ -9,7 +9,7 @@ frame/slot memory model. Runs 100% locally via Ollama.
 - Docker installed
 - Ollama running on the host with the **required** fleet pulled:
   ```bash
-  ollama pull qwen3.5:9b            # chat + tools
+  ollama pull qwen4:35b-a3b-q4_K_M  # chat + tools (35B MoE, 3B active)
   ollama pull qwen3.5:4b            # utility: extraction, routing, compute
   ollama pull qwen3-embedding:0.6b  # embeddings
   ollama pull tev1:0.8b             # decision model: does this turn need an action?
