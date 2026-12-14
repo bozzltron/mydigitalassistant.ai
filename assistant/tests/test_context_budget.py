@@ -81,15 +81,27 @@ def test_cap_entries_to_budget_trims_and_reports_the_total():
 
 
 def test_orchestrator_installs_and_resets_the_budget():
-    """The budget is set around the tool loop and reset after it."""
+    """The budget is set around the tool loop and reset after it.
+
+    The loop was split into stages (plans/2026-12-13-run-turn-split.md), so this
+    lives in the generation stage. The invariant is that it happens around the tool
+    loop — installed before, reset after, in a `finally` — not which function holds
+    the lines.
+    """
     import inspect
 
     from assistant.backend.pipeline import orchestrator as orch_module
 
-    source = inspect.getsource(orch_module.Orchestrator._run_turn)
+    loop = inspect.getsource(orch_module.Orchestrator._run_turn)
+    assert "_generate(" in loop, "_run_turn no longer reaches the generation stage"
+
+    source = inspect.getsource(orch_module.Orchestrator._generate)
     assert "measure_budget(" in source
     assert "set_turn_budget(" in source
     assert "reset_turn_budget(" in source
+    # Reset must stay in a `finally`: a generation that raises would otherwise
+    # leave the next turn's reads sized by this one's budget.
+    assert "finally:" in source
 
 
 def test_history_char_limit_is_a_fraction_of_the_window():
@@ -151,7 +163,10 @@ def test_tool_rounds_follow_task_complexity():
 
     from assistant.backend.pipeline import orchestrator as orch_module
 
-    source = inspect.getsource(orch_module.Orchestrator._run_turn)
+    loop = inspect.getsource(orch_module.Orchestrator._run_turn)
+    assert "_generate(" in loop, "_run_turn no longer reaches the generation stage"
+
+    source = inspect.getsource(orch_module.Orchestrator._generate)
     assert "max_tool_rounds_deep" in source
     assert "max_tool_rounds" in source
     assert "max_turns=loop_max_turns" in source

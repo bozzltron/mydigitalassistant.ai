@@ -179,6 +179,7 @@ def streaming_source() -> str:
             "_assemble_turn_prompt(",
         ),
         "prompt": (orch_module.Orchestrator._build_turn_prompt, "_build_turn_prompt("),
+        "generate": (orch_module.Orchestrator._generate, "_generate("),
         "finalise": (orch_module.Orchestrator._finalise, "_finalise("),
     }
     parts = [loop]
@@ -208,9 +209,11 @@ class TestStreamingPathIsInstrumented:
 
     def test_streaming_measures_time_to_first_token(self, streaming_source):
         """TTFT is the latency users feel, and only streaming can measure it."""
-        assert "ttft_s" in streaming_source
-        # It must be set from turn entry at the first delta, not measured at the
-        # end of the stream (which would just be total turn time in disguise).
+        # The value lives on the generation record's `ttft` field (the split moved
+        # it out of a `nonlocal`), and it must still be measured from turn entry at
+        # the first visible event — not at the end of the stream, which would
+        # report total turn time in disguise.
+        assert "out.ttft" in streaming_source
         assert "time.monotonic() - turn_start" in streaming_source
 
     def test_ttft_counts_finalize_not_only_text_delta(self, streaming_source):

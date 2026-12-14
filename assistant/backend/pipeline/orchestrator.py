@@ -516,6 +516,28 @@ class PromptParts:
 
 
 @dataclass
+class Generated:
+    """What generation produced, including the parts that only arrive as events.
+
+    This replaces eight `nonlocal` closures over the loop's locals. The values are
+    filled by parsing the loop's own events (answer, reasoning, tokens, the
+    `no_answer` flag) and by the tool loop's search sink, so a mutable record is
+    the honest shape: the streaming stage emits as it learns.
+    """
+
+    answer: str = ""
+    reasoning: str | None = None
+    prompt_tokens: int = 0
+    context_window: int = 0
+    tool_result_chars: int = 0
+    tool_results_dropped: int = 0
+    tool_schema_chars: int = 0
+    generation_failed: bool = False
+    ttft: float | None = None
+    info: object | None = None
+
+
+@dataclass
 class TurnTimings:
     """Per-member phase costs. Each is None when its phase did not run."""
 
@@ -1719,11 +1741,7 @@ class Orchestrator:
         UI updates.
         """
         # Import here to avoid circular imports
-        from assistant.backend.pipeline.streaming import (
-            MetaEvent,
-            serialize_event,
-            stream_tool_loop,
-        )
+        from assistant.backend.pipeline.streaming import MetaEvent, serialize_event
 
         # 1-2. Session, the user's episode, and the deterministic alert backstop.
         opening = await self._open_turn(request)
@@ -1769,10 +1787,9 @@ class Orchestrator:
         extraction_time = learning.extraction_time
 
         # The streaming path runs search after this point, so pre-generation
-        # latency is only final once search is done. `stream_search_s` and
-        # `ttft_s` are filled in further down.
+        # latency is only final once search is done. `stream_search_s` is filled in
+        # by the search stage; `ttft` by generation, on the shared timings record.
         stream_search_s = 0.0
-        ttft_s: float | None = None
 
         # 5a-5b. Settle what the turn needs (search, or the user's own content) and
         # which kind it is. The correction branch's exit stays here, where `yield`
@@ -1866,250 +1883,42 @@ class Orchestrator:
             timings,
         )
         system_prompt = prompt.prompt
-        messages = prompt.messages
-        messages_dict = prompt.messages_dict
         history_messages = prompt.history_messages
         history_pool = prompt.history_pool
         system_prompt_chars = prompt.system_prompt_chars
         history_chars = prompt.history_chars
         tool_schema_chars = prompt.tool_schema_chars
 
-        # Initialised before either branch so a generation failure has something
-        # to fall back to. The streaming path -- which the frontend actually
-        # uses -- used to let a generation exception escape the generator, so
-        # the user saw a broken stream instead of the sentence chat() shows.
-        final_answer = ""
-        final_reasoning: str | None = None
-        # The tool loop's peak prompt and window, captured from the finalize
-        # event (0 when no tool loop ran, e.g. the no-tools branch).
-        final_prompt_tokens = 0
-        final_context_window = 0
-        final_tool_result_chars = 0
-        final_tool_results_dropped = 0
-        # Set by either of the loop's two "the turn produced no answer" outcomes:
-        # the generation call raised, or it returned no content at all (the loop
-        # substitutes `EMPTY_GENERATION_FALLBACK` for the user and reports
-        # `no_answer` on its finalize). It rides the terminal `meta` event so a
-        # recording consumer (the scheduler) can tell "no answer was produced" from
-        # "the model said this" without reading the sentence — see
-        # `MetaEvent.generation_failed`.
-        generation_failed = False
+        # 8. Generate. The stage emits as it goes and fills the record as it learns;
+        # the loop forwards the events and reads the outcome for finalise.
+        generated = Generated()
+        async for event in self._generate(
+            request,
+            plan,
+            session_id,
+            turn_start,
+            progress,
+            prompt,
+            expects_action,
+            action_kind,
+            search_info,
+            citations,
+            generated,
+        ):
+            yield event
 
-        # Check if tools enabled
-        if settings.tools_enabled:
-            tools = builtin_tools(
-                self.search_tool,
-                store=self.store,
-                llm_client=self.llm_client,
-                embed_fn=self.embed_fn(),
-            )
-            # A scheduled run is not offered the tool that would run a task: it is
-            # refused inside one, so the schema would only invite a wasted round.
-            tools = filter_tools_for_session(tools, session_id)
-            tool_names = [t["function"]["name"] for t in tools]
-            tool_schema_chars = len(json.dumps(tools))
-            logger.info("DEBUG: Available tools for streaming: %s", tool_names)
+        final_answer = generated.answer
+        final_reasoning = generated.reasoning
+        final_prompt_tokens = generated.prompt_tokens
+        final_context_window = generated.context_window
+        final_tool_result_chars = generated.tool_result_chars
+        final_tool_results_dropped = generated.tool_results_dropped
+        generation_failed = generated.generation_failed
+        timings.ttft = generated.ttft
+        tool_schema_chars = generated.tool_schema_chars
+        if generated.info is not None:
+            search_info = generated.info
 
-            # Determine model, think and num_predict (max-intelligence aware)
-            gen_model, think = await self._select_generation(request, plan)
-            num_predict = settings.think_num_predict_cap if think else None
-
-            if gen_model:
-                await self._report(progress, "reasoning", "applying maximum intelligence")
-            elif think:
-                await self._report(progress, "reasoning", "thinking it through")
-            else:
-                await self._report(progress, "responding", "writing a reply")
-
-            # The turn's context budget: the tool loop shares one window with the
-            # fixed cost (system prompt + tool schemas + history + the user turn)
-            # and the answer. Derived from the measured components, not a flat
-            # fraction, so a long history or a bigger tool set shrinks the room a
-            # read/search/listing may use. See docs/CONTEXT_THROUGHPUT.md.
-            loop_window = self.llm_client.context_window(
-                gen_model or self.llm_client.tools_model
-            )
-            budget = measure_budget(
-                loop_window,
-                system_prompt_chars=system_prompt_chars,
-                tool_schema_chars=tool_schema_chars,
-                history_chars=history_chars,
-                user_message_chars=len(request.user_turn_override or request.message),
-            )
-            budget_token = set_turn_budget(budget)
-
-            # Rounds follow the task: a deep task (the reasoner's thinking /
-            # max-intelligence escalation) gets the deeper ceiling; everything
-            # else the base. The model ends the loop itself when it is done.
-            loop_max_turns = (
-                settings.max_tool_rounds_deep
-                if (think or plan.max_intelligence)
-                else settings.max_tool_rounds
-            )
-
-            # Stream using the tool loop (Phase 4: stream full tool loop including tools)
-            # We need to capture the final answer to persist it as an episode
-
-            # The search the model runs itself with the `web_search` tool, filled in
-            # by the loop (see `search_sink`). Empty when it did not search.
-            tool_search: dict = {}
-
-            async def _stream_and_capture():
-                nonlocal final_answer, final_reasoning, ttft_s
-                nonlocal final_prompt_tokens, final_context_window
-                nonlocal final_tool_result_chars, final_tool_results_dropped
-                nonlocal generation_failed
-                async for event in stream_tool_loop(
-                    self.llm_client,
-                    messages_dict,
-                    tools,
-                    model=gen_model,
-                    think=think,
-                    num_predict=num_predict,
-                    user_id=str(request.user_id),
-                    session_id=session_id,
-                    max_turns=loop_max_turns,
-                    expects_action=expects_action,
-                    action_kind=action_kind,
-                    search_sink=tool_search,
-                ):
-                    # Parse event to capture final answer
-                    try:
-                        import json
-                        event_data = json.loads(event.replace("data: ", "").strip())
-                        etype = event_data.get("type")
-                        if etype == "text_delta":
-                            final_answer += event_data.get("delta", "")
-                        elif etype == "finalize":
-                            final_answer = event_data.get("answer", final_answer)
-                            final_reasoning = event_data.get("reasoning_trace")
-                            final_prompt_tokens = event_data.get("prompt_tokens") or 0
-                            final_context_window = event_data.get("context_window") or 0
-                            final_tool_result_chars = event_data.get("tool_result_chars") or 0
-                            final_tool_results_dropped = (
-                                event_data.get("tool_results_dropped") or 0
-                            )
-                            # The loop ended on its normal branch but produced
-                            # nothing: the answer is the substituted sentence, so
-                            # this turn has no answer either. Folded into the
-                            # same flag the raised branch sets, so every
-                            # consumer has one outcome to read.
-                            if event_data.get("no_answer"):
-                                generation_failed = True
-                        # TTFT is the first moment the user can see any of the
-                        # answer. `finalize` counts, and on the tool path it is
-                        # currently the ONLY one that arrives: stream_tool_loop
-                        # uses blocking chat() calls and emits a whole-answer
-                        # FinalizeEvent, so `text_delta` never fires there. So
-                        # ttft_ms on tool turns ~= total generation time, which
-                        # is the honest number -- the user really did wait that
-                        # long for any text. Recording only text_delta would
-                        # report a satisfying small number for a wait that never
-                        # ended early.
-                        if etype in ("text_delta", "finalize") and ttft_s is None:
-                            ttft_s = time.monotonic() - turn_start
-                    except Exception:
-                        pass
-                    yield event
-            
-            try:
-                async for event in _stream_and_capture():
-                    yield event
-            except Exception as e:
-                # `%r`, not `%s`: an exception with an empty message (a transport
-                # blip, a 500 with no body) logged nothing at all, which is how a
-                # failure became undiagnosable. The class name is the minimum.
-                logger.error(
-                    "Streaming generation failed: %r (session=%s)", e, session_id
-                )
-                generation_failed = True
-                final_answer = _GENERATION_FAILURE_MESSAGE
-                yield _finalize_event(final_answer)
-            finally:
-                reset_turn_budget(budget_token)
-
-            # The turn's search record. A search the model performs itself is the
-            # search the turn actually rests on — and it was the one missing:
-            # `search_info` was built only by the pre-generation search, so a
-            # tool-loop search produced no sources, no trace entry and no "Searched
-            # via Brave", leaving the user no way to tell it from the model's prose.
-            # Adopting it here also feeds the corroboration bonus in
-            # `compute_answer_confidence` and the persisted episode, both read below.
-            if search_info is None and tool_search.get("info") is not None:
-                search_info = tool_search["info"]
-                for result in search_info.results or []:
-                    if not result.url:
-                        continue
-                    norm = normalize_url(result.url)
-                    if norm not in citations:
-                        citations.append(norm)
-
-        else:
-            # No tools - just stream the chat response
-            gen_model, think = await self._select_generation(request, plan)
-            num_predict = settings.think_num_predict_cap if think else None
-
-            if gen_model:
-                await self._report(progress, "reasoning", "applying maximum intelligence")
-            elif think:
-                await self._report(progress, "reasoning", "thinking it through")
-            else:
-                await self._report(progress, "responding", "writing a reply")
-
-            # Simple streaming without tools - collect deltas
-            accumulated_content = ""
-            try:
-                async for chunk in self.llm_client.chat_stream(
-                    messages,
-                    model=gen_model or self.llm_client.chat_model,
-                    think=think,
-                    num_predict=num_predict,
-                ):
-                    if chunk.content:
-                        # First real token: the wait the user actually feels is over.
-                        # (No-tools path does stream deltas, so this fires early.)
-                        if ttft_s is None:
-                            ttft_s = time.monotonic() - turn_start
-                        accumulated_content += chunk.content
-                        event = {'type': 'text_delta', 'delta': chunk.content}
-                        yield f"data: {json.dumps(event)}\n\n"
-                    if chunk.done:
-                        final_answer = accumulated_content
-                        final_reasoning = chunk.thinking
-                        event = {
-                            'type': 'finalize',
-                            'answer': final_answer,
-                            'reasoning_trace': chunk.thinking
-                        }
-                        yield f"data: {json.dumps(event)}\n\n"
-                        break
-            except Exception as e:
-                # `%r`, not `%s`: an exception with an empty message (a transport
-                # blip, a 500 with no body) logged nothing at all, which is how a
-                # failure became undiagnosable. The class name is the minimum.
-                logger.error(
-                    "Streaming generation failed: %r (session=%s)", e, session_id
-                )
-                generation_failed = True
-                final_answer = _GENERATION_FAILURE_MESSAGE
-                yield _finalize_event(final_answer)
-
-        # The no-tools branch (above) turns the stream's deltas into the answer,
-        # and a model that returned nothing leaves it empty; the footer helper
-        # further down substitutes `EMPTY_GENERATION_FALLBACK` for whoever is
-        # watching. Record the emptiness *before* that substitution: a scheduled
-        # run must fail on it rather than file the sentence as its output. This
-        # also covers any path that ended without a finalize at all.
-        #
-        # `final_answer` can be `None`: the `finalize` tool's answer is the
-        # model's raw argument (`streaming.py`), and a present-but-null key
-        # yields `None` — out of `FinalizeArgs`' schema, but tolerated before
-        # this check existed. The guard must stay falsy-safe so that input
-        # reaches the normal no-answer outcome instead of `.strip()` crashing.
-        if not (final_answer or "").strip():
-            generation_failed = True
-
-        timings.ttft = ttft_s
 
         # 7. Finalise: persistence, footers, timings, meta. Extracted verbatim;
         # the stage reads from the records rather than from two dozen locals.
@@ -2856,6 +2665,269 @@ class Orchestrator:
             history_chars=history_chars,
             tool_schema_chars=tool_schema_chars,
         )
+
+    async def _generate(
+        self,
+        request: ChatRequest,
+        plan: object,
+        session_id: str,
+        turn_start: float,
+        progress: "Callable[[str, str], Awaitable[None]] | None",
+        prompt: TurnPrompt,
+        expects_action: bool,
+        action_kind: str | None,
+        search_info: object | None,
+        citations: list[str],
+        out: Generated,
+    ) -> AsyncGenerator[str, None]:
+        """Stage 8: generate the answer, streaming as it goes.
+
+        Moved out of `_run_turn`. It stays a generator because the events are the
+        streaming interface: buffering them into a return value would delay every
+        `stage` and `finalize` until the loop finished.
+
+        What the move changed, stated plainly: eight `nonlocal` closures over the
+        loop's locals became writes to `out`, and the empty-answer guard moved in
+        with the code that produces the emptiness. The turn-budget lifecycle
+        (`set_turn_budget` / `reset_turn_budget` in a `finally`) and the ttft
+        measurement are unchanged — ttft must still fire on the first *visible*
+        event, because it is the number the latency argument rests on.
+        """
+        from assistant.backend.pipeline.streaming import stream_tool_loop
+
+        messages = prompt.messages
+        messages_dict = prompt.messages_dict
+        system_prompt_chars = prompt.system_prompt_chars
+        history_chars = prompt.history_chars
+
+        # to fall back to. The streaming path -- which the frontend actually
+        # uses -- used to let a generation exception escape the generator, so
+        # the user saw a broken stream instead of the sentence chat() shows.
+        out.reasoning: str | None = None
+        # The tool loop's peak prompt and window, captured from the finalize
+        # event (0 when no tool loop ran, e.g. the no-tools branch).
+        out.prompt_tokens = 0
+        out.context_window = 0
+        out.tool_result_chars = 0
+        out.tool_results_dropped = 0
+        # Set by either of the loop's two "the turn produced no answer" outcomes:
+        # the generation call raised, or it returned no content at all (the loop
+        # substitutes `EMPTY_GENERATION_FALLBACK` for the user and reports
+        # `no_answer` on its finalize). It rides the terminal `meta` event so a
+        # recording consumer (the scheduler) can tell "no answer was produced" from
+        # "the model said this" without reading the sentence — see
+        # `MetaEvent.out.generation_failed`.
+
+        # Check if tools enabled
+        if settings.tools_enabled:
+            tools = builtin_tools(
+                self.search_tool,
+                store=self.store,
+                llm_client=self.llm_client,
+                embed_fn=self.embed_fn(),
+            )
+            # A scheduled run is not offered the tool that would run a task: it is
+            # refused inside one, so the schema would only invite a wasted round.
+            tools = filter_tools_for_session(tools, session_id)
+            tool_names = [t["function"]["name"] for t in tools]
+            out.tool_schema_chars = len(json.dumps(tools))
+            logger.info("DEBUG: Available tools for streaming: %s", tool_names)
+
+            # Determine model, think and num_predict (max-intelligence aware)
+            gen_model, think = await self._select_generation(request, plan)
+            num_predict = settings.think_num_predict_cap if think else None
+
+            if gen_model:
+                await self._report(progress, "reasoning", "applying maximum intelligence")
+            elif think:
+                await self._report(progress, "reasoning", "thinking it through")
+            else:
+                await self._report(progress, "responding", "writing a reply")
+
+            # The turn's context budget: the tool loop shares one window with the
+            # fixed cost (system prompt + tool schemas + history + the user turn)
+            # and the answer. Derived from the measured components, not a flat
+            # fraction, so a long history or a bigger tool set shrinks the room a
+            # read/search/listing may use. See docs/CONTEXT_THROUGHPUT.md.
+            loop_window = self.llm_client.context_window(
+                gen_model or self.llm_client.tools_model
+            )
+            budget = measure_budget(
+                loop_window,
+                system_prompt_chars=system_prompt_chars,
+                tool_schema_chars=out.tool_schema_chars,
+                history_chars=history_chars,
+                user_message_chars=len(request.user_turn_override or request.message),
+            )
+            budget_token = set_turn_budget(budget)
+
+            # Rounds follow the task: a deep task (the reasoner's thinking /
+            # max-intelligence escalation) gets the deeper ceiling; everything
+            # else the base. The model ends the loop itself when it is done.
+            loop_max_turns = (
+                settings.max_tool_rounds_deep
+                if (think or plan.max_intelligence)
+                else settings.max_tool_rounds
+            )
+
+            # Stream using the tool loop (Phase 4: stream full tool loop including tools)
+            # We need to capture the final answer to persist it as an episode
+
+            # The search the model runs itself with the `web_search` tool, filled in
+            # by the loop (see `search_sink`). Empty when it did not search.
+            tool_search: dict = {}
+
+            async def _stream_and_capture():
+                async for event in stream_tool_loop(
+                    self.llm_client,
+                    messages_dict,
+                    tools,
+                    model=gen_model,
+                    think=think,
+                    num_predict=num_predict,
+                    user_id=str(request.user_id),
+                    session_id=session_id,
+                    max_turns=loop_max_turns,
+                    expects_action=expects_action,
+                    action_kind=action_kind,
+                    search_sink=tool_search,
+                ):
+                    # Parse event to capture final answer
+                    try:
+                        import json
+                        event_data = json.loads(event.replace("data: ", "").strip())
+                        etype = event_data.get("type")
+                        if etype == "text_delta":
+                            out.answer += event_data.get("delta", "")
+                        elif etype == "finalize":
+                            out.answer = event_data.get("answer", out.answer)
+                            out.reasoning = event_data.get("reasoning_trace")
+                            out.prompt_tokens = event_data.get("prompt_tokens") or 0
+                            out.context_window = event_data.get("context_window") or 0
+                            out.tool_result_chars = event_data.get("tool_result_chars") or 0
+                            out.tool_results_dropped = (
+                                event_data.get("tool_results_dropped") or 0
+                            )
+                            # The loop ended on its normal branch but produced
+                            # nothing: the answer is the substituted sentence, so
+                            # this turn has no answer either. Folded into the
+                            # same flag the raised branch sets, so every
+                            # consumer has one outcome to read.
+                            if event_data.get("no_answer"):
+                                out.generation_failed = True
+                        # TTFT is the first moment the user can see any of the
+                        # answer. `finalize` counts, and on the tool path it is
+                        # currently the ONLY one that arrives: stream_tool_loop
+                        # uses blocking chat() calls and emits a whole-answer
+                        # FinalizeEvent, so `text_delta` never fires there. So
+                        # ttft_ms on tool turns ~= total generation time, which
+                        # is the honest number -- the user really did wait that
+                        # long for any text. Recording only text_delta would
+                        # report a satisfying small number for a wait that never
+                        # ended early.
+                        if etype in ("text_delta", "finalize") and out.ttft is None:
+                            out.ttft = time.monotonic() - turn_start
+                    except Exception:
+                        pass
+                    yield event
+            
+            try:
+                async for event in _stream_and_capture():
+                    yield event
+            except Exception as e:
+                # `%r`, not `%s`: an exception with an empty message (a transport
+                # blip, a 500 with no body) logged nothing at all, which is how a
+                # failure became undiagnosable. The class name is the minimum.
+                logger.error(
+                    "Streaming generation failed: %r (session=%s)", e, session_id
+                )
+                out.generation_failed = True
+                out.answer = _GENERATION_FAILURE_MESSAGE
+                yield _finalize_event(out.answer)
+            finally:
+                reset_turn_budget(budget_token)
+
+            # The turn's search record. A search the model performs itself is the
+            # search the turn actually rests on — and it was the one missing:
+            # `search_info` was built only by the pre-generation search, so a
+            # tool-loop search produced no sources, no trace entry and no "Searched
+            # via Brave", leaving the user no way to tell it from the model's prose.
+            # Adopting it here also feeds the corroboration bonus in
+            # `compute_answer_confidence` and the persisted episode, both read below.
+            if search_info is None and tool_search.get("info") is not None:
+                out.info = tool_search["info"]
+                for result in out.info.results or []:
+                    if not result.url:
+                        continue
+                    norm = normalize_url(result.url)
+                    if norm not in citations:
+                        citations.append(norm)
+
+        else:
+            # No tools - just stream the chat response
+            gen_model, think = await self._select_generation(request, plan)
+            num_predict = settings.think_num_predict_cap if think else None
+
+            if gen_model:
+                await self._report(progress, "reasoning", "applying maximum intelligence")
+            elif think:
+                await self._report(progress, "reasoning", "thinking it through")
+            else:
+                await self._report(progress, "responding", "writing a reply")
+
+            # Simple streaming without tools - collect deltas
+            accumulated_content = ""
+            try:
+                async for chunk in self.llm_client.chat_stream(
+                    messages,
+                    model=gen_model or self.llm_client.chat_model,
+                    think=think,
+                    num_predict=num_predict,
+                ):
+                    if chunk.content:
+                        # First real token: the wait the user actually feels is over.
+                        # (No-tools path does stream deltas, so this fires early.)
+                        if out.ttft is None:
+                            out.ttft = time.monotonic() - turn_start
+                        accumulated_content += chunk.content
+                        event = {'type': 'text_delta', 'delta': chunk.content}
+                        yield f"data: {json.dumps(event)}\n\n"
+                    if chunk.done:
+                        out.answer = accumulated_content
+                        out.reasoning = chunk.thinking
+                        event = {
+                            'type': 'finalize',
+                            'answer': out.answer,
+                            'reasoning_trace': chunk.thinking
+                        }
+                        yield f"data: {json.dumps(event)}\n\n"
+                        break
+            except Exception as e:
+                # `%r`, not `%s`: an exception with an empty message (a transport
+                # blip, a 500 with no body) logged nothing at all, which is how a
+                # failure became undiagnosable. The class name is the minimum.
+                logger.error(
+                    "Streaming generation failed: %r (session=%s)", e, session_id
+                )
+                out.generation_failed = True
+                out.answer = _GENERATION_FAILURE_MESSAGE
+                yield _finalize_event(out.answer)
+
+        # The no-tools branch (above) turns the stream's deltas into the answer,
+        # and a model that returned nothing leaves it empty; the footer helper
+        # further down substitutes `EMPTY_GENERATION_FALLBACK` for whoever is
+        # watching. Record the emptiness *before* that substitution: a scheduled
+        # run must fail on it rather than file the sentence as its output. This
+        # also covers any path that ended without a finalize at all.
+        #
+        # `out.answer` can be `None`: the `finalize` tool's answer is the
+        # model's raw argument (`streaming.py`), and a present-but-null key
+        # yields `None` — out of `FinalizeArgs`' schema, but tolerated before
+        # this check existed. The guard must stay falsy-safe so that input
+        # reaches the normal no-answer outcome instead of `.strip()` crashing.
+        if not (out.answer or "").strip():
+            out.generation_failed = True
+
 
     async def _finalise(
         self,
