@@ -28,14 +28,15 @@ if the measurement supports it. Do that, with the measurement, or do not propose
 
 ## When you run
 
-**Trigger:** every 5 runs with a `gates` object, or immediately when one run's cost, dispatch
-count, or `human_minutes` is more than twice the median of the previous five. You get your own
+**Trigger:** every 5 runs with a `gates` object, or immediately when one run's cost or dispatch
+count is more than twice the median of the previous five. You get your own
 run ID (`YYYY-MM-DD-an01` and so on) and write `.agents/runs/<run-id>/analysis.md`.
 
 ## Inputs
 
 - `.agents/runs/log.jsonl` — every line: `gates`, `verdict`, `retries`, `human_questions`,
-  `human_minutes`, `touched`, `deferred`.
+  `touched`, `deferred`. (`human_minutes` is retired, B-36 — older lines carry it as
+  history and it is not a measure.)
 - The price table. Prices are not in the log; use `opencode models` or read them from the
   catalogue, and **state the price you used for each model** in the output. A cost figure
   without its price basis is a number nobody can re-derive.
@@ -52,7 +53,6 @@ run ID (`YYYY-MM-DD-an01` and so on) and write `.agents/runs/<run-id>/analysis.m
 | `rows`, `hits` | the `gates` object |
 | `tokens_per_hit`, `$/hit` | derived; **`null`, never 0, when `hits` is 0 — an unmeasured ratio is not a bad one** |
 | `passes per file changed` | dispatch passes ÷ `len(touched)` |
-| `human minutes per hit` | `human_minutes` ÷ `hits` |
 
 Then **one** named mechanism for the worst ratio, in this shape: what it costs now, what it
 would cost after, and the observation that would prove the change did not work. One change

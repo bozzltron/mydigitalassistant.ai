@@ -548,8 +548,11 @@ to run:
   cache put the real prompt cost in `tokens.cache.write`. Summing `input` alone understated
   the planner by 370× on the first run. Total is
   `input + cache.read + cache.write + output`.
-- **`human_minutes`** — recorded by the human at verification. Unrecorded means the attention
-  bar is unmeasured, which is `PARTIAL`, not a pass.
+- **`human_minutes` is retired (2026-12-14, B-36).** The human's ruling: a minute count is an
+  attention-*cost* proxy that was null on 11 of 14 lines, could not tell five minutes of
+  catching a wrong assumption from five minutes of rubber-stamping, and measured nothing a
+  reader could check. It is no longer a field to record and no longer holds a verdict at
+  `PARTIAL`. Older `log.jsonl` lines still carry it as history; nothing reads it.
 
 **What survives a pruned run.** The line also carries the run's durable record, because the
 directory holding the prose is gitignored scaffolding and is deleted:
