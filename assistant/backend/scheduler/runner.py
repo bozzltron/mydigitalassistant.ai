@@ -105,18 +105,45 @@ async def _run_summarization(
         users = await store.list_users()
         for user in users:
             sessions = await store.get_sessions_for_user(user.id)
-            summarized = 0
-            for sess in sessions:
-                if summarized >= settings.summarization_max_sessions_per_run:
-                    break
 
-                # Check if session has enough turns
+            # B-53: prioritise what is missing, then what is stale — do not spend
+            # the per-run cap on the newest sessions just because they are newest.
+            # `get_sessions_for_user` is last-activity order, so the five newest
+            # were re-summarized every six hours while older sessions with no
+            # summary at all were never reached (the audit found two such sessions,
+            # 22 and 39 episodes).
+            candidates: list[tuple[tuple[int, int], dict]] = []
+            for sess in sessions:
                 episodes = await store.get_episodes_for_session(
                     sess["id"], user_id=user.id
                 )
-                user_episodes = episodes
-                if len(user_episodes) < settings.summarization_min_turns:
+                if len(episodes) < settings.summarization_min_turns:
                     continue
+
+                summary_slots = await store.get_conversation_summary_slots(
+                    sess["id"], user.id
+                )
+                if not summary_slots:
+                    # Missing summary: the largest gap, first in the queue.
+                    candidates.append(((0, 0), sess))
+                    continue
+                try:
+                    summarized_turns = int(summary_slots.get("turn_count", "0"))
+                except (TypeError, ValueError):
+                    summarized_turns = 0
+                lag = len(episodes) - summarized_turns
+                if lag <= 0:
+                    # Already current; do not re-summarize it this run.
+                    continue
+                # Stale: largest lag first (negative so ascending sort puts it first).
+                candidates.append(((1, -lag), sess))
+
+            candidates.sort(key=lambda item: item[0])
+
+            summarized = 0
+            for _priority, sess in candidates:
+                if summarized >= settings.summarization_max_sessions_per_run:
+                    break
 
                 try:
                     result = await Summarizer(

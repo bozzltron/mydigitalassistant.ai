@@ -304,3 +304,92 @@ async def test_existing_summary_reads_the_stored_prose(store):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+@pytest.mark.asyncio
+async def test_run_summarization_prefers_missing_over_newest(store, monkeypatch):
+    """B-53: the per-run cap must go to missing/stale summaries first.
+
+    `get_sessions_for_user` is last-activity order, so the newest five were
+    re-summarized every six hours while older sessions with no summary at all were
+    never reached.
+    """
+    from types import SimpleNamespace
+
+    from assistant.backend.config import settings
+    from assistant.backend.scheduler.runner import _run_summarization
+    from assistant.backend.scheduler.summarizer import Summarizer
+
+    monkeypatch.setattr(settings, "summarization_enabled", True)
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_sessions_per_run", 1)
+
+    llm = EmbeddingStubLLMClient()
+    orchestrator = SimpleNamespace(llm_client=llm)
+    user = await store.create_user("b53_user")
+
+    async def make_session(session_id, when):
+        await store.create_session_if_missing(session_id, user.id)
+        for i in range(3):
+            await store.create_episode(
+                user.id, session_id, "user" if i % 2 == 0 else "assistant",
+                f"message {i}", frame_ids=[],
+            )
+        async with store._connect() as db:
+            await db.execute(
+                "UPDATE episodes SET timestamp = ? WHERE session_id = ?",
+                (when, session_id),
+            )
+            await db.commit()
+
+    await make_session("s-old", "2026-12-01 10:00:00")
+    await make_session("s-new", "2026-12-14 10:00:00")
+
+    # The newest session is already current.
+    summarizer = Summarizer(store=store, llm_client=llm)
+    assert await summarizer.summarize_session("s-new", user.id) is not None
+    assert await store.get_conversation_summary_slots("s-new", user.id)
+
+    # Cap = 1. The old order (last-activity DESC) spent it on s-new; the fix
+    # spends it on s-old, which has no summary at all.
+    await _run_summarization(store, orchestrator)
+
+    assert await store.get_conversation_summary_slots("s-old", user.id), (
+        "the missing summary was not created; the cap went to the newest session"
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_summarization_skips_a_current_summary(store, monkeypatch):
+    """A current summary must not be re-done just because it is the newest."""
+    from types import SimpleNamespace
+
+    from assistant.backend.config import settings
+    from assistant.backend.scheduler.runner import _run_summarization
+    from assistant.backend.scheduler.summarizer import Summarizer
+
+    monkeypatch.setattr(settings, "summarization_enabled", True)
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_sessions_per_run", 5)
+
+    llm = EmbeddingStubLLMClient()
+    orchestrator = SimpleNamespace(llm_client=llm)
+    user = await store.create_user("b53_current")
+    await store.create_session_if_missing("s-only", user.id)
+    for i in range(3):
+        await store.create_episode(user.id, "s-only", "user", f"m{i}", frame_ids=[])
+
+    assert await Summarizer(store=store, llm_client=llm).summarize_session(
+        "s-only", user.id
+    ) is not None
+
+    # Mark the stored summary. If a second run re-summarizes a session that is
+    # already current, the marker is overwritten with the stub's "test".
+    frame = await store.get_frame_by_name("conversation_summary_s-only")
+    await store.set_derived_slot(
+        frame_id=frame.id, key="summary", value="MARKER", source_type="summarization"
+    )
+
+    await _run_summarization(store, orchestrator)
+
+    slots = await store.get_conversation_summary_slots("s-only", user.id)
+    assert slots["summary"] == "MARKER", "a current summary was re-summarized"
