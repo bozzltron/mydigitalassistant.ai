@@ -13,13 +13,20 @@ class Settings(BaseSettings):
     # for the 2026-11-01 failure. Point this at a path inside a mounted volume
     # and the lines outlive the container. Empty keeps stdout as the only sink.
     log_file: str = ""
+    # The only inference endpoint. Loopback by rule (AGENTS.md §Security constraints);
+    # `TID` lint bans the cloud SDKs at import, so this is not merely the default.
     ollama_url: str = "http://127.0.0.1:11434"
+    # The model that answers a turn. Every other model here is a role beside it.
     chat_model: str = "qwen4:35b-a3b-q4_K_M"
     # A turn answered by a model the backend could not run is better than a turn
     # with no answer. On a 48 GB host the large model can push Metal into a failed
     # event and Ollama answers 500; this is what the retry falls back to.
     chat_fallback_model: str = "qwen3.5:9b"
+    # Fast model for routing and extraction. Prompt-free heuristics run first; this is
+    # the fallback when they cannot decide, so it is on the hot path and stays small.
     utility_model: str = "qwen3.5:4b"
+    # Produces every stored frame and episode embedding. Retrieval distance thresholds
+    # are calibrated against its output, so swapping it re-calibrates retrieval.
     embedding_model: str = "qwen3-embedding:0.6b"
     # Reserved role (Phase 6 M5). Empty = use chat_model for codegen.
     coder_model: str = ""
@@ -41,7 +48,10 @@ class Settings(BaseSettings):
     # utility + embedding for host RAM and must not be left resident on the hot
     # path — opt into one deliberately, with a small num_ctx.
     math_model: str = "qwen3.5:4b"
+    # MUST equal utility_num_ctx: Ollama reloads a runner when the requested context
+    # changes, so a different value would evict the warm utility model.
     math_num_ctx: int = 4096
+    # Short on purpose: math is an occasional role and must not stay resident.
     math_keep_alive: str = "10m"
 
     # Thinking-mode plumbing (Phase 6 M4 wires the escalation policy).
@@ -86,11 +96,17 @@ class Settings(BaseSettings):
     # (2026-10-24: tool_results_dropped=1, 81% peak), so the default is 32768.
     # Measured cost at 32k: +0.61 GB of KV cache on the 9B.
     chat_num_ctx: int = 32768
+    # Utility context. Kept small because the utility model only routes and extracts;
+    # see math_num_ctx for why this pair must agree.
     utility_num_ctx: int = 4096
 
+    # Bind address for uvicorn. Loopback is not merely the default: the shipped
+    # deployment mounts no published port, and Caddy on 127.0.0.1 is the only surface.
     backend_host: str = "127.0.0.1"
+    # Container port. Not published: Caddy on 127.0.0.1 is the only surface.
     backend_port: int = 8000
 
+    # The brain. Per-account brains live beside it; this is the default path.
     database_path: str = "./assistant.db"
 
     # Encryption key for SQLCipher. If empty, DB is stored unencrypted.
@@ -99,6 +115,8 @@ class Settings(BaseSettings):
     # P4: the identity DB (accounts, password hashes, key params) and the
     # server key that opens it before any user key exists.
     identity_db_path: str = "./identity.db"
+    # Encryption key for the identity DB, which is opened before any per-account key
+    # exists. Empty = unencrypted, which the deployment does not use.
     identity_key: str = ""
     # Host-held escrow for unattended runs. Generated (0600) on first use.
     scheduler_key_file: str = "/app/brain/scheduler.key"
@@ -115,31 +133,43 @@ class Settings(BaseSettings):
     # P5: outbound email. Off by default; every send is a deliberate egress.
     # SMTP credentials live here (.env) only, never in the database.
     email_enabled: bool = False
+    # SMTP server hostname. With `email_enabled` true, an empty value is a config error.
     smtp_host: str = ""
+    # 587 is STARTTLS; 465 is implicit TLS. Which one applies is set by `smtp_tls`.
     smtp_port: int = 587
+    # Usually the full address the provider issued.
     smtp_user: str = ""
+    # An app password for most providers, not the account password.
     smtp_password: str = ""
+    # The envelope sender. A provider usually requires it to match `smtp_user`.
     smtp_from: str = ""
     # starttls (587) | ssl (465) | none. `none` is refused unless the host is
     # loopback, so a plaintext password cannot cross a network.
     smtp_tls: str = "starttls"
+    # Default recipient for notifications and for the `send_email` tool.
     email_to: str = ""
     # Extra recipients the send_email tool may name, comma separated. EMAIL_TO is
     # always allowed. A prompt-injected task cannot mail an arbitrary address.
     email_allowed_recipients: str = ""
     # Which automatic notifications email: task_failure, agent_alert.
     email_notify_events: str = "task_failure,agent_alert"
+    # Retries before a send is abandoned; each attempt re-checks the same guards.
     email_max_attempts: int = 5
+    # Per-attempt SMTP timeout, seconds. Bounds a hung server without failing a slow one.
     email_timeout: float = 30.0
 
     # Web search settings (always enabled - core requirement)
     search_base_url: str = "http://127.0.0.1:8080"    # SearXNG default
+    # Request timeout for one search. SearXNG fans out to upstream engines, so this is
+    # generous where the per-model Ollama timeout is tight.
     search_timeout: float = 90.0
-    # Result-quality controls (search hardening). safesearch follows
-    # SearXNG's 0=off..2=strict scale; min_relevance is the cosine similarity
-    # between query and title+snippet below which results are dropped.
+    # Locale filter handed to SearXNG with every query.
     search_language: str = "en"
+    # Result-quality controls (search hardening). safesearch follows SearXNG's
+    # 0=off..2=strict scale.
     search_safesearch: int = 1
+    # Cosine similarity between the query embedding and title+snippet, below which a
+    # result is dropped before it can reach the system prompt.
     search_min_relevance: float = 0.30
 
     # Optional cloud search backend. Brave is the only permitted non-local search
@@ -147,6 +177,8 @@ class Settings(BaseSettings):
     # disabled by default; set BRAVE_ENABLED=true AND provide BRAVE_API_KEY to use it.
     brave_enabled: bool = False
     brave_api_key: str = ""  # required when brave_enabled is true
+    # Brave's results are measurably cleaner than the SearXNG engine mix, so the
+    # relevance gate is deliberately looser here than `search_min_relevance`.
     brave_search_min_relevance: float = 0.20
     # Brave's LLM Context endpoint (/res/v1/llm/context): pre-extracted,
     # relevance-ranked content chunks per URL — the channel Brave's docs
@@ -189,6 +221,8 @@ class Settings(BaseSettings):
     # window — the chat_num_ctx — so the tool loop gets the larger chat window
     # rather than a smaller, overflow-prone one.
     tools_num_ctx: int = 32768
+    # "-1" keeps the tools model resident. When it equals chat_model they share one
+    # runner regardless; this matters when a different tools model is configured.
     tools_keep_alive: str = "-1"
 
     # Tool-loop length. The cap is a *runaway guard*, not a task budget: the model
@@ -204,6 +238,8 @@ class Settings(BaseSettings):
     # 2026-10-24) and answered from what it had. A cap the work reliably reaches is
     # a budget, not a guard.
     max_tool_rounds: int = 10
+    # The deeper ceiling for `think` / `max_intelligence` escalations, which legitimately
+    # run longer and were being cut off at the base cap.
     max_tool_rounds_deep: int = 16
 
     # Max-intelligence escalation tier (Phase 6 M6). The largest local model the
@@ -216,6 +252,8 @@ class Settings(BaseSettings):
     # 1,024 MiB at 16k and ~2,048 MiB at 32k (66/66 layers still offloaded), so
     # this costs ~1 GB — cheaper than the results it was dropping.
     max_num_ctx: int = 32768
+    # Short residency: the Max tier is loaded on demand and evicted, never resident
+    # beside the warm chat/utility/embedding set.
     max_keep_alive: str = "10m"
 
     # Local decision model (ollama's /v1/systemone) for typed judgements. The
@@ -236,7 +274,10 @@ class Settings(BaseSettings):
     # OFF by default: an opt-in tier alongside MAX and MATH, not part of the
     # minimum fleet. Set it to `nimble` to re-enable the second nudge.
     decision_completion_model: str = ""
+    # Confidence above which the completion judgement counts as `outstanding`.
     decision_outstanding_threshold: float = 0.4
+    # Per-judgement timeout. The decision model answers in ~70 ms (measured above), so
+    # this only bounds a wedged call — it is never the slow path.
     decision_timeout: float = 10.0
 
     # Streaming responses (SSE) - enabled by default
@@ -259,6 +300,8 @@ class Settings(BaseSettings):
     # System prompt budget (context window protection)
     # Limits total prompt chars before LLM call; truncates least-relevant first
     max_system_prompt_chars: int = 12000
+    # Search results injected per turn. Each carries a title, URL and snippet, so this
+    # is a prompt-budget number rather than a retrieval one.
     max_search_results_in_prompt: int = 3
     # Peak measured in assistant/experiments/frame_budget: recall rises to 0.697
     # at 10 frames and falls to 0.636 at 20 and 40, and max_system_prompt_chars
@@ -267,7 +310,10 @@ class Settings(BaseSettings):
     # bound; now that the graph walk supplies candidates it caps both halves of
     # the context independently, so 5 would discard half the walk.
     max_frames_in_prompt: int = 10
+    # Past-conversation turns injected per retrieval cycle, alongside
+    # `retrieval_episode_limit` (which bounds the candidate pool this draws from).
     max_episodes_in_prompt: int = 10
+    # Characters kept per episode digest before it is truncated for the prompt.
     max_episode_digest_chars: int = 240
 
     # Canonical frame resolution (Phase 9A): max embedding distance at which a
@@ -302,6 +348,7 @@ class Settings(BaseSettings):
 
     # Voice transcription (optional - requires faster-whisper)
     whisper_model: str = "base"
+    # `cpu` or `cuda`. The image ships no GPU runtime, so cpu is the working value.
     whisper_device: str = "cpu"
     whisper_download_root: str = "/app/.cache/whisper"  # model cache dir
     whisper_language: str = "en"  # ISO code; "" = auto-detect
@@ -311,10 +358,15 @@ class Settings(BaseSettings):
 
     # Background summarization (episodic -> semantic compression)
     summarization_enabled: bool = True
+    # 0 disables the timer, matching the other interval settings.
     summarization_interval_hours: int = 6
+    # A session must hold at least this many turns before it is worth compressing.
     summarization_min_turns: int = 10
+    # Circuit breaker: how many sessions one pass may compress before stopping.
     summarization_max_sessions_per_run: int = 5
+    # Cap on the summary text itself, so a compression pass cannot grow the brain.
     summarization_max_chars: int = 4000
+    # Per-session LLM timeout for a compression call.
     summarization_timeout_seconds: int = 60
 
     # Working memory (LRU cache for retrieval bias)

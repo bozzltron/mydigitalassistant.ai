@@ -30,7 +30,7 @@ AGENTS.md                         # team rules every agent follows
     reviewer.md                   # run path
     verifier.md                   # run path: judge + score
     design-guardian.md            # audit, own run ID
-    doc-gardener.md               # audit, own run ID
+    gardener.md                   # audit, own run ID: code + tests + docs
     memory-architect.md           # audit, own run ID
   skills/
     ship-feature/SKILL.md         # spec → plan → code → tests → review → verify
@@ -63,8 +63,9 @@ tool's IDs (or `ollama/...` for a fully local loop) without touching the runbook
 | **reviewer** | Diff → blocking findings | `opencode-go/claude-haiku-5-5` | fast-reading, strong tool use | every run | **different family from the implementor** (DeepSeek); reads **one diff**, which is bounded work, and Haiku is the cheapest model that reliably drives tools. Yield is pre-registered and revertible — §Model choice has the bar and the three falsifiers |
 | **verifier** | Spec + bar → verdict + score | `opencode-go/claude-haiku-5-5` | judge, strong tool use | every run | **different family from the implementor**; the job is reading a spec and running a gate, not deep reasoning. The first T5 run on it found a real S3 (orphaned purge files), so the cheap tier is not a formality — but it is measured, not assumed |
 | **design-guardian** | Principles → enforced, or a gap named | `opencode-go/claude-haiku-5-5` | product judgement | periodic audit, own run ID | owns the principles checklist; its output is repo-level (unpinned constants, unenforced principles), not per-run, and it checks against a written list rather than inventing judgement |
-| **doc-gardener** | Docs corpus → drift + cleanup audit | `opencode-go/glm-5.3-flash` | mid, large reading | quarterly audit, own run ID | owns the docs lifecycle; it proposes rather than deletes, and the flash tier reads the same corpus at a fifth of the price |
-| **memory-architect** | Memory code → hygiene + performance findings and patches | `opencode-go/mimo-v2.6-pro` | mid-strong reasoning | memory-code change, own run ID | deep, occasional, and the one review whose subject is the product's core code; the mid-tier is a deliberate 4x saving over the ex-flagship, reverted if its findings thin out |
+| **analyzer** | Run log → where the flow paid too much for too little | `opencode/flint-40b-free` | cheap, aggregate reading | every 5 runs, or when a run's cost runs away from the median | its input is the committed `log.jsonl` and nothing else, so it is a cheap reader on a schedule — and it never judges the code, only the process |
+| **gardener** | Code + tests + docs → hygiene audit, one method each | `opencode-go/glm-5.3-flash` | mid, large reading | quarterly audit, own run ID | the widest reading of any role, and its mechanical half (`scripts/garden.py`) is a script, so the agent only judges what the script reports — the flash tier reads the same corpus at a fifth of the price |
+| **memory-architect** | Memory code → correctness + performance findings and patches | `opencode-go/mimo-v2.6-pro` | mid-strong reasoning | memory-code change, own run ID | deep, occasional, and the one review whose subject is the product's core code; the mid-tier is a deliberate 4x saving over the ex-flagship, reverted if its findings thin out |
 
 Four agents are on the run path, and everything else is an audit with its own trigger
 (§Audits that are not runbook steps). The log reading that used to be an `observer` agent is
@@ -320,7 +321,8 @@ inside the same diff.
 ```
 
 - **`id`** — a source prefix, so no dispatcher is needed to allocate numbers: `r-` reviewer,
-  `i-` implementor, `r-` reviewer, `v-` verifier, `d-` design-guardian, `g-` doc-gardener.
+  `i-` implementor, `r-` reviewer, `v-` verifier, `d-` design-guardian, `g-` gardener
+  (the prefix was the doc-gardener's and is kept, so historical rows stay attributable).
   `t-` and `o-` remain valid in ledgers written before the tester and observer were folded
   in — a historical row keeps the prefix it was written with, and `scripts/ledger-audit.py`
   still accepts them.
@@ -339,8 +341,9 @@ inside the same diff.
 ### Rules
 
 **L1 — Rows only.** No agent reports a defect in prose anywhere. `principles.md`,
-`docs-audit.md` and `test-report.md` keep their verdicts and their non-finding sections; their
-findings are ledger rows.
+`garden-report.md` and `test-report.md` keep their verdicts and their non-finding sections;
+their findings are ledger rows. A gardener report is the one with three verdicts, one per
+subject, because a single verdict across code, tests and docs hides which is dirty.
 
 **L2 — The writer dispositions; it never closes.** The implementor sets `disposition` and
 stops. The agent that opened the row closes it once the disposition checks out; the verifier
@@ -443,27 +446,39 @@ Keep this line clean when the files move to a shared registry:
 
 ## Audits that are not runbook steps
 
-Three agents run outside the two runbooks, because their value is depth and their cost is a
+Four agents run outside the two runbooks, because their value is depth and their cost is a
 full read. Each is triggered by a condition rather than by anyone remembering it, each gets
 its own run ID, and each writes to `.agents/runs/<run-id>/` like any other agent — so the
-audit is reproducible and citeable even though it is not a step.
+audit is reproducible and citeable even though it is not a step. The one audit with three
+subjects (`gardener`) is required to report a **separate verdict for each**, because one
+verdict across code and tests and docs hides which of the three is dirty.
 
-- **`design-guardian` — periodic enforcement audit.** Trigger: quarterly, **or** immediately
-  after a verifier verdict names a principle with no test, lint rule or log line enforcing
+- **`design-guardian` — periodic enforcement audit.** Trigger: quarterly, **or** immediately  after a verifier verdict names a principle with no test, lint rule or log line enforcing
   it — the verifier's own verdict row is the trigger, since a `d-` row is this audit's
   output. It owns every design principle in `AGENTS.md` and `assistant/AGENTS.md`, walks
   them one at a time, and reports a gap where a principle is decoration.
+  Since the gardener took the hygiene work (clean ship, stability) and its enforcers, this
+  audit's subject is a gap **in the enforcer** — a principle with no test, lint rule or log
+  line — never a long function or an empty test the detector already reports.
   Its output is repo-level — unpinned constants, unmeasured precision — which is why it is
   not a per-run gate: the per-run version recorded 0 blocking findings in 2/2 runs **and had
   never actually been dispatched**, so there was no evidence it earned a slot. The per-run
   check now runs inside the verifier, as a rubric row the verdict cannot skip.
-- **`doc-gardener` — quarterly full-corpus audit.** Trigger: quarterly, **or** when a run's
-  scoped docs row finds three or more dead claims at once. It inventories every tracked
-  markdown file, checks claims against the code, and proposes deletions. The **scoped** check
-  also runs inside the verifier on every run (the docs a change touched); the full audit is
-  its own run. It proposes; a human deletes or rewrites, and the normative docs (`AGENTS.md`,
-  `RUNBOOK.md`) are never edited by an agent. In 0/2 runs did it produce `docs-audit.md` as a
-  run step, which is the evidence for demoting it rather than a reason to keep dispatching it.
+- **`gardener` — quarterly full-corpus audit, three subjects, three methods.** Trigger:
+  quarterly, **or** when a run's scoped pass leaves a detector finding nobody can
+  disposition, **or** when a diff orphans three or more things at once. It judges code
+  (size, organisation, naming, reuse), tests (no-op and mirror tests, our logic vs a
+  framework's, the strategy in `docs/TESTING.md`) and docs (accuracy, concision,
+  redundancy, context cost) — each with its own rubric, because each fails differently —
+  and writes `garden-report.md` with a separate verdict per subject. Its mechanical half is
+  **not** the agent: `scripts/garden.py --check` runs in `--full` on every commit and
+  reports long functions, dead symbols, tests that assert nothing, dead doc links, doc
+  claims the code has falsified, stale reference docs and the always-loaded token budget.
+  The agent decides what a finding *means*; the script decides whether it exists. It
+  proposes; a human deletes or rewrites, and the normative docs (`AGENTS.md`, `RUNBOOK.md`)
+  are never edited by an agent. The old `doc-gardener` demotion is the evidence for the
+  split: it produced `docs-audit.md` in 0/2 runs while its mechanical work stayed undone,
+  which is why that work is now a script that cannot be forgotten.
 - **`memory-architect` — before or after a memory-code change.** Trigger: a diff touching the
   memory path (frames, slots, associations, confidence, retrieval, extraction, consolidation,
   summarization), or a scheduled audit of it. It is ad hoc in the sense that no runbook
@@ -473,7 +488,17 @@ audit is reproducible and citeable even though it is not a step.
   hot-path cost of each. It reviews what the code enforces and proposes patches plus the
   tests that lock them, because a hygiene fix belongs where the next turn inherits it. It
   never reads the brain — no `/memory/*`, no SQL, no consolidation dry-run on live data; a
-  data question is a finding for the owner.
+  data question is a finding for the owner. Generic hygiene — dead symbols, long functions,
+  file size, naming, duplication — is not its subject: that is `scripts/garden.py --check`
+  and the `gardener` audit. It judges whether the memory code is *correct*, and a length
+  finding in `store.py` is not a memory finding.
+- **`analyzer` — every 5 runs, or when one run's cost or pass count runs away from the
+  median.** Trigger: the committed `.agents/runs/log.jsonl`, with its own run ID
+  (`YYYY-MM-DD-anz01`). It reads the log and says where the flow spent too much for what it
+  produced — tokens, dollars, dispatch passes and human minutes **per verified finding** —
+  and names **one** mechanism to change. It is the only audit whose subject is the process
+  rather than the product: it never judges whether a change is correct, and it never grades
+  its own proposals.
 
 The move from run step to periodic audit is only honest because the verifier audits both
 checks every run: a principle with no verdict or no evidence is `PARTIAL`, a violation no
@@ -488,8 +513,8 @@ Agents do not carry their own copy of the test commands — they call
 
 | mode | runs |
 |---|---|
-| `--scoped <paths> [--frontend]` | `ruff check .`, the named pytest files (`--timeout=20`), optional `npm run check` |
-| `--full` | `./run_ci.sh` — dead-code check, frontend lint/tests/build, critical-path tests, full suite in **plain and encrypted** DB modes — plus `assistant/scripts/verify_security` |
+| `--scoped <paths> [--frontend]` | `ruff check .`, `scripts/garden.py --check --scoped` (the named paths), the named pytest files (`--timeout=20`), optional `npm run check` |
+| `--full` | `./run_ci.sh` — dead-code check, frontend lint/tests/build, critical-path tests, full suite in **plain and encrypted** DB modes — plus `scripts/garden.py --check`, `scripts/agents-mode.py --check`, the ledger audit, the desktop shell and `assistant/scripts/verify_security` |
 
 `run_ci.sh` is the pre-commit gate from `RUNBOOK.md`; scoped mode exists because the
 full suite is a four-minute gate, not an inner loop. When a gate changes, it changes
@@ -614,10 +639,10 @@ lives in `.agents/evals/` when there is something stable to regress against.
   carries is `PARTIAL`. It then
   checks whether the diff made any doc claim false; a dead claim no ledger row carries
   blocks, cleanup proposals do not. Both used to be separate agents (`design-guardian`,
-  `doc-gardener`); those are now periodic audits with a trigger and their own run ID
-  (§Audits that are not runbook steps), because a per-run dispatch with no measurable
-  contribution is a slot nobody can defend. The principles and the normative docs stay
-  human-owned either way.
+  `gardener`, then the `doc-gardener`); those are now periodic audits with a trigger and
+  their own run ID (§Audits that are not runbook steps), because a per-run dispatch with no
+  measurable contribution is a slot nobody can defend. The principles and the normative docs
+  stay human-owned either way.
 - **Runs are transient, the log is not.** Never commit `.agents/runs/<id>/`; never
   lose `log.jsonl`. `scripts/runs-prune.sh` (dry run by default) trims raw logs after 7
   days and whole run directories after 30, keeping the newest five and **never** deleting a

@@ -39,7 +39,7 @@ WORKFLOW_TEST = ROOT / "assistant" / "tests" / "test_agent_workflow.py"
 ROLES = (
     "analyzer",
     "design-guardian",
-    "doc-gardener",
+    "gardener",
     "implementor",
     "memory-architect",
     "planner",
@@ -53,7 +53,7 @@ ROLES = (
 CLOUD = {
     "analyzer": "opencode/flint-40b-free",
     "design-guardian": "opencode-go/gemini-4-argon",
-    "doc-gardener": "opencode-go/glm-5.3",
+    "gardener": "opencode-go/glm-5.3",
     "implementor": "opencode-go/deepseek-v4.1-flash",
     "memory-architect": "opencode-go/kimi-k3.1-pro",
     "planner": "opencode-go/qwen3.8-max",
@@ -65,7 +65,7 @@ CLOUD = {
 LOCAL = {
     "analyzer": "ollama/qwen3.5:4b",
     "design-guardian": "ollama/qwen3.5:9b",
-    "doc-gardener": "ollama/qwen3.5:9b",
+    "gardener": "ollama/qwen3.5:9b",
     "implementor": "ollama/qwen2.5-coder:32b",
     "memory-architect": "ollama/qwen3.8:27b",
     "planner": "ollama/qwen3.8:27b",
@@ -80,7 +80,7 @@ LOCAL = {
 FREE = {
     "analyzer": "opencode/flint-40b-free",
     "design-guardian": "opencode/flint-40b-free",
-    "doc-gardener": "opencode/glm-5.3-flash-free",
+    "gardener": "opencode/glm-5.3-flash-free",
     "implementor": "opencode/deepseek-v4.1-flash-free",
     "memory-architect": "opencode/nemotron-3.5-super-vl-free",
     "planner": "opencode/big-pickle",
@@ -588,12 +588,12 @@ def test_check_names_a_role_it_reports_in_either_shape(tmp_path):
     named it — an error message pointing at the wrong failure.
     """
     bench = Bench(tmp_path, LOCAL)
-    (bench.agents / "doc-gardener.md").unlink()
+    (bench.agents / "gardener.md").unlink()
 
     shape = bench.run("--check")
 
     assert shape.returncode == 1, shape.stdout + shape.stderr
-    assert _names_role(shape.stdout, "doc-gardener"), (
+    assert _names_role(shape.stdout, "gardener"), (
         f"--check reported a missing agent file without naming the role\n{shape.stdout}"
     )
 
@@ -858,7 +858,7 @@ def test_the_switch_runs_the_repo_link_script_by_default():
 
 # --- AC5: the different-family rule survives a switch ------------------------
 
-JUDGES = ("reviewer", "verifier", "design-guardian", "doc-gardener", "memory-architect")
+JUDGES = ("reviewer", "verifier", "design-guardian", "gardener", "memory-architect")
 
 
 def _harness_family():
@@ -949,26 +949,26 @@ def test_apply_overwrites_a_hand_edit_with_the_table_value(tmp_path):
     """The table is the source of truth; `--apply` is the repair `--check` points at."""
     bench = Bench(tmp_path, LOCAL)
     assert bench.run("--mode", "cloud").returncode == 0
-    bench.rewrite("doc-gardener", "opencode-go/gemini-4-argon")
+    bench.rewrite("gardener", "opencode-go/gemini-4-argon")
     assert bench.run("--check").returncode == 1
 
     result = bench.run("--apply")
 
     assert result.returncode == 0, result.stderr
-    assert bench.models()["doc-gardener"] == CLOUD["doc-gardener"]
+    assert bench.models()["gardener"] == CLOUD["gardener"]
 
 
 def test_apply_refuses_a_mixed_roster_instead_of_guessing(tmp_path):
     bench = Bench(tmp_path, LOCAL)
     assert bench.run("--mode", "cloud").returncode == 0
-    bench.rewrite("doc-gardener", LOCAL["doc-gardener"])
+    bench.rewrite("gardener", LOCAL["gardener"])
     before = bench.texts()
 
     result = bench.run("--apply")
 
     assert result.returncode != 0
     assert "mixed" in (result.stdout + result.stderr).lower()
-    assert "doc-gardener" in result.stdout + result.stderr
+    assert "gardener" in result.stdout + result.stderr
     assert bench.texts() == before
 
 

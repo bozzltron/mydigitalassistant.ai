@@ -54,8 +54,8 @@ A plan is a **workspace**, not a home. It is where reasoning happens *before* th
 reasoning has a durable address. Deleting one loses nothing **iff the transfer
 already happened**, so the gate is a check, not an intention.
 
-The `doc-gardener` agent audits this gate (content rehomed? transient doc still
-cited as truth?). It proposes deletions; a human applies them.
+The `gardener` agent audits this gate (content rehomed? transient doc still
+cited as truth?) as part of its docs pass. It proposes deletions; a human applies them.
 
 ### 4.1 Three homes, by what the information *is*
 
@@ -174,6 +174,13 @@ memory and will otherwise keep running the previous bundle.
 - Check for: hardcoded fallbacks, cloud API calls, 0.0.0.0 binding, telemetry
 
 #### 8.4 Run All Tests & Fix Failures
+
+**The gates, in one command:** `./scripts/agent-gates.sh --full` runs this section, §8.6,
+the garden detector, the agent-model table check, the desktop shell and the security
+verifier. `--scoped <paths>` is the inner loop. The garden detector's two `docs/` outputs
+are **generated** — `docs/API.md` from the route table, `docs/CONFIGURATION.md` from
+`Settings` — so never hand-edit them: change the handler docstring or the field comment and
+run `docker run --rm -v $(pwd):/app -w /app assistant python scripts/garden.py --sync-docs`.
 
 **Backend (Python):**
 ```bash

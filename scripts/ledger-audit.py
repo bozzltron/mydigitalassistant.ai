@@ -70,12 +70,13 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNS = ROOT / ".agents" / "runs"
 
 SEVERITIES = {"S1", "S2", "S3", "S4"}
-SOURCES = {"reviewer", "implementor", "design-guardian", "doc-gardener", "verifier",
+SOURCES = {"reviewer", "implementor", "design-guardian", "gardener", "verifier",
            "planner",
            # Historical names: a ledger row keeps the prefix and source it was written
            # with, so old runs stay valid after the tester and observer were folded into
-           # the implementor and step 3 of self-improve respectively.
-           "implementer", "tester", "observer"}
+           # the implementor and step 3 of self-improve respectively, and after
+           # `doc-gardener` became the wider `gardener`.
+           "implementer", "tester", "observer", "doc-gardener"}
 DISPOSITIONS = ("fix", "reject", "defer", "escalate")
 ROW = re.compile(r"^\|\s*([a-z]{1,2}-\d+)\s*\|")
 AMENDMENT_HEADING = re.compile(r"^#{2,3}\s+amendment", re.IGNORECASE)

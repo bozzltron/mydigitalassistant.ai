@@ -11,7 +11,7 @@
       "free": "opencode/flint-40b-free",
       "local": null
     },
-    "doc-gardener": {
+    "gardener": {
       "cloud": "opencode-go/glm-5.3-flash",
       "free": "opencode/glm-5.3-flash-free",
       "local": null

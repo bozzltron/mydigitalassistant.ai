@@ -566,12 +566,6 @@ def get_identity_store():
     return _identity_store
 
 
-def set_identity_store(store) -> None:
-    """Point the app at an identity DB (first run, tests)."""
-    global _identity_store
-    _identity_store = store
-
-
 def _token_hash(token: str) -> str:
     import hashlib
 
@@ -632,6 +626,11 @@ def current_account(request: Request):
 
 @app.post("/auth/login")
 async def auth_login(body: LoginRequest, request: Request, response: Response):
+    """Sign a household member in and open their brain.
+
+    Opening the brain here rather than on the first page load makes a brain that cannot
+    be opened a clear sign-in error instead of a logged-in UI whose every read fails.
+    """
     if _rate_limited(body.name.strip()):
         raise HTTPException(
             status_code=429, detail="Too many attempts. Wait a few minutes."
@@ -691,6 +690,7 @@ async def auth_login(body: LoginRequest, request: Request, response: Response):
 
 @app.get("/auth/me")
 async def auth_me(request: Request):
+    """Who is signed in. Returns `auth_enabled: false` when the login layer is off."""
     if not settings.auth_enabled:
         return {"auth_enabled": False, "user": None}
     token = _session_token(request)
@@ -703,6 +703,7 @@ async def auth_me(request: Request):
 
 @app.post("/auth/logout")
 async def auth_logout(request: Request, response: Response):
+    """Revoke the current session and clear its cookie."""
     token = _session_token(request)
     if token:
         get_identity_store().revoke_session(token)
@@ -713,6 +714,7 @@ async def auth_logout(request: Request, response: Response):
 
 @app.post("/auth/recover")
 async def auth_recover(body: RecoverRequest):
+    """Reset a password using the account's recovery key."""
     try:
         get_identity_store().reset_with_recovery(
             body.name, body.recovery_key, body.new_password
@@ -1730,11 +1732,13 @@ async def create_user(name: str, store: MemoryStore = _Depends(get_store)):
 
 @app.get("/users", response_model=list[User])
 async def list_users(store: MemoryStore = _Depends(get_store)):
+    """Every household member (the brain's owner is the only one in a per-account brain)."""
     return await store.list_users()
 
 
 @app.get("/users/{user_id}", response_model=User)
 async def get_user(user_id: int, store: MemoryStore = _Depends(get_store)):
+    """One household member. 404 when the id does not exist."""
     user = await store.get_user(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -1758,6 +1762,7 @@ async def list_frames(
 
 @app.get("/memory/frames/{frame_id}", response_model=Frame)
 async def get_frame(frame_id: int, store: MemoryStore = _Depends(get_store)):
+    """One frame by id. 404 when it does not exist."""
     frame = await store.get_frame(frame_id)
     if not frame:
         raise HTTPException(status_code=404, detail="Frame not found")
@@ -1766,11 +1771,13 @@ async def get_frame(frame_id: int, store: MemoryStore = _Depends(get_store)):
 
 @app.get("/memory/frames/{frame_id}/slots", response_model=list[Slot])
 async def get_frame_slots(frame_id: int, store: MemoryStore = _Depends(get_store)):
+    """Every slot on one frame, at its stored confidence."""
     return await store.get_slots_for_frame(frame_id)
 
 
 @app.get("/memory/frames/by-name/{name}", response_model=Frame)
 async def get_frame_by_name(name: str, store: MemoryStore = _Depends(get_store)):
+    """One frame by name. 404 when no frame holds that name."""
     frame = await store.get_frame_by_name(name)
     if not frame:
         raise HTTPException(status_code=404, detail=f"No frame named '{name}'")
@@ -1791,6 +1798,7 @@ async def get_frame_associations(frame_id: int, store: MemoryStore = _Depends(ge
 
 @app.get("/memory/conflicts", response_model=list[Conflict])
 async def list_conflicts(status: str | None = None, store: MemoryStore = _Depends(get_store)):
+    """Belief conflicts, optionally filtered by `status` (`pending`/`auto_resolved`)."""
     return await store.get_conflicts(status=status)
 
 
@@ -2044,6 +2052,7 @@ async def get_user_episodes(
     limit: int = Query(default=50, ge=1, le=500),
     store: MemoryStore = _Depends(get_store),
 ):
+    """A user's episodes, newest first, capped by `limit` (1–500)."""
     return await store.get_episodes_for_user(user_id, limit=limit)
 
 
@@ -3048,14 +3057,17 @@ async def new_conversation(
 
 @app.get("/trash.svg")
 async def trash_svg():
+    """The delete icon. Static assets are served here rather than through the SPA."""
     return FileResponse(str(Path(__file__).parent / "static" / "trash.svg"))
 
 @app.get("/favicon.ico")
 async def favicon_ico():
+    """The favicon. Browsers ask for `.ico`, so that request is answered with the SVG."""
     return FileResponse(str(Path(__file__).parent / "static" / "favicon.svg"))
 
 @app.get("/favicon.svg")
 async def favicon_svg():
+    """The favicon."""
     return FileResponse(str(Path(__file__).parent / "static" / "favicon.svg"))
 @app.get("/conversations/{session_id}/details", response_model=dict)
 async def conversation_details(

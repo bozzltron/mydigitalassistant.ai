@@ -11,7 +11,7 @@
 #     waiting: the Ollama 500 to recur on a scheduled prod turn
 #     since: 2026-10-30
 #     resume-when: `Streaming generation failed` appears in prod logs after this build
-#     next: observer-after -> measurement.md -> doc-gardener -> disposition pass -> verifier
+#     next: observer-after -> measurement.md -> gardener -> disposition pass -> verifier
 #
 # Nothing here resumes a run. It is a reminder, deliberately: a parked run should be
 # reopened consciously, by someone who knows whether the world has changed since.

@@ -6,7 +6,9 @@
 #   scripts/agent-gates.sh --desktop
 #   scripts/agent-gates.sh --full
 #
-# --scoped   the inner loop: ruff + the named pytest files (all, if none named)
+# --scoped   the inner loop: ruff + the garden detector + the named pytest files
+#            (all, if none named). Pass every path the run changed, not only the tests:
+#            a code finding is filtered by the path it is in.
 # --frontend add the frontend gate (lint + typecheck + tests; needs host Node)
 # --desktop  add the desktop shell's unit tests (`desktop/lib/*.test.js`, node --test)
 # --full     the pre-commit gate: ./run_ci.sh (dead code, frontend build,
@@ -49,6 +51,12 @@ if [ -z "$MODE" ] && [ "$DESKTOP" = "1" ]; then MODE="desktop"; fi
 if [ "$MODE" = "full" ]; then
   echo "== full gates: evidence hygiene =="
   ./scripts/pii-guard.sh
+  # The gardener's mechanical half: long functions, dead symbols, empty tests, doc claims
+  # the code has falsified, and a reference doc that is stale against the code. It is a
+  # script rather than an agent because it must not depend on someone remembering to run
+  # it — the `gardener` agent judges what the script reports.
+  echo "== full gates: garden =="
+  docker run --rm -v "$ROOT":/app -w /app assistant python scripts/garden.py --check
   # The agent roster's models are one table (`.agents/agent-models.json`) and one set of
   # frontmatter files. Two homes drift; `--check` is the only thing that notices. Without
   # this line a hand-edited `model:` ships a judge nobody chose (run 2026-11-02-oll3, i-03).
@@ -109,6 +117,17 @@ fi
 
 echo "== ruff =="
 docker run --rm -v "$ROOT":/app -w /app assistant ruff check .
+
+# The gardener's mechanical half, limited to what this run touched. Doc and drift findings
+# are repo-global and are never filtered out — a change cannot make them local, and
+# dropping them here is how drift survives a scoped pass.
+echo "== garden (scoped) =="
+if [ ${#PATHS[@]} -eq 0 ]; then
+  docker run --rm -v "$ROOT":/app -w /app assistant python scripts/garden.py --check
+else
+  docker run --rm -v "$ROOT":/app -w /app assistant \
+    python scripts/garden.py --check --scoped "${PATHS[@]}"
+fi
 
 echo "== pytest (scoped) =="
 if [ ${#PATHS[@]} -eq 0 ]; then

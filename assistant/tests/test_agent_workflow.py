@@ -30,7 +30,7 @@ PATH = ("planner", "implementor", "reviewer", "verifier")
 
 # The run path. Everything else is an audit outside it (AGENTIC_WORKFLOW.md
 # §Audits that are not runbook steps) — the distinction the harness exists to keep.
-AUDITS = ("design-guardian", "doc-gardener", "memory-architect", "analyzer")
+AUDITS = ("design-guardian", "gardener", "memory-architect", "analyzer")
 
 WRITERS = {"implementor"}
 
@@ -120,7 +120,7 @@ def test_the_judges_run_a_different_model_from_the_implementor():
             f"implementor ({implementor}); same-family review is a formality, not a "
             "second opinion"
         )
-    for audit in ("design-guardian", "doc-gardener", "memory-architect"):
+    for audit in ("design-guardian", "gardener", "memory-architect"):
         assert _family(found[audit]["model"]) != _family(implementor), (
             f"{audit} shares the implementor's model family"
         )
@@ -290,7 +290,7 @@ def test_the_measurement_log_is_valid_jsonl():
 
 # --- the cut, and the ratchet that stops the set growing back -----------------
 #
-# Phase 3 of the agent-set plan demoted design-guardian and doc-gardener from run
+# Phase 3 of the agent-set plan demoted design-guardian and gardener from run
 # steps to periodic audits. The demotion is only safe if two things hold, and both
 # are cheap to undo by accident:
 #
@@ -302,7 +302,7 @@ def test_the_measurement_log_is_valid_jsonl():
 # The ratchet itself is a rule in the doc; it has no script behind it yet, so the
 # doc line is the thing worth pinning.
 
-DEMOTED = ("design-guardian", "doc-gardener")
+DEMOTED = ("design-guardian", "gardener")
 
 
 def test_the_demoted_audits_are_not_runbook_steps():

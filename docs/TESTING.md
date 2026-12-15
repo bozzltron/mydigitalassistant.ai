@@ -16,7 +16,7 @@ A living document. This is a household assistant, not SaaS. The strategy is prop
 - **No additional frameworks.** Do not add `hypothesis`, `coverage.py`, `mutmut`, `pytest-benchmark`, or similar without explicit justification. Every new dependency is a maintenance cost.
 - **No coverage measurement.** We test by judgment, not percentage. A coverage metric becomes a number to game, not a quality signal. If a module feels undertested, write a meaningful test for it.
 
-## 2. What to test (in scope)
+## 3. What to test (in scope)
 ### Business logic — always test
 - Confidence math (`backend/memory/confidence.py`): bump formula, conflict resolution, recency bias, boundary clamping.
 - Conflict auto-resolution: each resolution matrix branch (`NEW_WINS`, `EXISTING_WINS`, recency tiebreaker) **and** the same-speaker recency short-circuit ahead of the ladder (B-46: `test_correction_recency.py`).
@@ -53,7 +53,7 @@ A living document. This is a household assistant, not SaaS. The strategy is prop
 - Snapshot tests, golden files, recorded cassettes. Overkill here.
 - Performance/load tests. Out of scope for a household assistant.
 
-## 3. Test file structure
+## 4. Test file structure
 Tests live in `/assistant/tests/`, mirroring source under `/assistant/backend/`. One test file per production module:
 
 | Source module | Test file |
@@ -188,7 +188,7 @@ If 5: write the integration test instead.
 
 When deleting a test, don't just comment it out — remove it. A commented-out test is a code smell, not a safety net.
 
-## 7. What the suite covers
+## 8. What the suite covers
 
 Full suite runs in both plain SQLite and SQLCipher-encrypted modes. It is
 described **by area, not by file or count** — file lists and per-file counts go

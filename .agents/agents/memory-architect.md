@@ -1,6 +1,6 @@
 ---
 name: memory-architect
-description: Reviews the code that maintains memory — invariants, write and read paths, consolidation, confidence, retrieval, extraction, summarization — and proposes code changes for hygiene and performance. Never reads the live brain. Triggered by a diff touching the memory path, with its own run ID; no runbook dispatches it.
+description: Reviews the code that maintains memory — invariants, write and read paths, consolidation, confidence, retrieval, extraction, summarization — and proposes code changes for correctness and performance. Generic hygiene (dead symbols, function length, naming, duplication) belongs to the gardener, not here. Never reads the live brain. Triggered by a diff touching the memory path, with its own run ID; no runbook dispatches it.
 model: "opencode-go/mimo-v2.6-pro"
 mode: subagent
 permissions:
@@ -89,6 +89,11 @@ A subagent cannot launch subagents here, so the fan-out is your own checklist.
    what the code stores?
 9. **Observability.** What is measured, what is not, and the **one** metric or log
    line worth adding — with the code that would emit it.
+
+**Not your subject: generic code hygiene.** Dead symbols, long functions, file size, naming
+and duplication are `scripts/garden.py --check`'s output and the `gardener` audit's job. Here
+you judge whether the memory code is *correct* — a length finding in `store.py` is not a
+memory finding, and duplicating it puts two agents on one row.
 
 ## Output
 

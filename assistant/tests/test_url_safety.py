@@ -82,6 +82,7 @@ async def test_private_addresses_are_rejected(host: str):
 @pytest.mark.asyncio
 async def test_public_literal_ip_is_allowed():
     # A literal public address needs no DNS and must pass.
+    # no-assert-ok: the property is that the guard returns; a raise fails the test.
     await assert_public_url("http://93.184.216.34/")
 
 
@@ -169,6 +170,7 @@ def test_url_is_trusted_matches_origin():
 async def test_trusted_origin_bypasses_the_public_check():
     # SearXNG lives on an internal host; the proxy trust-passes its origin so
     # its own /image_proxy URLs are reachable without opening the guard.
+    # no-assert-ok: the property is that the trusted prefix bypasses the check.
     await assert_public_url(
         "http://searxng:8080/image_proxy?url=x",
         trusted_prefixes=["http://searxng:8080"],

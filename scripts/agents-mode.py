@@ -89,7 +89,7 @@ COLUMNS = ("cloud", "free", "local")
 # The roles the family rule compares against the implementor. The run path's judges are
 # reviewer and verifier; the audits are included because the harness test checks them too,
 # and a rule enforced in one home only is a rule with a branch that can rot.
-JUDGED = ("reviewer", "verifier", "design-guardian", "doc-gardener", "memory-architect")
+JUDGED = ("reviewer", "verifier", "design-guardian", "gardener", "memory-architect")
 
 MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$")
 FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n", re.S)

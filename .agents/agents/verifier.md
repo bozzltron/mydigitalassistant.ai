@@ -33,7 +33,7 @@ If the scope is not stated, it is `ticket`.
   `split.md` on a `project` scope.
 - `.agents/runs/<run-id>/ledger.md` — every row, its `sev`, and its `disposition`.
 - `plan.md`, `test-report.md`, and on self-improve runs `measurement.md`.
-- `principles.md` / `docs-audit.md` **only if** a `design-guardian` or `doc-gardener` audit ran
+- `principles.md` / `garden-report.md` **only if** a `design-guardian` or `gardener` audit ran
   on this subject. They are audit outputs, not per-run handoffs, and their absence is not a
   missing input — steps 9 and 10 are yours either way.
 - The diff and the actual test output — **not** `implementation.md`. That file is the writer's
@@ -108,12 +108,18 @@ If the scope is not stated, it is `ticket`.
    `PARTIAL` — the row is how a violation becomes work. Do not accept "upheld" as a word: ask
    which test or lint enforces each one, and say so when the answer is "none". (No count is
    stated on purpose: the two lists change independently, and a number here has already gone
-   stale.)
+   stale.) **Clean ship and stability are already executed**: `scripts/garden.py --check` in
+   `--full` reports long functions, dead symbols, empty tests and stale reference docs, and
+   `ruff F` reports unused imports. Your finding there is a *gap in the enforcer* or a
+   critical path with no covering test at all — not a long function the script already named.
 10. **Check the scoped docs** — does this diff make any doc claim false? Read the docs that
-    describe what changed; `docs-audit.md` exists only when a quarterly `doc-gardener` audit
+    describe what changed; `garden-report.md` exists only when a quarterly `gardener` audit
     ran, so it is not a substitute for the check. A dead claim that no ledger row carries is
     `PARTIAL` and blocks — you open that row yourself, with a `v-` prefix. Cleanup proposals
-    are advisory and do not move the verdict.
+    are advisory and do not move the verdict. Two reference docs are **generated** and cannot
+    drift, only go stale: `docs/API.md` from the route table, `docs/CONFIGURATION.md` from
+    `Settings`. A diff that changes either source without re-running
+    `scripts/garden.py --sync-docs` is that block.
 11. **Read the implementor's test diff** as adversarially as the source diff: removed
     assertions, widened tolerances, new `skip`/`xfail`, and any test whose pass does not
     depend on the change — step 5's revert check is the proof, this step is the reading. A

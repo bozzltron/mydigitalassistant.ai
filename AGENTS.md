@@ -377,10 +377,14 @@ Rules that hold in both:
   hot-path cost of each. It proposes patches and the tests that lock them; it
   **never reads the brain** (no `/memory/*`, no SQL, no live dry-run). A data
   question is a finding for the owner, not a query for the agent.
-- **`doc-gardener` owns the docs lifecycle** and audits the docs a pass touched:
-  claims the code has falsified, temporary docs whose content was never rehomed,
-  and one fact living in two places. It **proposes**; a human deletes or rewrites,
-  and the normative docs (`AGENTS.md`, `RUNBOOK.md`) are never edited by an agent.
+- **`gardener` tends code, tests and docs** — each by its own method, because each
+  fails differently: code (size, organisation, naming, reuse), tests (no-op and
+  mirror tests, our logic vs a framework's, the strategy in `docs/TESTING.md`), docs
+  (claims the code has falsified, redundancy, and the always-injected token budget).
+  Its mechanical half is not the agent: `scripts/garden.py --check` runs in `--full`
+  on every commit, and the agent judges what the script reports. It **proposes**; a
+  human deletes or rewrites, and the normative docs (`AGENTS.md`, `RUNBOOK.md`) are
+  never edited by an agent.
 - **Gates live in `scripts/agent-gates.sh`**, not in each agent. `--scoped` for the
   inner loop, `--full` for `run_ci.sh` + the security check. Change a gate in
   `RUNBOOK.md` and the script in the same commit.
