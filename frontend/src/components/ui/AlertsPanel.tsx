@@ -3,6 +3,8 @@ import {
   getAlerts,
   getAlertConversationOptions,
   openAlertConversation,
+  acknowledgeAlert,
+  reopenAlert,
   markAllAlertsAsRead,
   type Alert,
   type AlertConversationOption,
@@ -20,15 +22,26 @@ import styles from './AlertsPanel.module.css'
  * by being read, which is why there is no read/unread state: the previous model
  * accumulated 103 unread rows precisely because reading one accomplished nothing.
  *
- * Resolving therefore means choosing where to talk about it. The picker defaults to
- * a conversation the user already has; spawning a thread per alert would fill the
- * conversation list with one-off threads, which is the inbox problem again.
+ * There are two exits, because there are two kinds of alert:
+ *
+ * - **Acknowledge** — one click, closes it, starts nothing. For the alert that
+ *   needs no reply. The backend records `resolved_by = acknowledged` and writes no
+ *   episode: an acknowledgement has no content of its own, so inventing a turn for
+ *   it would be manufacturing memory. A mis-click is undoable for a few seconds,
+ *   because a one-way one-click close is how a triage surface loses trust.
+ * - **Discuss…** — choose where to talk about it, and the alert closes when the
+ *   conversation moves. The picker defaults to a conversation the user already
+ *   has; spawning a thread per alert would fill the conversation list with one-off
+ *   threads, which is the inbox problem again.
  */
 
 /** The inline picker is open for one alert at a time. */
 type PickerState = {
   alertId: number
 } | null
+
+/** How long an acknowledged row stays on screen with its undo. */
+const UNDO_WINDOW_MS = 6000
 
 export function AlertsPanel() {
   const [alerts, setAlerts] = createSignal<Alert[]>([])
@@ -42,6 +55,10 @@ export function AlertsPanel() {
   const [optionsLoading, setOptionsLoading] = createSignal(false)
   const [resolvingId, setResolvingId] = createSignal<number | null>(null)
   const [resolveError, setResolveError] = createSignal<string | null>(null)
+  /** Alerts closed in this session, still on screen so the undo is reachable. */
+  const [acknowledged, setAcknowledged] = createSignal<Set<number>>(new Set())
+  /** Undo windows, keyed by alert id, so cleanup can clear a pending one. */
+  const undoTimers = new Map<number, number>()
 
   // Per-component interval ID (not module-level)
   let intervalId: number | null = null
@@ -79,6 +96,8 @@ export function AlertsPanel() {
       clearInterval(intervalId)
       intervalId = null
     }
+    for (const timer of undoTimers.values()) clearTimeout(timer)
+    undoTimers.clear()
   })
 
   /** Toggle the inline conversation picker for an alert. */
@@ -143,6 +162,72 @@ export function AlertsPanel() {
       )
     } finally {
       setResolvingId(null)
+    }
+  }
+
+  /**
+   * Close an alert without opening a conversation.
+   *
+   * The row stays for a few seconds in an acknowledged state rather than vanishing,
+   * so the undo is where the user is looking. It is dropped from the list on a
+   * timer; a refetch during that window cannot resurrect it, because the backend has
+   * already moved it out of the open set.
+   */
+  const acknowledge = async (alert: Alert) => {
+    const u = user()
+    if (!u) return
+
+    setResolvingId(alert.id)
+    setResolveError(null)
+    try {
+      await acknowledgeAlert(alert.id, u.id)
+      setAcknowledged((prev) => new Set(prev).add(alert.id))
+      setUnreadCount((prev) => Math.max(0, prev - 1))
+      const timer = window.setTimeout(() => dropAcknowledged(alert.id), UNDO_WINDOW_MS)
+      undoTimers.set(alert.id, timer)
+    } catch (error) {
+      console.error('Failed to acknowledge alert:', error)
+      setResolveError('Could not acknowledge that alert. It is still here — try again.')
+    } finally {
+      setResolvingId(null)
+    }
+  }
+
+  /** Remove an acknowledged row once its undo window has passed. */
+  const dropAcknowledged = (alertId: number) => {
+    const timer = undoTimers.get(alertId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      undoTimers.delete(alertId)
+    }
+    setAlerts((prev) => prev.filter((a) => a.id !== alertId))
+    setAcknowledged((prev) => {
+      const next = new Set(prev)
+      next.delete(alertId)
+      return next
+    })
+  }
+
+  const undoAcknowledge = async (alert: Alert) => {
+    const u = user()
+    if (!u) return
+
+    const timer = undoTimers.get(alert.id)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      undoTimers.delete(alert.id)
+    }
+    try {
+      await reopenAlert(alert.id, u.id)
+      setAcknowledged((prev) => {
+        const next = new Set(prev)
+        next.delete(alert.id)
+        return next
+      })
+      setUnreadCount((prev) => prev + 1)
+    } catch (error) {
+      console.error('Failed to reopen alert:', error)
+      setResolveError('Could not undo that. The alert is still closed.')
     }
   }
 
@@ -251,10 +336,16 @@ export function AlertsPanel() {
             <h3>Things I want to tell you</h3>
             <Show when={unreadCount() > 0}>
               <button class={styles.markAllReadBtn} onClick={resolveAll}>
-                Resolve all
+                Acknowledge all
               </button>
             </Show>
           </div>
+
+          <Show when={resolveError()}>
+            <p class={styles.resolveError} role="alert">
+              {resolveError()}
+            </p>
+          </Show>
 
           <Show when={!hasLoaded()}>
             <div class={styles.loading}>Loading…</div>
@@ -275,6 +366,9 @@ export function AlertsPanel() {
                 {(alert: Alert) => (
                   <div
                     class={`${styles.alertItem} ${getSeverityClass(alert.severity)}`}
+                    classList={{
+                      [styles.isAcknowledged as string]: acknowledged().has(alert.id),
+                    }}
                   >
                     <div class={styles.alertContent}>
                       <div class={styles.alertHeader}>
@@ -291,24 +385,43 @@ export function AlertsPanel() {
                       <div class={styles.alertTitle}>{alert.title}</div>
                     </div>
                     <div class={styles.alertActions}>
-                      <button
-                        class={styles.readBtn}
-                        onClick={() => chooseConversation(alert)}
-                        disabled={resolvingId() === alert.id}
+                      <Show
+                        when={acknowledged().has(alert.id)}
+                        fallback={
+                          <>
+                            <button
+                              class={styles.readBtn}
+                              onClick={() => acknowledge(alert)}
+                              disabled={resolvingId() === alert.id}
+                              title="Close this alert. Nothing is sent."
+                            >
+                              Acknowledge
+                            </button>
+                            <button
+                              class={styles.discussBtn}
+                              onClick={() => chooseConversation(alert)}
+                              disabled={resolvingId() === alert.id}
+                              title="Pick a conversation to settle this in"
+                            >
+                              {picker()?.alertId === alert.id ? 'Cancel' : 'Discuss…'}
+                            </button>
+                          </>
+                        }
                       >
-                        {picker()?.alertId === alert.id ? 'Cancel' : 'Resolve…'}
-                      </button>
+                        <span class={styles.acknowledgedLabel}>Acknowledged</span>
+                        <button
+                          class={styles.undoBtn}
+                          onClick={() => undoAcknowledge(alert)}
+                        >
+                          Undo
+                        </button>
+                      </Show>
                     </div>
 
                     {/* One question, then the conversation selector inline --
                         no second modal, no wall of text. */}
                     <Show when={picker()?.alertId === alert.id}>
                       <div class={styles.inlinePicker}>
-                        <Show when={resolveError()}>
-                          <p class={styles.resolveError} role="alert">
-                            {resolveError()}
-                          </p>
-                        </Show>
                         <p class={styles.pickerHint}>
                           Pick the conversation to settle this in.
                           <Show when={options().length === 0 && !optionsLoading()}>

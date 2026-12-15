@@ -2546,6 +2546,45 @@ async def mark_alert_read(
     return {"status": "ok", "alert_id": alert_id}
 
 
+@app.post("/alerts/{alert_id}/acknowledge")
+async def acknowledge_alert(
+    alert_id: int,
+    user_id: int,
+    store: MemoryStore = _Depends(get_store),
+):
+    """Close an alert the user has received and has nothing to add to.
+
+    The one-click exit. It records `resolved_by = acknowledged` and writes no
+    episode — an acknowledgement contains no user content, so manufacturing a turn
+    from it would be inventing memory. It also starts no conversation, so the
+    "no thread per alert" rule holds.
+
+    Named apart from `/read` so the *reason* a thing closed is a property of the
+    route called, not a guess made later.
+    """
+    success = await store.acknowledge_alert(alert_id, user_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"status": "ok", "alert_id": alert_id}
+
+
+@app.post("/alerts/{alert_id}/reopen")
+async def reopen_alert(
+    alert_id: int,
+    user_id: int,
+    store: MemoryStore = _Depends(get_store),
+):
+    """Put an acknowledged alert back in the open set.
+
+    The undo for a single click. One-click close with no way back is how a
+    triage surface loses trust in one mistap, so this is not optional decoration.
+    """
+    success = await store.reopen_alert(alert_id, user_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"status": "ok", "alert_id": alert_id}
+
+
 @app.post("/alerts/{alert_id}/open")
 async def open_alert_conversation(
     alert_id: int,

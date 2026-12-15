@@ -72,17 +72,23 @@ class TestAlertStartsTheConversation:
         assert "I hold both 'Austin' and 'Austin, TX'" not in opening
 
     @pytest.mark.asyncio
-    async def test_opening_message_carries_its_own_resolution_instructions(self, store):
-        """The agent's message to itself: how does this alert close?"""
+    async def test_opening_message_carries_no_housekeeping_instructions(self, store):
+        """The opener is the question and its subject, not the agent's to-do list.
+
+        It used to end "…and mark this alert resolved" — a housekeeping step addressed
+        to the model, rendered to the user as prose. The backstop
+        (`resolve_alerts_for_session`) closes the alert on the reply deterministically,
+        so the instruction was never load-bearing.
+        """
         user = await store.create_user("alice")
         alert = await _an_alert(store, user.id)
         session_id, _ = await store.open_alert_conversation(alert.id, user.id)
 
         episodes = await store.get_episodes_for_session(session_id, user_id=user.id)
         opening = episodes[0].content.lower()
-        assert "mark this alert resolved" in opening
-        # And it names what the resolution is about, so the target is unambiguous.
-        assert "austin_tx" in opening
+        assert "mark this alert resolved" not in opening
+        # And it names what the alert is about, humanised rather than as a frame slug.
+        assert "what this concerns: austin tx" in opening
 
     @pytest.mark.asyncio
     async def test_alert_links_to_its_conversation(self, store):
@@ -445,9 +451,11 @@ class TestAlertAboutIsANameNotAnId:
         episodes = await store.get_episodes_for_session(session_id, user_id=user.id)
         opening = episodes[0].content
 
-        assert "product_launch_plan" in opening
+        # The stored `about` keeps the frame name; the sentence the reader sees is
+        # humanised through `human_subject` — the underscore is a code convention.
+        assert "Launch date moved" in opening
+        assert "What this concerns: product launch plan." in opening
         assert str(source.id) not in opening
-        assert "What this concerns:" in opening
 
     @pytest.mark.asyncio
     async def test_explicit_about_is_kept_verbatim(self, store):

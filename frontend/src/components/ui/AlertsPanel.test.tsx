@@ -8,6 +8,8 @@ import {
   getAlerts,
   getAlertConversationOptions,
   openAlertConversation,
+  acknowledgeAlert,
+  reopenAlert,
   markAllAlertsAsRead,
   type Alert,
 } from '../../services/api'
@@ -138,7 +140,7 @@ describe('AlertsPanel', () => {
     it('offers conversations to resolve into', async () => {
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
 
       await waitFor(() => expect(getAlertConversationOptions).toHaveBeenCalledWith(1, 1))
       expect(await screen.findByText('Friend Music Records')).toBeTruthy()
@@ -149,7 +151,7 @@ describe('AlertsPanel', () => {
     it('attaches the alert to the chosen conversation, not a new one', async () => {
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
       fireEvent.click(await screen.findByText('Friend Music Records'))
 
       await waitFor(() =>
@@ -160,7 +162,7 @@ describe('AlertsPanel', () => {
     it('removes the alert from the list once attached', async () => {
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
       fireEvent.click(await screen.findByText('Friend Music Records'))
 
       // The list is a view of the open set, and this alert has left it.
@@ -177,7 +179,7 @@ describe('AlertsPanel', () => {
       })
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
       fireEvent.click(await screen.findByText('New conversation'))
 
       await waitFor(() =>
@@ -188,7 +190,7 @@ describe('AlertsPanel', () => {
     it('closes the whole modal once the alert is attached', async () => {
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
       fireEvent.click(await screen.findByText('Friend Music Records'))
 
       await waitFor(() =>
@@ -203,7 +205,7 @@ describe('AlertsPanel', () => {
       vi.mocked(openAlertConversation).mockRejectedValue(new Error('boom'))
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
       fireEvent.click(await screen.findByText('Friend Music Records'))
 
       await waitFor(() => expect(openAlertConversation).toHaveBeenCalled())
@@ -221,7 +223,7 @@ describe('AlertsPanel', () => {
       try {
         render(() => <AlertsPanel />)
         fireEvent.click(await screen.findByText('For You'))
-        fireEvent.click(await screen.findByText('Resolve…'))
+        fireEvent.click(await screen.findByText('Discuss…'))
         fireEvent.click(await screen.findByText('Friend Music Records'))
 
         await waitFor(() =>
@@ -239,7 +241,7 @@ describe('AlertsPanel', () => {
       })
       render(() => <AlertsPanel />)
       fireEvent.click(await screen.findByText('For You'))
-      fireEvent.click(await screen.findByText('Resolve…'))
+      fireEvent.click(await screen.findByText('Discuss…'))
 
       await waitFor(() =>
         expect(screen.getByText(/will start one/)).toBeTruthy()
@@ -247,12 +249,61 @@ describe('AlertsPanel', () => {
     })
   })
 
-  it('resolves everything on request', async () => {
-    render(() => <AlertsPanel />)
-    fireEvent.click(await screen.findByText('For You'))
-    fireEvent.click(await screen.findByText('Resolve all'))
+  describe('acknowledging in one click', () => {
+    beforeEach(() => {
+      vi.mocked(acknowledgeAlert).mockResolvedValue({ status: 'ok', alert_id: 1 })
+      vi.mocked(reopenAlert).mockResolvedValue({ status: 'ok', alert_id: 1 })
+    })
 
-    await waitFor(() => expect(markAllAlertsAsRead).toHaveBeenCalledWith(1))
+    it('closes the alert without opening the conversation picker', async () => {
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Acknowledge'))
+
+      await waitFor(() => expect(acknowledgeAlert).toHaveBeenCalledWith(1, 1))
+      // The whole point: one click, and nothing asks where to talk about it.
+      expect(getAlertConversationOptions).not.toHaveBeenCalled()
+      expect(openAlertConversation).not.toHaveBeenCalled()
+    })
+
+    it('keeps the row in an acknowledged state so the undo is reachable', async () => {
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Acknowledge'))
+
+      expect(await screen.findByText('Acknowledged')).toBeTruthy()
+      expect(screen.getByText('Undo')).toBeTruthy()
+    })
+
+    it('reopens the alert on undo', async () => {
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Acknowledge'))
+      fireEvent.click(await screen.findByText('Undo'))
+
+      await waitFor(() => expect(reopenAlert).toHaveBeenCalledWith(1, 1))
+      // Back to the two exits, so it can be handled again.
+      expect(await screen.findByText('Acknowledge')).toBeTruthy()
+    })
+
+    it('keeps the alert and says so when acknowledging fails', async () => {
+      vi.mocked(acknowledgeAlert).mockRejectedValue(new Error('boom'))
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Acknowledge'))
+
+      expect(await screen.findByText(/could not acknowledge that alert/i)).toBeTruthy()
+      expect(screen.getByText('Test Alert')).toBeTruthy()
+      expect(screen.queryByText('Acknowledged')).toBeNull()
+    })
+
+    it('acknowledges everything on request', async () => {
+      render(() => <AlertsPanel />)
+      fireEvent.click(await screen.findByText('For You'))
+      fireEvent.click(await screen.findByText('Acknowledge all'))
+
+      await waitFor(() => expect(markAllAlertsAsRead).toHaveBeenCalledWith(1))
+    })
   })
 })
 

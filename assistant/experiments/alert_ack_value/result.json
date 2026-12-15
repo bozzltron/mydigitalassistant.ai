@@ -1,0 +1,87 @@
+{
+  "window_days": 90,
+  "alerts_total": 129,
+  "alerts_in_window": 129,
+  "open_in_window": 0,
+  "resolved_in_window": 129,
+  "open_by_kind": {},
+  "resolved_by_kind": {
+    "task_alert": 105,
+    "task_failure": 17,
+    "correction": 6,
+    "search_result": 1
+  },
+  "discussed_by_kind": {
+    "task_alert": 105,
+    "task_failure": 17,
+    "correction": 1
+  },
+  "silent_by_kind": {
+    "correction": 5,
+    "search_result": 1
+  },
+  "silent_share": 0.0465,
+  "reply_effort": {
+    "16+ words": 53,
+    "6-15 words": 53,
+    "3-5 words": 15,
+    "<=2 words": 2
+  },
+  "replies_asking_a_question": 25,
+  "quick_acknowledgement_share": 0.1085,
+  "quick_acknowledgement_by_kind": {
+    "task_alert": 13,
+    "task_failure": 1
+  },
+  "venue": {
+    "shared_conversation": 122,
+    "unattached": 6,
+    "alert_thread": 1
+  },
+  "dedicated_threads": 1,
+  "dedicated_thread_quick_replies": 1,
+  "dedicated_thread_quick_share": 1.0,
+  "resolution_latency": {
+    "1-7d": 58,
+    "1-24h": 50,
+    "<1h": 14,
+    ">7d": 7
+  },
+  "resolution_latency_median_hours": 27.5,
+  "latency_by_kind": {
+    "correction": {
+      "n": 6,
+      "median_hours": 40.33
+    },
+    "search_result": {
+      "n": 1,
+      "median_hours": 30.73
+    },
+    "task_alert": {
+      "n": 105,
+      "median_hours": 23.9
+    },
+    "task_failure": {
+      "n": 17,
+      "median_hours": 17.39
+    }
+  },
+  "shared_conversations": 12,
+  "alerts_in_shared_conversations": 120,
+  "busiest_days": {
+    "2026-10-01": 16,
+    "2026-10-18": 6,
+    "2026-10-21": 6,
+    "2026-10-24": 5,
+    "2026-10-02": 4
+  },
+  "by_month": {
+    "2026-10": 85,
+    "2026-11": 39,
+    "2026-12": 5
+  },
+  "latest_alert": "2026-12-14 15:03:05",
+  "copy_sha256_before": "8d6781b1a808fabd99adc4adc27f52ed43677ef666da9692cb27e9486b12e339",
+  "copy_sha256_after": "8d6781b1a808fabd99adc4adc27f52ed43677ef666da9692cb27e9486b12e339",
+  "copy_unmodified": true
+}

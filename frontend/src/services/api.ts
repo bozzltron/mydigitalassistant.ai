@@ -862,6 +862,34 @@ export async function markAlertAsRead(alert_id: number, user_id: number): Promis
   )
 }
 
+/** Close an alert you have received and have nothing to add to.
+ *
+ * One click, no conversation. The backend records `resolved_by = acknowledged`
+ * and writes no episode — an acknowledgement carries no content of its own.
+ */
+export async function acknowledgeAlert(
+  alert_id: number,
+  user_id: number
+): Promise<{ status: string; alert_id: number }> {
+  debug('Acknowledging alert:', alert_id)
+  return api<{ status: string; alert_id: number }>(
+    `/alerts/${encodeURIComponent(String(alert_id))}/acknowledge?user_id=${user_id}`,
+    { method: 'POST' }
+  )
+}
+
+/** Put an acknowledged alert back in the open set. The undo for a mis-click. */
+export async function reopenAlert(
+  alert_id: number,
+  user_id: number
+): Promise<{ status: string; alert_id: number }> {
+  debug('Reopening alert:', alert_id)
+  return api<{ status: string; alert_id: number }>(
+    `/alerts/${encodeURIComponent(String(alert_id))}/reopen?user_id=${user_id}`,
+    { method: 'POST' }
+  )
+}
+
 /** Conversations an alert could be resolved in. Always includes the option list —
  * the backend excludes other alerts' own threads, because resolving one alert
  * inside another's thread entangles two questions. */

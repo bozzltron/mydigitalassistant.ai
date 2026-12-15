@@ -45,6 +45,29 @@ CHUNK_MIN_SLOTS = 6
 # assistant/AGENTS.md, "The presence rule".
 ALERT_FRAME_TYPE = "alert"
 
+
+def human_subject(value: str | None) -> str | None:
+    """Render an alert's `about` for a person to read, or None if it is not readable.
+
+    `about` is stored verbatim — it is the name of the frame the alert concerns, and
+    memory should keep what it was given. Presentation is the thing that has to be
+    legible, so the transformation lives here and nowhere else:
+
+    - `austin_tx` → `austin tx`. An underscore is a code convention, not a word gap.
+    - a bare number → None. That is a database id, and an id shown to the reader is
+      the failure this docstring exists to prevent (`What this concerns: 4593`).
+    - anything with no letters → None, for the same reason.
+
+    Returning None means "say nothing about the subject" rather than "say something
+    wrong", because the sentence it feeds is optional.
+    """
+    if value is None:
+        return None
+    subject = " ".join(str(value).replace("_", " ").split())
+    if not subject or not any(ch.isalpha() for ch in subject):
+        return None
+    return subject
+
 # Slot keys that hold file *content* rather than facts about the file.
 #
 # Memory holds what a file **is**, never what it **contains**: the bytes live in the
@@ -3388,14 +3411,67 @@ class MemoryStore:
         because an alert the user looked at and did not answer is still a thing the
         agent is waiting on.
 
+        A single close with no conversation is an **acknowledgement**, so that is what
+        it records — see `acknowledge_alert`, which is now the one implementation.
+
         The owner check is not optional: the table version scoped this in SQL, and
         dropping that would let one household member resolve another's alert by
         guessing an id. Sessions are owner-scoped everywhere else for the same
         reason -- a session id is not a capability.
         """
-        return await self.resolve_alert(alert_id, user_id=user_id)
+        return await self.acknowledge_alert(alert_id, user_id)
 
-    async def resolve_alert(self, alert_id: int, user_id: int | None = None) -> bool:
+    async def acknowledge_alert(self, alert_id: int, user_id: int) -> bool:
+        """Close an alert the user has received and has nothing to add to.
+
+        This is the one-click exit. It writes **no episode**, and that is a decision,
+        not an omission: an acknowledgement carries no user content, so an episode
+        for it would read like the user spoke when they did not. What it does write is
+        `resolved_by = acknowledged`, which is the only record that this alert closed
+        without a conversation — and the only way to ever learn whether most alerts
+        are, in fact, acknowledgements. Before that slot existed the question could
+        not be answered from the data at all (`experiments/alert_ack_value/`).
+
+        It never creates a thread, so the "no conversation per alert" rule holds.
+        """
+        return await self.resolve_alert(alert_id, user_id=user_id, resolved_by="acknowledged")
+
+    async def reopen_alert(self, alert_id: int, user_id: int) -> bool:
+        """Put a resolved alert back in the open set. The undo for a mis-click.
+
+        One click with no confirmation needs a way back, and this is it. The
+        provenance slots are removed rather than blanked, so a reopened alert is
+        indistinguishable from one that was never closed — which is what "undo" has
+        to mean if the 90-day counts are to stay honest.
+        """
+        frame = await self.get_frame(alert_id)
+        if frame is None or frame.type != ALERT_FRAME_TYPE:
+            return False
+        if frame.owner_user_id != user_id:
+            logger.warning(
+                "Refused to reopen alert %d for user %s (owned by %s)",
+                alert_id,
+                user_id,
+                frame.owner_user_id,
+            )
+            return False
+        async with self._connect() as db:
+            await db.execute(
+                "DELETE FROM slots WHERE frame_id = ? AND key IN "
+                "('resolved_by', 'resolved_at')",
+                (alert_id,),
+            )
+            await db.commit()
+        await self.set_derived_slot(alert_id, "status", "new", source_type="alert")
+        logger.info("Alert reopened: frame=%d", alert_id)
+        return True
+
+    async def resolve_alert(
+        self,
+        alert_id: int,
+        user_id: int | None = None,
+        resolved_by: str | None = None,
+    ) -> bool:
         """Mark an alert resolved.
 
         `user_id` scopes the operation to the alert's owner when given. The
@@ -3403,10 +3479,14 @@ class MemoryStore:
         has already selected alerts by session, and a session is itself owner-scoped
         -- but any user-facing path must pass it.
 
+        `resolved_by` records *which* exit closed it: `acknowledged`, `conversation`
+        or `bulk`. It is a derived slot, so it writes no `slot_history`, and omitting
+        it is legal — the legacy callers that predate the button keep working.
+
         Note: `status` is a derived slot, so this writes **no** `slot_history` (see
         `set_derived_slot`). An earlier version of this docstring claimed it did.
-        What actually records the resolution is the conversation the alert was
-        attached to: the alert's opening message and the user's reply are episodes.
+        What records a *conversation* resolution is the conversation itself: the
+        alert's opening message and the user's reply are episodes.
         """
         frame = await self.get_frame(alert_id)
         if frame is None or frame.type != ALERT_FRAME_TYPE:
@@ -3420,7 +3500,17 @@ class MemoryStore:
             )
             return False
         await self.set_derived_slot(alert_id, "status", "resolved", source_type="alert")
-        logger.info("Alert resolved: frame=%d", alert_id)
+        if resolved_by:
+            await self.set_derived_slot(
+                alert_id, "resolved_by", resolved_by, source_type="alert"
+            )
+            await self.set_derived_slot(
+                alert_id,
+                "resolved_at",
+                datetime.now(UTC).isoformat(),
+                source_type="alert",
+            )
+        logger.info("Alert resolved: frame=%d by=%s", alert_id, resolved_by or "unrecorded")
         return True
 
     async def attach_alert_to_conversation(
@@ -3464,16 +3554,20 @@ class MemoryStore:
         episode_id: int | None = None
         if not already_posted:
             about = slots.get("about")
-            target_note = (
-                f"\n\nWhat this concerns: {about}. "
-                "When we settle it, update that and mark this alert resolved."
-                if about
-                else "\n\nWhen we settle this, mark the alert resolved."
-            )
+            # What the reader gets is the question, then (when it is legible) what
+            # it is about. What the reader does **not** get is the agent's
+            # instruction to itself: the old text ended "…and mark this alert
+            # resolved", a housekeeping step addressed to the model that was being
+            # rendered to the user as prose. It was never needed for correctness —
+            # `resolve_alerts_for_session` closes the alert on the reply
+            # deterministically, precisely because trusting the model to remember a
+            # housekeeping step is a failure this project was already bitten by.
+            subject = human_subject(about)
+            note = f"\n\nWhat this concerns: {subject}." if subject else ""
             headline = (slots.get("title") or "").strip() or (
                 slots.get("message") or ""
             )[:200].strip()
-            opening = f"{headline}{target_note}".strip()
+            opening = f"{headline}{note}".strip()
             episode = await self.create_episode(
                 user_id=user_id,
                 session_id=session_id,
@@ -3555,7 +3649,12 @@ class MemoryStore:
         alerts = await self.get_alerts_by_session(session_id)
         resolved = 0
         for alert in alerts:
-            if await self.resolve_alert(alert.id):
+            # `conversation` is the provenance, not a claim that the reply addressed
+            # the alert. The backstop closes on any turn in the session (deliberate:
+            # relying on the model to notice is a failure this project was already
+            # bitten by), so this records the exit, not the answer — which is what
+            # `experiments/alert_ack_value/` found the bell could not distinguish.
+            if await self.resolve_alert(alert.id, resolved_by="conversation"):
                 resolved += 1
         if resolved:
             logger.info(
@@ -3590,11 +3689,16 @@ class MemoryStore:
         return alerts
 
     async def mark_all_alerts_read(self, user_id: int) -> int:
-        """Resolve every open alert for a user. Returns how many moved."""
+        """Resolve every open alert for a user. Returns how many moved.
+
+        Recorded as `bulk`: "Acknowledge all" is one click over a whole queue, so it
+        is the weakest evidence of the three exits and must be separable from a
+        deliberate one-at-a-time acknowledgement.
+        """
         alerts = await self.get_alerts(user_id, unread_only=True, limit=1000)
         for alert in alerts:
             if alert.id is not None:
-                await self.resolve_alert(alert.id)
+                await self.resolve_alert(alert.id, resolved_by="bulk")
         return len(alerts)
 
     async def resolve_alerts_by_type(

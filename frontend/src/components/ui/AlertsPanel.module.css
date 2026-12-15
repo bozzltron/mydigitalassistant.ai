@@ -198,6 +198,58 @@
   cursor: default;
 }
 
+/* The second exit. Deliberately quieter than `Acknowledge`: most alerts are
+   closed, not discussed, and the primary action should be the common one. */
+.discussBtn {
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.discussBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface2);
+}
+
+.discussBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Acknowledged, still on screen so the undo is where the eye already is. The row
+   leaves the list when its window closes. */
+.isAcknowledged {
+  opacity: 0.6;
+  border-style: dashed;
+}
+
+.acknowledgedLabel {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.undoBtn {
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.undoBtn:hover {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
 .readBadge {
   padding: 6px 12px;
   background: color-mix(in srgb, var(--accent) 15%, transparent);

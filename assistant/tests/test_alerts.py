@@ -295,6 +295,111 @@ class TestResolveAlertsByType:
         assert len(await store.get_alerts(bob.id)) == 1
 
 
+class TestResolutionProvenanceAndUndo:
+    """Which exit closed an alert is recorded, because it is the only way to ever
+    learn whether most alerts are acknowledgements.
+
+    T0 (`experiments/alert_ack_value/`) could not answer that from history: the
+    field did not exist, so every close looked like a conversation close. These
+    tests pin the field to the route, and the undo that makes a one-click close
+    safe to offer.
+    """
+
+    @staticmethod
+    async def _slots(store: MemoryStore, alert_id: int) -> dict[str, str]:
+        return {s.key: s.value for s in await store.get_slots_for_frame(alert_id)}
+
+    @pytest.mark.asyncio
+    async def test_acknowledge_records_its_provenance(self, store: MemoryStore):
+        alert = await store.create_alert(
+            user_id=1, type="task_alert", title="Something", message="m"
+        )
+
+        assert await store.acknowledge_alert(alert.id, 1) is True
+
+        slots = await self._slots(store, alert.id)
+        assert slots["status"] == "resolved"
+        assert slots["resolved_by"] == "acknowledged"
+        assert slots["resolved_at"], "an acknowledgement must be dated"
+
+    @pytest.mark.asyncio
+    async def test_a_conversation_close_is_recorded_as_one(self, store: MemoryStore):
+        """The backstop's close is `conversation`, and is distinguishable from a
+        deliberate acknowledgement — the whole point of recording the exit."""
+        alert = await store.create_alert(
+            user_id=1, type="task_alert", title="Something", message="m"
+        )
+        await store.create_session_if_missing("conv_shared", 1)
+        await store.attach_alert_to_conversation(alert.id, 1, "conv_shared")
+
+        assert await store.resolve_alerts_for_session("conv_shared") == 1
+
+        assert (await self._slots(store, alert.id))["resolved_by"] == "conversation"
+
+    @pytest.mark.asyncio
+    async def test_bulk_is_recorded_as_bulk(self, store: MemoryStore):
+        await store.create_alert(user_id=1, type="task_alert", title="A", message="m")
+        await store.create_alert(user_id=1, type="task_alert", title="B", message="m")
+
+        assert await store.mark_all_alerts_read(1) == 2
+
+        for alert in await store.get_alerts(1, include_resolved=True, limit=10):
+            assert (await self._slots(store, alert.id))["resolved_by"] == "bulk"
+
+    @pytest.mark.asyncio
+    async def test_acknowledge_starts_no_conversation(self, store: MemoryStore):
+        """The "no thread per alert" rule survives the button."""
+        alert = await store.create_alert(
+            user_id=1, type="task_alert", title="Something", message="m"
+        )
+
+        await store.acknowledge_alert(alert.id, 1)
+
+        sessions = await store.get_sessions_for_user(1)
+        assert [s["id"] for s in sessions if str(s["id"]).startswith("conv_alert_")] == []
+
+    @pytest.mark.asyncio
+    async def test_acknowledge_is_scoped_to_the_owner(self, store: MemoryStore):
+        alert = await store.create_alert(
+            user_id=1, type="task_alert", title="Something", message="m"
+        )
+
+        assert await store.acknowledge_alert(alert.id, 2) is False
+        assert [a.id for a in await store.get_alerts(1)] == [alert.id]
+        assert "resolved_by" not in await self._slots(store, alert.id)
+
+    @pytest.mark.asyncio
+    async def test_reopen_puts_it_back_and_forgets_how_it_closed(self, store: MemoryStore):
+        alert = await store.create_alert(
+            user_id=1, type="task_alert", title="Something", message="m"
+        )
+        await store.acknowledge_alert(alert.id, 1)
+
+        assert await store.reopen_alert(alert.id, 1) is True
+
+        assert [a.id for a in await store.get_alerts(1)] == [alert.id]
+        slots = await self._slots(store, alert.id)
+        assert slots["status"] == "new"
+        assert "resolved_by" not in slots, "a reopened alert must not claim an exit"
+        assert "resolved_at" not in slots
+
+    @pytest.mark.asyncio
+    async def test_reopen_is_scoped_to_the_owner(self, store: MemoryStore):
+        alert = await store.create_alert(
+            user_id=1, type="task_alert", title="Something", message="m"
+        )
+        await store.acknowledge_alert(alert.id, 1)
+
+        assert await store.reopen_alert(alert.id, 2) is False
+        assert (await self._slots(store, alert.id))["status"] == "resolved"
+
+    @pytest.mark.asyncio
+    async def test_reopen_ignores_a_frame_that_is_not_an_alert(self, store: MemoryStore):
+        frame = await store.create_frame("not_an_alert", "entity", owner_user_id=1)
+
+        assert await store.reopen_alert(frame.id, 1) is False
+
+
 class TestTheReadFlagIsGone:
     """`is_read`/`read_at` were served but never read, and meant "resolved" while
     resolved rows are filtered out of the list — a field that could only be
