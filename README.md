@@ -4,7 +4,7 @@ A privacy-first cognitive digital assistant that remembers, learns, and
 error-corrects. All inference runs locally through Ollama; nothing leaves your
 machine unless you explicitly opt into an external search backend.
 
-**Current alpha: `v0.11.24-alpha`** — what is in it is in
+**Current alpha: `v0.11.25-alpha`** — what is in it is in
 [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md). Alpha software, built for a
 single household, not hardened for untrusted multi-user input or exposure beyond
 localhost.

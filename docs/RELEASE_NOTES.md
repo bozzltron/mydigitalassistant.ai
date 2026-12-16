@@ -1,5 +1,45 @@
 # MyDigitalAssistant.ai — release notes
 
+## v0.11.25-alpha
+
+**Alerts you can close in one click, and a gardener that keeps code, tests and docs from
+drifting apart.**
+
+- **Alert triage has a one-click exit — and an undo.** Alerts in the "For You" bell now
+  offer **Acknowledge** (`POST /alerts/{id}/acknowledge`) and **Undo**
+  (`POST /alerts/{id}/reopen`). Acknowledging records `resolved_by = acknowledged` and
+  writes no episode; every exit path now records its provenance (`acknowledged`,
+  `conversation`, `bulk`). The conversation action is "Discuss…"; its opening message is
+  the alert's title plus a humanised subject (no frame slug, no database id) and no longer
+  shows the agent's "mark this alert resolved" instruction to the user — the deterministic
+  `resolve_alerts_for_session` backstop closes the alert on the reply. T0 measurement:
+  `assistant/experiments/alert_ack_value/`.
+- **One gardener for code, tests and docs — each with its own method.** The quarterly
+  `doc-gardener` audit is now `gardener`, with three rubrics and three verdicts (code
+  size/organisation/naming/reuse; test quality/strategy/no-ops; doc
+  accuracy/concision/context cost) plus a cross-check that the three agree about the app.
+  Its mechanical half runs on every commit instead of waiting for an agent:
+  `scripts/garden.py --check` reports long functions and files (budgeted), dead symbols
+  (decorator-aware), tests that assert nothing, dead doc links, stale generated docs, dead
+  `.env.example` vars and the always-injected token budget.
+- **Drift is generated away.** `docs/API.md` and `docs/CONFIGURATION.md` are generated
+  from the app's route table and `Settings` with `--sync-docs`; the purpose lives in the
+  handler docstring / field comment. `test_garden_drift.py` fails when either reference is
+  stale, when a route or setting has no purpose, or when the always-injected rules grow
+  past their 23.0k-token budget. Every route row, all 99 settings and the 14 missing
+  docstrings / ~37 missing comments were filled on day one; the
+  `.agents/garden/budgets.json` ratchet pins the existing 27 functions over 120 lines and
+  9 files over 900. `design-guardian` and `memory-architect` lose overlapping hygiene
+  work, and `analyzer` gets its missing roster row and audit entry.
+- **The test suites were gardened too.** Backend: the dead task-router heuristic cluster
+  (`classify_heuristic`, `INTROSPECTIVE_PATTERNS`, `_compile_patterns`; 11 tests),
+  `should_revise`, `initial_priority` and three redundant existence tests removed;
+  `test_summarizer`'s stub no longer makes real Ollama HTTP attempts; the suite runs from
+  a session template DB (`fresh_db`) with pruned tree walks — **~304s → ~184s**, 1813
+  passed / 18 skipped. Frontend: a mirror test spying on `messageQueue` rewritten to
+  assert the observable outcome, dead `chat/icons.ts` removed, and `frontend/TESTING.md`'s
+  stale "Current State"/"Known Gaps" corrected.
+
 ## v0.11.24-alpha
 
 **qwen4 is the chat/tools model, a correction now beats the value it corrects, and the
