@@ -44,11 +44,19 @@ Single tests covering multi-component interactions:
 
 ## 4. What to Skip (Out of Scope)
 - ❌ Framework internals (createSignal, createEffect, onMount)
-- ❌ CSS/classes/style assertions
+- ❌ CSS/classes/style assertions on *components* — but see "source-level design guards" below
 - ❌ Trivial props-pass-through components (Button, Icon, Modal shell)
 - ❌ Mock verification ("when I mock fetch to return X, does my function return X?")
 - ❌ Snapshot tests
 - ❌ String pass-through without conditional logic
+
+**Exception — source-level design guards.** `styles/designSystem.test.ts`,
+`styles/messageEntrance.test.ts` and `components/calendar/CalendarPage.styles.test.ts`
+read the CSS/TSX source and pin design-system rules that neither the linter nor jsdom can
+see: no inline `style={{}}`, no `var(--token)` that is never defined, no `<style>` block in
+a component, the calendar page owning the viewport. These are policy guards, not component
+assertions, and they exist because each pinned a real rendering defect the component tests
+could not catch.
 
 ## 5. Test File Structure
 ```
@@ -108,22 +116,36 @@ If 1–2 fail: don't add the test.
 If 3–4 fail: rewrite or delete.
 If 5: write the integration test instead.
 
-## 9. Current State
-| File | Tests | Covers |
-|------|-------|--------|
-| `state/voice.test.ts` | 8 | Voice state machine transitions |
-| `services/api.test.ts` | 23 | All API endpoints, error handling, FormData |
-| `components/chat/InputBar.test.tsx` | 12 | Send, keys, files, dictation, disabled states |
-| `components/chat/VoiceControls.test.tsx` | 5 | Start/stop recording, missing callbacks |
-| `components/chat/TracePanel.test.tsx` | 9 | Expand/collapse, all sections, citations |
+## 9. What the Suite Covers
 
-Total: **~57 tests** covering state, services, and critical chat components.
+Described **by area, not by file count** — file lists and per-file counts go stale the
+moment the suite changes (an earlier revision of this section listed ~57 tests and three
+files that no longer exist).
 
-## 10. Known Gaps to Close
-- `state/chat.test.ts` — needs fix for dynamic import test
-- `state/session.test.ts` — session CRUD, history, branching
-- `state/settings.test.ts` — validation, persistence, migration
-- `components/chat/MessageList.test.tsx` — auto-scroll, markdown, corrections
-- `components/chat/Message.test.tsx` — rendering, meta display
-- Integration test: full chat flow (type → send → stream → correction)
-- Integration test: voice flow (record → transcribe → fill → send)
+- **State stores** — chat (turn lifecycle, streaming, queue durability, name-change event),
+  message queue (persistence, filtering per conversation), session, settings, voice state
+  and the voice output gate, theme/appearance, user, multi-conversation.
+- **Services** — `api.ts` request/response shapes and error handling, `queueDrainer` (one
+  in-flight turn, consent retry de-duplication), `voiceActivity` VAD, `logger`.
+- **Hooks** — `useConversationVoiceRecording` (silence stop, queueing speech during a turn,
+  TTS gate, failures) and `useActiveConversation`.
+- **Components** — behavior and user-visible output for the chat surface, alerts, tasks,
+  files, calendar, maps, brain, auth, credits and the UI chrome.
+- **Utils** — markdown, media/hero selection, file links, grounding, HTML preview, upload
+  formats (reads `SUPPORTED_UPLOAD_EXTS` from the backend so the two cannot disagree),
+  mapping helpers, external-link safety.
+- **Design guards** — source-level checks for the CSS rules listed in §4.
+
+## 10. Known Gaps and Accepted Costs
+
+- **The voice tests run on real timers.** `useConversationVoiceRecording.test.tsx`
+  (~22 s) and `voiceOutputGate.test.ts` (~6 s) wait out `MIN_RECORDING_MS`,
+  `SILENCE_DURATION` and `TAIL_HOLD_MS` for real. They are the critical voice path;
+  fake timers were tried on a polling component (`AlertsPanel`) and stalled the promise
+  queue, so converting them needs care. They run in parallel with the rest of the suite
+  and dominate its wall time.
+- **No E2E browser framework** — deliberate (§2). Cross-component flows are exercised by
+  rendering the page component with mocked `services/api`.
+- **`BrainGraph3D.test.tsx` is an import smoke test** — it exists to make a removed
+  `three`/`3d-force-graph` dependency fail in CI rather than as a blocked dynamic import
+  in the browser. It asserts only that the module resolves and exports a component.

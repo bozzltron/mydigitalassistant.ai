@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { messages, isTurnActive, sessionId, setSessionId, currentTurnId, setCurrentTurnId, postChatMessageStream, loadConversationMessages, initChat, drainQueue, enqueueMessage, addMessageToConversation, reportsIdentityRename, ASSISTANT_NAME_CHANGED_EVENT } from '../state/chat'
 import * as api from '../services/api'
 import * as status from '../services/status'
@@ -23,13 +23,6 @@ describe('chat state', () => {
     messageQueue.setProcessing(false)
     messageQueue.setActiveConversation(null)
     initChat()
-  })
-
-  // Without this, a vi.spyOn from one test (e.g. the drainQueue test) stays
-  // installed for every later test and silently no-ops the real module
-  // function, hiding genuine behavior.
-  afterEach(() => {
-    vi.restoreAllMocks()
   })
 
   describe('messages', () => {
@@ -244,17 +237,15 @@ describe('chat state', () => {
   })
 
   describe('drainQueue', () => {
-    it('sets active conversation and clears message queue', () => {
-      // New behavior: drainQueue delegates to messageQueue
+    it('drainQueue makes the session active and empties the queue', () => {
       setSessionId('session-queue-1')
-      vi.spyOn(messageQueue, 'setActiveConversation')
-      vi.spyOn(messageQueue, 'drainQueue').mockReturnValue([])
-
       enqueueMessage('Second question', 'session-queue-1')
+      expect(messageQueue.getQueueLength()).toBe(1)
+
       drainQueue('session-queue-1')
 
-      expect(messageQueue.setActiveConversation).toHaveBeenCalledWith('session-queue-1')
-      expect(messageQueue.drainQueue).toHaveBeenCalled()
+      expect(messageQueue.getActiveConversationId()).toBe('session-queue-1')
+      expect(messageQueue.getQueueLength()).toBe(0)
     })
   })
 
