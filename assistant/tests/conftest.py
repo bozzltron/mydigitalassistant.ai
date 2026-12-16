@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import json
 import os
 import random
+import shutil
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
@@ -146,13 +148,45 @@ def _silence_the_decision_model(monkeypatch):
     monkeypatch.setattr(decision, "_ask", unknown)
 
 
+_TEMPLATE_DB: Path | None = None
+
+
+def fresh_db(db_path: str | Path) -> str:
+    """Lay a schema-initialised database at `db_path` by copying the session template.
+
+    Returns the path as a string, matching what `MemoryStore` and `init_db` take.
+    The parent directory is created if needed (tmp_path usually exists already).
+    """
+    if _TEMPLATE_DB is None:
+        raise RuntimeError("fresh_db called before the session schema template was built")
+    target = Path(db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_TEMPLATE_DB, target)
+    return str(target)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One initialised database for the whole suite, copied per test.
+
+    `init_db` opens a connection (one SQLCipher key derivation, ~50ms, in encrypted
+    mode) and runs the schema DDL (~40ms) — measured 100-250ms per call, and the
+    suite called it in a fixture for ~25 files. A fresh database after `init_db` is
+    deterministic, so build it once and copy the file (under 1ms). Tests that
+    exercise `init_db` or the migrations call it directly and are unaffected.
+    """
+    global _TEMPLATE_DB
+    path = tmp_path_factory.mktemp("schema") / "template.db"
+    asyncio.run(init_db(str(path)))
+    _TEMPLATE_DB = path
+    return path
+
+
 @pytest_asyncio.fixture
 async def store(tmp_path: Path) -> MemoryStore:
     # Not closed here: `_release_db_connections` above ends the connections after
     # every test, whether the store came from this fixture or was built directly.
-    db_path = str(tmp_path / "test.db")
-    await init_db(db_path)
-    return MemoryStore(db_path)
+    return MemoryStore(fresh_db(tmp_path / "test.db"))
 
 
 @pytest.fixture

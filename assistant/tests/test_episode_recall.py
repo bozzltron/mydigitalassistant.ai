@@ -21,7 +21,7 @@ import pytest
 from assistant.backend.config import settings
 from assistant.backend.memory.retrieval import Retriever
 from assistant.backend.memory.store import MemoryStore
-from assistant.tests.conftest import add_embedding_cluster
+from assistant.tests.conftest import add_embedding_cluster, fresh_db
 
 
 def _run(coro):
@@ -37,12 +37,10 @@ def _embed(text: str) -> list[float]:
 @pytest.fixture
 def seeded_store(tmp_path):
     """Store with two users and one clustered episode each."""
-    from assistant.backend.db.schema import init_db
 
-    db_path = str(tmp_path / "episodes.db")
+    db_path = fresh_db(str(tmp_path / "episodes.db"))
 
     async def seed():
-        await init_db(db_path)
         s = MemoryStore(db_path)
         alice = (await s.create_user("alice")).id
         bob = (await s.create_user("bob")).id
@@ -140,12 +138,10 @@ def test_excludes_current_session(seeded_store):
 
 
 def test_backfill_and_cap(tmp_path):
-    from assistant.backend.db.schema import init_db
 
-    db_path = str(tmp_path / "backfill.db")
+    db_path = fresh_db(str(tmp_path / "backfill.db"))
 
     async def scenario():
-        await init_db(db_path)
         s = MemoryStore(db_path)
         uid = (await s.create_user("carol")).id
         for i in range(4):
@@ -174,14 +170,12 @@ def test_backfill_and_cap(tmp_path):
 
 
 def test_fk_cascade_removes_vector(tmp_path):
-    from assistant.backend.db.schema import init_db
 
-    db_path = str(tmp_path / "cascade.db")
+    db_path = fresh_db(str(tmp_path / "cascade.db"))
 
     async def scenario():
         from assistant.backend.db.sqlcipher import aiosqlite_connect
 
-        await init_db(db_path)
         s = MemoryStore(db_path)
         uid = (await s.create_user("dave")).id
         ep = await s.create_episode(

@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 import pytest
 
 from assistant.backend.config import settings
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.retrieval import Retriever
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.llm_client import ChatResponse, OllamaClient
@@ -24,6 +23,7 @@ from assistant.backend.pipeline.orchestrator import (
     OrchestratorDeps,
 )
 from assistant.backend.pipeline.search import WebSearchTool
+from assistant.tests.conftest import fresh_db
 
 
 class ExperimentLLM(OllamaClient):
@@ -98,8 +98,7 @@ class ExperimentLLM(OllamaClient):
 
 @pytest.fixture
 async def env(tmp_path):
-    db_path = str(tmp_path / "t.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "t.db")
     store = MemoryStore(db_path)
     llm = ExperimentLLM()
     # Mirror production (main.py): retrieve with the configured fleet embedding

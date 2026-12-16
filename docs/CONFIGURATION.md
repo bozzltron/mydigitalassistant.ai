@@ -15,7 +15,7 @@ missing from it is deliberate, not an oversight. This table is the complete one.
 | `OLLAMA_URL` | `ollama_url` | `http://127.0.0.1:11434` | The only inference endpoint. Loopback by rule (AGENTS.md §Security constraints); `TID` lint bans the cloud SDKs at import, so this is not merely the default. |
 | `CHAT_MODEL` | `chat_model` | `qwen4:35b-a3b-q4_K_M` | The model that answers a turn. Every other model here is a role beside it. |
 | `CHAT_FALLBACK_MODEL` | `chat_fallback_model` | `qwen3.5:9b` | A turn answered by a model the backend could not run is better than a turn with no answer. On a 48 GB host the large model can push Metal into a failed event and Ollama answers … |
-| `UTILITY_MODEL` | `utility_model` | `qwen3.5:4b` | Fast model for routing and extraction. Prompt-free heuristics run first; this is the fallback when they cannot decide, so it is on the hot path and stays small. |
+| `UTILITY_MODEL` | `utility_model` | `qwen3.5:4b` | Fast model for routing and extraction. Routing is one call per turn (no heuristic fast-path); this is on the hot path and stays small. |
 | `EMBEDDING_MODEL` | `embedding_model` | `qwen3-embedding:0.6b` | Produces every stored frame and episode embedding. Retrieval distance thresholds are calibrated against its output, so swapping it re-calibrates retrieval. |
 | `CODER_MODEL` | `coder_model` | *empty* | Reserved role (Phase 6 M5). Empty = use chat_model for codegen. |
 | `REGISTER_USER_CONTENT` | `register_user_content` | `True` | Register content the user supplies as memory (Plan A). A pasted list, email, or table is not a fact about an entity, so conversational extraction stores nothing and the content is … |

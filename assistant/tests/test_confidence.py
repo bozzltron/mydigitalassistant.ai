@@ -6,7 +6,6 @@ from assistant.backend.memory.confidence import (
     bump_priority,
     forget_priority,
     initial_confidence,
-    initial_priority,
     lower_confidence,
     max_priority,
     resolve_conflict,
@@ -53,10 +52,6 @@ def test_resolve_conflict_explicit_none_confidence():
     assert decision.winning_value == "old"
     assert decision.losing_value == "new"
     assert "existing_confidence" in decision.reason
-
-
-def test_initial_priority():
-    assert initial_priority() == 0.5
 
 
 def test_bump_priority_increases():

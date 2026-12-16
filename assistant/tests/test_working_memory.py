@@ -13,25 +13,23 @@ may share the same last_accessed_at timestamp, making LRU ordering under
 
 import pytest_asyncio
 
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.working_memory import (
     DEFAULT_BOOST,
     DEFAULT_MAX_SIZE,
     WorkingMemory,
 )
+from assistant.tests.conftest import fresh_db
 
 
 @pytest_asyncio.fixture
 async def wm(tmp_path):
-    db_path = str(tmp_path / "wm_test.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "wm_test.db")
     return WorkingMemory(db_path=db_path, max_size=5, boost=2.0)
 
 
 @pytest_asyncio.fixture
 async def wm_default(tmp_path):
-    db_path = str(tmp_path / "wm_default_test.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "wm_default_test.db")
     return WorkingMemory(db_path=db_path)
 
 

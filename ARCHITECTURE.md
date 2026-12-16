@@ -67,7 +67,7 @@ The `Orchestrator.chat()` method runs the cognitive loop:
 
 1. **Session** — get or create `session_id`.
 2. **Log user episode** — store the user turn.
-3. **Classify** — heuristic first, LLM utility-model fallback (`task_router.py`).
+3. **Classify** — one utility-model call for task type + `wants_search` (`task_router.py`).
 4. **Retrieve memory** — embed query, vector search, graph walk, session-aware episodes (`retrieval.py`).
 5. **Reason** — decide whether search is needed (`reasoner.py`).
 6. **Search (if needed)** — fetch via SearXNG.
@@ -396,7 +396,7 @@ docker run --rm -v $(pwd):/app -w /app assistant ruff check .
 
 - **New memory source type** — add a value to `source_type`, ensure `upsert_slot` preserves it, update `format_memory_context` and CLI display.
 - **New model role** — add field to `OllamaClient` and `Settings`; use it in the relevant pipeline module.
-- **New task type** — update `task_router.py` heuristics and `reasoner.py` action mapping.
+- **New task type** — update `task_router.py`'s prompt + `TaskType` and `reasoner.py` action mapping.
 - **New CLI command** — add a subparser in `cli/app.py` and a corresponding API endpoint if needed.
 - **New web UI feature** — edit `frontend/src/`; the SPA is built with Vite (`npm run build` in `frontend/`).
 

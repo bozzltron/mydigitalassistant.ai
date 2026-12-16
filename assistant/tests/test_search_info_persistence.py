@@ -11,20 +11,12 @@ import pytest
 
 from assistant.backend.db.schema import init_db
 from assistant.backend.db.sqlcipher import aiosqlite_connect
-from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.search import (
     SearchInfo,
     SearchResult,
     YouTubeVideo,
     search_info_payload,
 )
-
-
-@pytest.fixture
-async def store(tmp_path):
-    db_path = str(tmp_path / "test.db")
-    await init_db(db_path)
-    return MemoryStore(db_path)
 
 
 def _sample_info() -> SearchInfo:

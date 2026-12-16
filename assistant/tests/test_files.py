@@ -9,8 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from assistant.backend.config import settings
+from assistant.backend.db.sqlcipher import aiosqlite_connect
 from assistant.backend.main import _state, app, get_orchestrator, get_store
 from assistant.backend.memory.retrieval import Retriever
+from assistant.backend.pipeline.files import apply_file_to_memory
 from assistant.backend.pipeline.orchestrator import Orchestrator, OrchestratorDeps
 from assistant.backend.pipeline.tool_executor import init_store
 from assistant.tests.conftest import SignedInClient
@@ -1369,10 +1371,6 @@ async def test_rewriting_a_file_moves_its_updated_at(store):
     right) but never the frame row, so ``frames.updated_at`` stayed at creation — and
     the Files list shows and sorts on exactly that, so an edited file never moved up.
     """
-    import asyncio
-
-    from assistant.backend.pipeline.files import apply_file_to_memory
-
     await store.create_user("tester")  # frames need an owner (FK to users.id)
     common = dict(
         frame_name="file_moved.txt",
@@ -1384,9 +1382,18 @@ async def test_rewriting_a_file_moves_its_updated_at(store):
     )
 
     await apply_file_to_memory(store, content_bytes=b"first", **common)
+    # Backdate the frame instead of sleeping: `datetime('now')` has one-second
+    # resolution, and a 1.1s sleep was the price of waiting for the clock. The
+    # property under test is that an edit sets a *newer* timestamp, not that the
+    # clock ticked.
+    async with aiosqlite_connect(store.db_path) as db:
+        await db.execute(
+            "UPDATE frames SET updated_at = datetime('now', '-1 hour') WHERE name = ?",
+            ("file_moved.txt",),
+        )
+        await db.commit()
     created = await store.get_frame_by_name("file_moved.txt")
 
-    await asyncio.sleep(1.1)  # datetime('now') has one-second resolution
     await apply_file_to_memory(store, content_bytes=b"second, and longer", **common)
     edited = await store.get_frame_by_name("file_moved.txt")
 

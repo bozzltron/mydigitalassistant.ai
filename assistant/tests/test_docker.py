@@ -17,10 +17,6 @@ COMPOSE_DEV = REPO / "docker-compose.test.yml"
 DOCKERIGNORE = REPO / ".dockerignore"
 
 
-def test_dockerfile_exists():
-    assert DOCKERFILE.exists()
-
-
 def test_dockerfile_binds_via_env_var():
     content = DOCKERFILE.read_text()
     assert "BACKEND_HOST" in content
@@ -123,11 +119,6 @@ def test_cli_service_uses_cli_profile():
     config = yaml.safe_load(COMPOSE.read_text())
     cli_config = config.get("services", {}).get("cli", {})
     assert "cli" in cli_config.get("profiles", [])
-
-
-def test_bin_assistant_exists():
-    wrapper = ROOT / "bin" / "assistant"
-    assert wrapper.exists()
 
 
 def test_bin_assistant_is_executable():

@@ -23,10 +23,6 @@ SCRIPT = Path(__file__).parent.parent / "scripts" / "verify_security.py"
 ROOT = Path(__file__).parent.parent
 
 
-def test_security_script_exists():
-    assert SCRIPT.exists()
-
-
 def test_security_script_runs():
     """The security script should run without error."""
     result = subprocess.run(

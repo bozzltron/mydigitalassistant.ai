@@ -14,7 +14,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from assistant.backend.config import settings
-from assistant.backend.db.schema import init_db
 from assistant.backend.main import _state, app, get_orchestrator, get_store
 from assistant.backend.memory.retrieval import Retriever
 from assistant.backend.memory.store import MemoryStore
@@ -25,6 +24,7 @@ from assistant.backend.pipeline.extractor import (
     value_stated_by_user,
 )
 from assistant.backend.pipeline.orchestrator import Orchestrator, OrchestratorDeps
+from assistant.tests.conftest import fresh_db
 
 # ---- unit: value_stated_by_user ----
 
@@ -163,8 +163,7 @@ def test_alias_frame_with_invented_value_is_dropped():
 
 
 async def test_assistant_self_description_never_becomes_the_name(tmp_path, stub_llm):
-    db_path = str(tmp_path / "test.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "test.db")
     store = MemoryStore(db_path)
     user = await store.create_user("alice")
 

@@ -75,10 +75,6 @@ def default_source_reliability(source_type: str | None) -> float:
     return DEFAULT_RELIABILITY.get(source_type, 0.5)
 
 
-def initial_priority() -> float:
-    return INITIAL_PRIORITY
-
-
 @dataclass
 class ConflictDecision:
     resolution: ConflictResolution

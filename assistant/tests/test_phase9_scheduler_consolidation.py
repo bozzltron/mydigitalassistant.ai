@@ -21,15 +21,14 @@ from assistant.backend.scheduler.runner import (
     CONSOLIDATION_BACKUPS_TO_KEEP,
     _backup_db,
 )
+from assistant.tests.conftest import fresh_db
 
 
 async def _seed_store(tmp_path: Path):
     """Two duplicate frames + one episode co-occurrence with an existing edge."""
-    from assistant.backend.db.schema import init_db
     from assistant.backend.memory.store import MemoryStore
 
-    db_path = str(tmp_path / "brain.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "brain.db")
     store = MemoryStore(db_path)
     user = await store.create_user("tester")
     f1 = await store.create_frame("The Mountain & The Wolf", "entity")

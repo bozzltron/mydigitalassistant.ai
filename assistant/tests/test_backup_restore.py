@@ -20,6 +20,7 @@ from assistant.backend.memory.backup import (
     migrate_to_encrypted,
     restore_encrypted_backup,
 )
+from assistant.tests.conftest import fresh_db
 
 
 @pytest_asyncio.fixture
@@ -28,8 +29,7 @@ async def encrypted_db(tmp_path):
 
     When DB_KEY is set, the database is encrypted. Otherwise it is plain.
     """
-    db_path = str(tmp_path / "brain.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "brain.db")
     return db_path
 
 

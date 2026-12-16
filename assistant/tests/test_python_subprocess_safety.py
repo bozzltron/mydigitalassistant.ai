@@ -100,11 +100,13 @@ class TestTimeoutKillsTheTree:
         marker = tmp_path / "grandchild_alive"
 
         # Child spawns a grandchild that would outlive a naive timeout, then
-        # sleeps so the parent is killed while the grandchild is mid-life.
+        # sleeps so the parent is killed while the grandchild is mid-life. The
+        # grandchild's life (3s) outlives the 1s timeout by enough to write the
+        # marker if it survived; we wait 4s rather than 9 to prove it cannot.
         code = (
             "import subprocess, sys, time\n"
             f"subprocess.Popen([sys.executable, '-c', "
-            f"\"import time; time.sleep(8); open({str(marker)!r}, 'w').write('x')\"])\n"
+            f"\"import time; time.sleep(3); open({str(marker)!r}, 'w').write('x')\"])\n"
             "time.sleep(30)\n"
         )
 
@@ -112,7 +114,7 @@ class TestTimeoutKillsTheTree:
         assert "timed out" in out.lower()
 
         # Give the grandchild time to write its marker if it survived.
-        await asyncio.sleep(9)
+        await asyncio.sleep(4)
         assert not marker.exists(), (
             "a grandchild outlived the timeout; the process group was not killed"
         )

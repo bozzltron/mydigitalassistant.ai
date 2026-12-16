@@ -275,7 +275,7 @@ Result quality is guarded in three layers:
   API paths".
 - **Do** let the model handle ambiguous or unparseable input — when the utility model fails, pass the user's message to the chat model rather than generating a scripted fallback. The model's own reasoning determines the response.
 - **Do** lean on the model everywhere design allows a choice between scripted logic and model reasoning.
-- Don't make a second blocking LLM call for task routing when heuristics suffice.
+- Don't make a second blocking LLM call for task routing; the router is one model call.
 - Don't expose backend directly — always route through Caddy HTTPS proxy.
 - Don't add cloud LLM APIs (OpenAI, Anthropic, Google, etc.) — all inference via local Ollama.
 - Don't skip SearXNG localhost binding when using search.

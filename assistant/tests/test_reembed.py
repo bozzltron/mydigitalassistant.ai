@@ -19,7 +19,6 @@ the callable has to be unwrapped, and a failed embed has to be counted.
 
 import pytest
 
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.metadata import (
     METADATA_KEY_EMBEDDING_MODEL,
     get_metadata,
@@ -27,14 +26,14 @@ from assistant.backend.memory.metadata import (
 )
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.llm_client import EmbeddingResponse
+from assistant.tests.conftest import fresh_db
 
 MODEL = "qwen3-embedding:0.6b"
 STALE = "nomic-embed-text"
 
 
 async def _store(tmp_path) -> MemoryStore:
-    db_path = str(tmp_path / "reembed.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "reembed.db")
     return MemoryStore(db_path)
 
 

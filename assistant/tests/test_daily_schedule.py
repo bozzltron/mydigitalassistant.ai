@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from assistant.backend.config import settings
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.retrieval import Retriever
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.llm_client import ChatResponse, OllamaClient
@@ -25,6 +24,7 @@ from assistant.backend.scheduler.schedule import (
     next_daily_run,
     parse_daily_time,
 )
+from assistant.tests.conftest import fresh_db
 
 
 class FakeLLM(OllamaClient):
@@ -69,8 +69,7 @@ class FakeLLM(OllamaClient):
 
 @pytest.fixture
 async def env(tmp_path):
-    db_path = str(tmp_path / "t.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "t.db")
     store = MemoryStore(db_path)
     llm = FakeLLM()
     retriever = Retriever(store=store, llm_client=llm)
@@ -133,8 +132,7 @@ def test_format_next_run_contains_weekday_and_time():
 
 
 async def test_upsert_defaults_to_daily_tick(tmp_path):
-    db_path = str(tmp_path / "t.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "t.db")
     store = MemoryStore(db_path)
     await store.upsert_scheduled_task(
         name="briefing", description="", schedule_cron="daily", prompt="do it"
@@ -205,8 +203,7 @@ async def test_two_accounts_can_each_own_a_task_of_the_same_name(store):
 
 
 async def test_update_run_reschedules_daily_and_disables_once(tmp_path):
-    db_path = str(tmp_path / "t.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "t.db")
     store = MemoryStore(db_path)
 
     fid_daily = await store.upsert_scheduled_task(

@@ -1,5 +1,4 @@
 import json
-import re
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -21,47 +20,12 @@ class ClassificationResult(BaseModel):
     """Routing decision from a single classifier pass.
 
     wants_search: the LLM's judgment on whether answering requires external
-    lookup. None when decided heuristically (no LLM involved).
+    lookup. None when the model's JSON did not carry a boolean.
     """
 
     task_type: TaskType
     wants_search: bool | None = None
     search_query: str | None = None
-
-
-# Heuristic patterns for clearly introspective queries (narrow fast-path only)
-# These are patterns that are unambiguously introspective with near-100% precision.
-# The LLM is the primary classifier; heuristic is a minor optimization for latency.
-INTROSPECTIVE_PATTERNS = [
-    r"\bwhat do you (know|remember|recall)\b",
-    r"\bdo you (remember|recall)\b",
-    r"\bwhat have we (talked|discussed)\b",
-    r"\bwhat (have you|do you) learned\b",
-]
-
-_COMPILED_INTROSPECTIVE = [re.compile(p, re.IGNORECASE) for p in INTROSPECTIVE_PATTERNS]
-
-
-def _compile_patterns():
-    """Re-compile patterns (useful for testing when patterns are modified)."""
-    global _COMPILED_INTROSPECTIVE
-    _COMPILED_INTROSPECTIVE = [re.compile(p, re.IGNORECASE) for p in INTROSPECTIVE_PATTERNS]
-
-
-_compile_patterns()
-
-
-def classify_heuristic(text: str) -> TaskType | None:
-    """Return TaskType.INTROSPECTIVE if a heuristic match is found.
-
-    SCHEDULED intent is not heuristic-matched — the LLM classifies it with full
-    context to avoid false positives from ambiguous words like "schedule" or
-    "remind" in everyday sentences.
-    """
-    for pattern in _COMPILED_INTROSPECTIVE:
-        if pattern.search(text):
-            return TaskType.INTROSPECTIVE
-    return None
 
 
 # The router's prompt is a module constant rather than an inline literal so an

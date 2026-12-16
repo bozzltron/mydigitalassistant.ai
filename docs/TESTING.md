@@ -24,7 +24,7 @@ A living document. This is a household assistant, not SaaS. The strategy is prop
 - Association graph: add association, directional query, hop traversal, cycle prevention in `_graph_walk`.
 - Episode logging + per-user isolation: episodes scoped to user, never visible across users.
 - Retrieval (`backend/memory/retrieval.py`): cosine similarity, top-k selection, graph walk, relevance decay.
-- Task router (`backend/pipeline/task_router.py`): each heuristic pattern hit at least once, LLM fallback path, heuristic-first priority.
+- Task router (`backend/pipeline/task_router.py`): one model call returns task type + `wants_search` + `search_query`; malformed JSON and an LLM exception both fall back to `functional`. There is no heuristic fast-path — the old `classify_heuristic` and its tests were removed in the 2026-12-15 test audit.
 - Extractor (`backend/pipeline/extractor.py`): JSON parse success, retry on malformed output, frame creation, slot application, conflict integration.
 - LLM client (`backend/pipeline/llm_client.py`): request shape, error handling on non-2xx, response parsing.
 - Full cognitive loop: chat input → task route → retrieve → LLM → respond → async extract → store episode → memory updated. End-to-end, with Ollama mocked.
@@ -125,6 +125,14 @@ pytest tests/test_confidence.py::test_resolve_conflict_new_wins -v
 ```
 
 No coverage flags. No parallel runner by default — if a test is slow enough to need parallelism, it's probably wrong (hitting the network or doing real I/O when it shouldn't be).
+
+**Fixtures copy a template database.** The session-scoped `_schema_template` fixture in
+`conftest.py` builds one schema-initialised DB and `fresh_db(path)` copies it per test
+(<1ms). Calling `await init_db(...)` in a per-test fixture costs 100–250ms in encrypted
+mode (one SQLCipher key derivation plus the schema DDL); call `init_db` directly only in
+a test of `init_db` or a migration. All HTTP/LLM stubs must override `embed` as well as
+`chat` — a stub that inherits `OllamaClient.embed` makes real connection attempts (and
+retries) against `127.0.0.1:11434`.
 
 ## Manual smoke test (the running stack)
 
@@ -236,9 +244,11 @@ noisy so it is not used casually.
   fires a due task through `orchestrator.run_scheduled_task` and asserts the assistant
   episode, the `daily_run_*` frame and its associations; `test_scheduled_generation_failure.py`
   pins the failure path.
-- **Schema-only tests:** `test_schema.py` validates Pydantic models, which is
-  framework behavior per section 4. Consider removing or replacing with behavior
-  that exercises the models through real store/pipeline code.
-- **Belief-revision operators:** `test_belief_revision.py` covers `expand`/
-  `contract`, standalone operators not used in production. Keep only if they are
-  documented as public utilities; otherwise test `revise()` instead.
+- **Schema init:** `test_schema.py` exercises `init_db` (our schema and its idempotence),
+  not Pydantic model validation — the earlier note here describing it as schema-only
+  validation was wrong. Keep it.
+- **Belief-revision operators:** `test_belief_revision.py` covers `expand`/`contract`/
+  `revise`. `expand` and `contract` are documented standalone AGM operators
+  (`assistant/AGENTS.md` §Correction pipeline) rather than production call sites, so they
+  stay tested as public utilities. The dead helper `should_revise` and its three tests
+  were removed in the 2026-12-15 audit.

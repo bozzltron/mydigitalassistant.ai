@@ -17,8 +17,8 @@ the front door is the whole fix.
 
 import pytest
 
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.store import MemoryStore
+from assistant.tests.conftest import fresh_db
 
 MODEL = "qwen3-embedding:0.6b"
 
@@ -29,8 +29,7 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 
 async def _store(tmp_path) -> MemoryStore:
-    db_path = str(tmp_path / "chunks.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "chunks.db")
     return MemoryStore(db_path)
 
 

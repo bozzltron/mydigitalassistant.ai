@@ -5,15 +5,14 @@ import asyncio
 import pytest
 import pytest_asyncio
 
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.store import MemoryStore
+from assistant.tests.conftest import fresh_db
 
 
 @pytest_asyncio.fixture
 async def store(tmp_path):
     """Create a fresh MemoryStore with initialized schema for each test."""
-    db_path = str(tmp_path / "test.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "test.db")
     s = MemoryStore(db_path)
     # Create default users for tests
     await s.create_user("test_user")

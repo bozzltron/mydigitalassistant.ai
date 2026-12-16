@@ -214,14 +214,3 @@ def contract(
         conflict=False,
         resolution=None,
     )
-
-
-def should_revise(existing_slot: dict | None, new_value: str) -> bool:
-    """Return True if revising with new_value would change the slot.
-
-    This is used by callers that want to know whether a revise operation
-    would actually cause a change before calling revise().
-    """
-    if existing_slot is None:
-        return True
-    return existing_slot["value"] != new_value

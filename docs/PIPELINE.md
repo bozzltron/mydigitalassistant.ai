@@ -17,7 +17,7 @@ The `stage` events on `/chat/stream` are the user-visible names of these steps.
 | stage | what happens | model |
 |---|---|---|
 | `correcting` | a flagged correction is parsed, validated (corroboration), applied | utility |
-| `routing` | classify the turn; decide `wants_search` | utility (heuristic first) |
+| `routing` | classify the turn; decide `wants_search` | utility |
 | `recall` | embed the query → sqlite-vec → graph walk → memory context | embedding |
 | `searching` | only when the router wants it (or a scheduled task forces it) | search backend — no LLM |
 | `reasoning` | plan: answer / search / correct / compute; may escalate | utility, or MAX when escalated |

@@ -13,21 +13,20 @@ metadata key is deliberately *correct* throughout: that is the whole scenario.
 import logging
 
 from assistant.backend.config import settings
-from assistant.backend.db.schema import init_db
 from assistant.backend.main import _check_embedding_model_mismatch
 from assistant.backend.memory.metadata import (
     METADATA_KEY_EMBEDDING_MODEL,
     set_metadata,
 )
 from assistant.backend.memory.store import MemoryStore
+from assistant.tests.conftest import fresh_db
 
 CONFIGURED = "qwen3-embedding:0.6b"
 STALE = "nomic-embed-text"
 
 
 async def _fresh_store(tmp_path):
-    db_path = str(tmp_path / "audit.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "audit.db")
     return db_path, MemoryStore(db_path)
 
 

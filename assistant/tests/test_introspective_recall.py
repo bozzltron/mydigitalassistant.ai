@@ -4,15 +4,13 @@ import pytest_asyncio
 
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.orchestrator import ChatRequest, Orchestrator, OrchestratorDeps
-from assistant.tests.conftest import StubLLMClient
+from assistant.tests.conftest import StubLLMClient, fresh_db
 
 
 @pytest_asyncio.fixture
 async def introspective_test_env(tmp_path, stub_search):
     """Set up environment for introspective recall test."""
-    db_path = str(tmp_path / "test.db")
-    from assistant.backend.db.schema import init_db
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "test.db")
     
     store = MemoryStore(db_path)
     llm_client = StubLLMClient()

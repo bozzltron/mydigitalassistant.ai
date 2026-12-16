@@ -24,6 +24,7 @@ not used casually.
 from __future__ import annotations
 
 import ast
+import functools
 import pathlib
 
 TESTS_DIR = pathlib.Path(__file__).parent
@@ -46,7 +47,15 @@ def _is_assertion(node: ast.AST) -> bool:
     return False
 
 
+@functools.cache
 def _test_functions():
+    """Every `test_*` function in the suite, parsed once.
+
+    Parsed once because both guards below walk the same 149 files: separate passes cost
+    3.6s for no extra signal. The cache is safe — the source on disk is fixed for the
+    duration of a run.
+    """
+    out = []
     for path in sorted(TESTS_DIR.glob("test_*.py")):
         source = path.read_text()
         tree = ast.parse(source)
@@ -63,7 +72,8 @@ def _test_functions():
                 is_fixture = any("fixture" in d for d in decorators)
                 body_src = ast.get_source_segment(source, node) or ""
                 has_assert = any(_is_assertion(n) for n in ast.walk(node))
-                yield path, node, is_fixture, has_assert, body_src
+                out.append((path, node, is_fixture, has_assert, body_src))
+    return tuple(out)
 
 
 def test_every_test_asserts_something():

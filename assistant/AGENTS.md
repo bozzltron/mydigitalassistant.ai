@@ -235,10 +235,10 @@ Search-derived facts enter memory only when they are accurate and useful:
    flagged with reduced confidence.
 
 ## The cognitive loop
-1. Task Router classifies input: functional (goal-directed) vs introspective (reflective).
-   Heuristic first; LLM fallback (utility model) for ambiguous cases. The same LLM pass
-   also returns `wants_search` — false for storage-style turns and general-knowledge
-   questions, so personal facts are never forwarded to external search.
+1. Task Router classifies input: functional (goal-directed) vs introspective (reflective),
+   with one utility-model call. The same LLM pass also returns `wants_search` — false for
+   storage-style turns and general-knowledge questions, so personal facts are never
+   forwarded to external search.
 2. For functional queries requiring external info: fetch via the configured search
    backend (SearXNG by default, optional Brave Search API).
 3. Retrieve: embed query → sqlite-vec similarity → graph-walk associations →

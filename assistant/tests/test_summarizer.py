@@ -2,7 +2,6 @@
 
 import pytest
 
-from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.llm_client import OllamaClient
 from assistant.backend.scheduler.summarizer import Summarizer
 
@@ -47,6 +46,18 @@ class StubLLMClient(OllamaClient):
             done=True,
         )
 
+    async def embed(self, text, model=None):
+        """Deterministic vector; the base class would POST to Ollama and retry.
+
+        The summarizer embeds the summary frame it creates (`embed_one`), so a stub
+        without this method made each of these tests spend ~1.5s on real connection
+        attempts against `127.0.0.1:11434` — a hidden network dependency and the
+        slowest thing in the file.
+        """
+        from assistant.backend.pipeline.llm_client import EmbeddingResponse
+
+        return EmbeddingResponse(embedding=[0.1] * 768, model=model or "stub")
+
 
 class EmbeddingStubLLMClient(StubLLMClient):
     """Stub whose `embed_one` returns a bare vector, matching real usage.
@@ -64,15 +75,6 @@ class EmbeddingStubLLMClient(StubLLMClient):
         from assistant.backend.pipeline.llm_client import EmbeddingResponse
 
         return EmbeddingResponse(embedding=[0.1] * 768, model=model or "stub")
-
-
-@pytest.fixture
-async def store(tmp_path):
-    from assistant.backend.db.schema import init_db
-    from assistant.backend.memory.store import MemoryStore
-    db_path = str(tmp_path / "test.db")
-    await init_db(db_path)
-    return MemoryStore(db_path)
 
 
 @pytest.mark.asyncio
@@ -105,25 +107,13 @@ async def test_summarizer_creates_frame(store, tmp_path):
         user.id, session_id, "user", "Let's write a bio", frame_ids=[]
     )
 
-    # Setup stub LLM
     llm = StubLLMClient()
     llm.set_summary({
         "summary": "User researched Texas indie festivals and started bio draft",
         "key_entities": ["Texas", "festivals", "indie"],
         "open_questions": ["Which festivals have open applications?"]
     })
-
-    summarizer = Summarizer(
-        store=MemoryStore(str(tmp_path / "test.db")), llm_client=StubLLMClient()
-    )
-    # Need to use the same store
-    summarizer.store = store
-    summarizer.llm_client = StubLLMClient()
-    summarizer.llm_client.set_summary({
-        "summary": "User researched Texas indie festivals and started bio draft",
-        "key_entities": ["Texas", "festivals", "indie"],
-        "open_questions": ["Which festivals have open applications?"]
-    })
+    summarizer = Summarizer(store=store, llm_client=llm)
 
     result = await summarizer.summarize_session(session_id, user.id)
 

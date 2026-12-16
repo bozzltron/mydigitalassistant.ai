@@ -13,14 +13,13 @@ Locks:
 import pytest
 
 from assistant.backend.memory.store import MemoryStore
+from assistant.tests.conftest import fresh_db
 
 
 @pytest.fixture
 async def store(tmp_path):
-    from assistant.backend.db.schema import init_db
 
-    db_path = str(tmp_path / "brain.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "brain.db")
     s = MemoryStore(db_path)
     user = await s.create_user("alice")
     album = await s.create_frame("mountain_in_the_wolf", "entity")

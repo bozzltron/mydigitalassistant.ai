@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     # with no answer. On a 48 GB host the large model can push Metal into a failed
     # event and Ollama answers 500; this is what the retry falls back to.
     chat_fallback_model: str = "qwen3.5:9b"
-    # Fast model for routing and extraction. Prompt-free heuristics run first; this is
-    # the fallback when they cannot decide, so it is on the hot path and stays small.
+    # Fast model for routing and extraction. Routing is one call per turn (no heuristic
+    # fast-path); this is on the hot path and stays small.
     utility_model: str = "qwen3.5:4b"
     # Produces every stored frame and episode embedding. Retrieval distance thresholds
     # are calibrated against its output, so swapping it re-calibrates retrieval.

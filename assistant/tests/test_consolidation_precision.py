@@ -21,6 +21,7 @@ failure (`74 merges > cap 10` skips were deadlocking every run).
 
 from assistant.backend.memory.consolidate import _pick_survivor, run_consolidation
 from assistant.backend.scheduler.runner import _run_consolidation
+from assistant.tests.conftest import fresh_db
 
 
 async def _embed(texts):
@@ -30,11 +31,9 @@ async def _embed(texts):
 
 
 async def _brain(tmp_path):
-    from assistant.backend.db.schema import init_db
     from assistant.backend.memory.store import MemoryStore
 
-    db_path = str(tmp_path / "brain.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "brain.db")
     return db_path, MemoryStore(db_path)
 
 

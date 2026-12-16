@@ -14,7 +14,6 @@ from assistant.backend.memory.belief_revision import (
     contract,
     expand,
     revise,
-    should_revise,
 )
 
 Slot = dict
@@ -160,17 +159,6 @@ class TestContract:
         result = contract(existing_slot=None, value_to_remove="blue")
         assert result.operation == OperationType.CONTRACT
         assert result.old_value is None
-
-
-class TestShouldRevise:
-    def test_should_revise_new_slot(self):
-        assert should_revise(existing_slot=None, new_value="blue") is True
-
-    def test_should_revise_same_value(self):
-        assert should_revise(slot("blue"), "blue") is False
-
-    def test_should_revise_different_value(self):
-        assert should_revise(slot("blue"), "red") is True
 
 
 class TestAGMPostulates:

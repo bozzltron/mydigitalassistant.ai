@@ -1,15 +1,14 @@
 from unittest.mock import AsyncMock
 
 from assistant.backend.config import settings
-from assistant.backend.db.schema import init_db
 from assistant.backend.memory.retrieval import Retriever
 from assistant.backend.memory.store import MemoryStore
 from assistant.backend.pipeline.llm_client import EmbeddingResponse
+from assistant.tests.conftest import fresh_db
 
 
 async def test_learn_fact_then_recall_in_future_session(tmp_path):
-    db_path = str(tmp_path / "test.db")
-    await init_db(db_path)
+    db_path = fresh_db(tmp_path / "test.db")
     store = MemoryStore(db_path)
     user = await store.create_user("alice")
 
