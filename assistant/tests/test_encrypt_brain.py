@@ -135,3 +135,74 @@ def test_a_stale_wal_is_not_left_beside_the_encrypted_brain(tmp_path, no_db_key)
     encrypt_in_place(brain, KEY)
 
     assert not stale.exists(), "a stale WAL beside the encrypted file corrupts the next open"
+
+
+def test_a_failed_swap_leaves_the_plain_brain_openable_at_its_path(
+    tmp_path, no_db_key, monkeypatch
+):
+    """F2: a crash at the replace must not strand the data off the path.
+
+    The old swap renamed the source aside and then renamed the export in; a crash
+    between the two left *no file* at the brain path, and the next init_db created
+    a fresh empty brain there. Copy-and-replace keeps a complete database at the
+    path at every instant — this injects the replace failure and checks it.
+    """
+    import assistant.backend.memory.encrypt as encrypt_mod
+
+    brain = write_plain_brain(tmp_path / "brain.db")
+
+    def boom(src, dst):
+        raise OSError("simulated crash at the replace")
+
+    monkeypatch.setattr(encrypt_mod.os, "replace", boom)
+
+    with pytest.raises(OSError, match="simulated crash"):
+        encrypt_in_place(brain, KEY)
+
+    assert brain.read_bytes()[:16] == PLAIN_HEADER, "the plain brain is no longer at its path"
+    conn = sqlite3.connect(brain)
+    try:
+        rows = conn.execute("select count(*) from frames").fetchone()[0]
+    finally:
+        conn.close()
+    assert rows == 3, "rows lost when the replace failed"
+    # The handled failure removes the copy it had just made.
+    assert not list(tmp_path.glob("brain.plain-*.db"))
+
+
+def test_a_row_written_during_the_export_aborts_rather_than_being_lost(
+    tmp_path, no_db_key, monkeypatch
+):
+    """F2: a writer that lands after the export would lose its rows to the swap.
+
+    The re-count just before the swap is what catches it; this injects a commit
+    between the export and that count and asserts the abort and the kept row.
+    """
+    import assistant.backend.memory.encrypt as encrypt_mod
+
+    brain = write_plain_brain(tmp_path / "brain.db")
+    original_counts = encrypt_mod._counts
+    calls = {"n": 0}
+
+    def counts_with_a_late_writer(conn, tables):
+        calls["n"] += 1
+        result = original_counts(conn, tables)
+        if calls["n"] == 2:  # exported_counts: after the export, before the re-count
+            late = sqlite3.connect(str(brain))
+            late.execute("insert into frames (payload) values ('late-writer')")
+            late.commit()
+            late.close()
+        return result
+
+    monkeypatch.setattr(encrypt_mod, "_counts", counts_with_a_late_writer)
+
+    with pytest.raises(RuntimeError, match="changed during the export"):
+        encrypt_in_place(brain, KEY)
+
+    assert brain.read_bytes()[:16] == PLAIN_HEADER, "the brain was swapped despite the late write"
+    conn = sqlite3.connect(brain)
+    try:
+        rows = conn.execute("select count(*) from frames").fetchone()[0]
+    finally:
+        conn.close()
+    assert rows == 4, "the row committed during the export was lost"
