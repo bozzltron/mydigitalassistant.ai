@@ -244,6 +244,11 @@
   font-weight: 500;
 }
 
+/* Folders are navigational, files are content — weight separates them at a glance. */
+.folder-item .file-name {
+  font-weight: 700;
+}
+
 .file-actions-cell {
   display: flex;
   gap: 0.5rem;
