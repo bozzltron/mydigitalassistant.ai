@@ -68,6 +68,8 @@ describe('TasksPage', () => {
 
     fireEvent.click(await screen.findByText('briefing'))
     const editor = await screen.findByLabelText('What it runs')
+    expect(editor.getAttribute('spellcheck')).toBe('true')
+    expect(editor.getAttribute('lang')).toBe('en')
     fireEvent.input(editor, { target: { value: 'new prompt' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -160,6 +162,8 @@ describe('TasksPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
 
     const draft = screen.getByLabelText('Suggested prompt') as HTMLTextAreaElement
+    expect(draft.getAttribute('spellcheck')).toBe('true')
+    expect(draft.getAttribute('lang')).toBe('en')
     fireEvent.input(draft, { target: { value: 'My edited version.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
 
@@ -171,8 +175,14 @@ describe('TasksPage', () => {
     render(() => <TasksPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: /New task/i }))
-    fireEvent.input(screen.getByLabelText('Task name'), { target: { value: 'new one' } })
-    fireEvent.input(screen.getByLabelText('Task prompt'), { target: { value: 'do it' } })
+    const name = screen.getByLabelText('Task name')
+    const prompt = screen.getByLabelText('Task prompt')
+    expect(name.getAttribute('spellcheck')).toBe('true')
+    expect(name.getAttribute('lang')).toBe('en')
+    expect(prompt.getAttribute('spellcheck')).toBe('true')
+    expect(prompt.getAttribute('lang')).toBe('en')
+    fireEvent.input(name, { target: { value: 'new one' } })
+    fireEvent.input(prompt, { target: { value: 'do it' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
 
     await waitFor(() => expect(createTask).toHaveBeenCalledWith('new one', 'do it'))

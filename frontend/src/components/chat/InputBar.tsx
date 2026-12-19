@@ -113,6 +113,8 @@ export default function InputBar(props: InputBarProps) {
         id="msg-input"
         rows={1}
         placeholder="Type a message..."
+        spellcheck="true"
+        lang="en"
         value={message()}
         onInput={(e) => setMessage(e.target.value)}
         onKeyDown={handleKeyDown}

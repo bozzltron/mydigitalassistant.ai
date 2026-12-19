@@ -147,6 +147,7 @@ describe('FilesPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'New folder' }))
     const input = document.getElementById('new-folder-input') as HTMLInputElement
+    expect(input.getAttribute('spellcheck')).toBe('false')
     fireEvent.input(input, { target: { value: 'new' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
 

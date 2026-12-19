@@ -62,6 +62,8 @@ export const EditModal = (props: EditModalProps) => {
             <input
               type="text"
               class="modal-field"
+              spellcheck="true"
+              lang="en"
               value={inputValue()}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder="Conversation name"

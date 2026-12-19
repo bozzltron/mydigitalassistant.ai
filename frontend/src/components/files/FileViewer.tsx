@@ -325,7 +325,7 @@ export const FileViewer = (props: {
               class="file-edit-textarea"
               value={editDraft()}
               onInput={(e) => setEditDraft(e.currentTarget.value)}
-              spellcheck={false}
+              spellcheck="false"
             />
             <div class="file-edit-actions">
               <button class="btn-secondary" onClick={() => setIsEditing(false)}>
@@ -422,6 +422,7 @@ export const FileViewer = (props: {
             <input
               id="rename-input"
               class="modal-field"
+              spellcheck="false"
               value={renameDraft()}
               onInput={(e) => setRenameDraft(e.currentTarget.value)}
               onKeyDown={(e) => {

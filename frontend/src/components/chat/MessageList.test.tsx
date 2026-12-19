@@ -227,6 +227,8 @@ describe('MessageList correction', () => {
 
     fireEvent.click(screen.getByTitle('Correct this response'))
     const textarea = screen.getByPlaceholderText(/What should I have said/i)
+    expect(textarea.getAttribute('spellcheck')).toBe('true')
+    expect(textarea.getAttribute('lang')).toBe('en')
     fireEvent.input(textarea, { target: { value: 'the right answer' } })
     fireEvent.click(screen.getByText('Submit Correction'))
     await Promise.resolve()

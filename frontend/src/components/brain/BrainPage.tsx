@@ -243,6 +243,7 @@ export default function BrainPage() {
               <form onSubmit={handleSearch}>
                 <input
                   type="text"
+                  spellcheck="false"
                   value={searchQuery()}
                   onInput={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search memory by topic..."

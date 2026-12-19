@@ -181,6 +181,13 @@ describe('InputBar', () => {
     expect(maxBtn).toHaveClass('active')
   })
 
+  it('asks the browser for native prose spelling help', () => {
+    render(() => <InputBar onSend={defaultProps.onSend} />)
+    const textarea = screen.getByPlaceholderText('Type a message...')
+    expect(textarea.getAttribute('spellcheck')).toBe('true')
+    expect(textarea.getAttribute('lang')).toBe('en')
+  })
+
   it('drops dictated text into the box without sending it (regression: dictation auto-sent and started conversation mode)', () => {
     const [seq, setSeq] = createSignal(0)
     render(() => (

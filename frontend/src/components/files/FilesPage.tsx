@@ -230,6 +230,7 @@ export default function FilesPage() {
           <input
             id="new-folder-input"
             class="modal-field"
+            spellcheck="false"
             value={folderDraft()}
             onInput={(e) => setFolderDraft(e.currentTarget.value)}
             onKeyDown={(e) => {

@@ -252,6 +252,8 @@ export default function Message(props: MessageProps) {
           <div class="correction-panel">
             <textarea
               placeholder="What should I have said? Or what do you want to correct?"
+              spellcheck="true"
+              lang="en"
               value={correctionText()}
               onInput={(e) => setCorrectionText(e.target.value)}
               class="correction-textarea"

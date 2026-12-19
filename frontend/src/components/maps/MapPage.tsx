@@ -337,6 +337,8 @@ function PointForm(props: {
       <textarea
         rows="3"
         placeholder="What is here?"
+        spellcheck="true"
+        lang="en"
         value={text()}
         onInput={(e) => setText(e.currentTarget.value)}
       />

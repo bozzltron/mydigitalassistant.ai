@@ -232,7 +232,9 @@ describe('BrainPage', () => {
       expect(document.querySelectorAll('.brain-canvas .node circle').length).toBeGreaterThan(0)
     })
 
-    fireEvent.input(screen.getByPlaceholderText('Search memory by topic...'), {
+    const search = screen.getByPlaceholderText('Search memory by topic...')
+    expect(search.getAttribute('spellcheck')).toBe('false')
+    fireEvent.input(search, {
       target: { value: 'quantum' },
     })
     fireEvent.submit(screen.getByPlaceholderText('Search memory by topic...').closest('form')!)

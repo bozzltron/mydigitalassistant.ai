@@ -15,6 +15,7 @@ describe('LoginPage', () => {
     vi.mocked(login).mockResolvedValue({ ok: true })
     render(() => <LoginPage />)
 
+    expect(screen.getByLabelText('Name').getAttribute('spellcheck')).toBe('false')
     fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'michael' } })
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
@@ -47,6 +48,7 @@ describe('LoginPage', () => {
       screen.getByRole('button', { name: /use the recovery key/i })
     )
     fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'michael' } })
+    expect(screen.getByLabelText('Recovery key').getAttribute('spellcheck')).toBe('false')
     fireEvent.input(screen.getByLabelText('Recovery key'), {
       target: { value: 'abc123' },
     })

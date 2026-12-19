@@ -72,6 +72,9 @@ describe('MapPage', () => {
     // The form echoes the clicked coordinates, lat first — the axis order the user
     // reads, not the one the file stores.
     expect(screen.getByText('41.90000, 12.50000')).toBeInTheDocument()
+    const description = screen.getByPlaceholderText('What is here?')
+    expect(description.getAttribute('spellcheck')).toBe('true')
+    expect(description.getAttribute('lang')).toBe('en')
   })
 
   it('offers the sandbox GeoJSON files and opens the one chosen', async () => {

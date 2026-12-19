@@ -60,6 +60,7 @@ export default function LoginPage() {
         <input
           id="login-name"
           autocomplete="username"
+          spellcheck="false"
           value={name()}
           onInput={(e) => setName(e.currentTarget.value)}
           required
@@ -89,6 +90,7 @@ export default function LoginPage() {
           <label for="login-recovery">Recovery key</label>
           <input
             id="login-recovery"
+            spellcheck="false"
             value={recoveryKey()}
             onInput={(e) => setRecoveryKey(e.currentTarget.value)}
             required

@@ -96,6 +96,8 @@ export function TaskForm(props: {
         id="task-prompt"
         class="task-prompt"
         rows="9"
+        spellcheck="true"
+        lang="en"
         value={text()}
         onInput={(e) => setText(e.currentTarget.value)}
       />

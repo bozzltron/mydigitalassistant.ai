@@ -82,6 +82,8 @@ export function PromptImprover(props: {
                 class="prompt-improver-draft"
                 rows="4"
                 aria-label="Suggested prompt"
+                spellcheck="true"
+                lang="en"
                 value={draft()}
                 onInput={(e) => setDraft(e.currentTarget.value)}
               />

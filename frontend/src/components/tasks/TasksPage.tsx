@@ -180,6 +180,8 @@ export default function TasksPage() {
                 class="task-create-name"
                 placeholder="Name"
                 aria-label="Task name"
+                spellcheck="true"
+                lang="en"
                 value={newName()}
                 onInput={(e) => setNewName(e.currentTarget.value)}
               />
@@ -188,6 +190,8 @@ export default function TasksPage() {
                 rows="4"
                 placeholder="What should it do each morning?"
                 aria-label="Task prompt"
+                spellcheck="true"
+                lang="en"
                 value={newPrompt()}
                 onInput={(e) => setNewPrompt(e.currentTarget.value)}
               />

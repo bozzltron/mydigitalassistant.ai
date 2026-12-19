@@ -165,6 +165,7 @@ describe('FileViewer', () => {
     // The editor is seeded with the current content.
     const textarea = document.querySelector('.file-edit-textarea') as HTMLTextAreaElement
     expect(textarea.value).toBe('old body')
+    expect(textarea.getAttribute('spellcheck')).toBe('false')
 
     fireEvent.input(textarea, { target: { value: 'new body' } })
     fireEvent.click(screen.getByText('Save'))
@@ -200,6 +201,7 @@ describe('FileViewer', () => {
 
     // Seeded with the base name; the extension is shown, not editable.
     const input = document.getElementById('rename-input') as HTMLInputElement
+    expect(input.getAttribute('spellcheck')).toBe('false')
     expect(input.value).toBe('notes')
     expect(document.querySelector('.rename-ext')?.textContent).toBe('.txt')
 
