@@ -13,6 +13,20 @@ from assistant.backend.pipeline.tools import (
 )
 
 
+@pytest.fixture
+def isolated_sandbox(tmp_path):
+    """Point the active sandbox at an empty temp root for disk-aware assertions."""
+    from assistant.backend.pipeline import filesystem
+
+    root = tmp_path / "sandbox"
+    root.mkdir()
+    filesystem.set_active_root(root)
+    try:
+        yield root
+    finally:
+        filesystem.set_active_root(None)
+
+
 class EnabledSearch:
     enabled = True
 
@@ -268,7 +282,7 @@ async def test_list_files_tool(store):
     assert any(f["file_name"] == "test_upload.txt" for f in result.data["files"])
 
 
-async def test_list_files_filters_by_user(store):
+async def test_list_files_filters_by_user(store, isolated_sandbox):
     """Test list_files only returns files for the requesting user."""
     from assistant.backend.pipeline.tool_executor import execute_tool, init_store
     init_store(str(store.db_path))
@@ -322,7 +336,7 @@ async def test_list_files_filters_by_user(store):
     assert result.data["files"][0]["file_name"] == "user2.txt"
 
 
-async def test_list_files_excludes_soft_deleted(store):
+async def test_list_files_excludes_soft_deleted(store, isolated_sandbox):
     """Test list_files excludes files with frame priority=0 (soft deleted)."""
     from assistant.backend.pipeline.tool_executor import execute_tool, init_store
     init_store(str(store.db_path))

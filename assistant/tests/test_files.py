@@ -1518,6 +1518,52 @@ class TestHierarchicalFileBrowserApi:
         assert hero["path"] == "characters/hero.md"
 
     @pytest.mark.asyncio
+    async def test_list_files_tool_lists_untracked_and_download_frames(
+        self, client, store
+    ):
+        from assistant.backend.pipeline import filesystem
+        from assistant.backend.pipeline.tool_executor import execute_list_files
+
+        user_id = str(client.user_id)
+        assert client.post("/files/folders", json={"path": "characters"}).status_code == 200
+        uploaded = client.post(
+            "/files/upload",
+            params={"path": "characters"},
+            files={"file": ("hero.md", b"# Hero")},
+        )
+        assert uploaded.status_code == 200
+        (filesystem.SANDBOX_ROOT / "characters/raw-notes.txt").write_text("on disk")
+
+        download = await store.create_frame(
+            "file_characters%2Fdownloaded.pdf",
+            "entity",
+            source_type="download",
+            owner_user_id=client.user_id,
+            source_reliability=0.7,
+        )
+        await store.upsert_slot(
+            download.id, "file_name", "downloaded.pdf", source_type="download"
+        )
+        await store.upsert_slot(
+            download.id, "file_safe_name", "characters/downloaded.pdf", source_type="download"
+        )
+        await store.upsert_slot(
+            download.id, "file_ext", "pdf", source_type="download"
+        )
+        await store.upsert_slot(
+            download.id, "file_size", "4", source_type="download"
+        )
+        (filesystem.SANDBOX_ROOT / "characters/downloaded.pdf").write_bytes(b"%PDF")
+
+        result = await execute_list_files({}, user_id, "test")
+        assert result.success
+        by_path = {entry["path"]: entry for entry in result.data["files"]}
+        assert by_path["characters/hero.md"]["frame_id"] == uploaded.json()["frame_id"]
+        assert by_path["characters/raw-notes.txt"]["frame_id"] is None
+        assert by_path["characters/raw-notes.txt"]["file_size"] == len(b"on disk")
+        assert by_path["characters/downloaded.pdf"]["frame_id"] == download.id
+
+    @pytest.mark.asyncio
     async def test_folder_create_and_upload_validation(self, client):
         assert client.post("/files/folders", json={"path": ""}).status_code == 400
         assert client.post("/files/folders", json={"path": "a/b"}).status_code == 404

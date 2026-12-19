@@ -321,11 +321,34 @@ only place a value appears, and it is a count, not the file.
 
 ## Files page (UI)
 
-- `GET /files/list` carries `file_name`, `file_ext`, and `file_size` (from slots)
-  alongside the frame. `file_ext` picks the row icon, `file_size` is the Size
-  column. Without them every size rendered as `NaN` — it was simply never in
-  the response. The table is Name (icon + filename), Size, Date, Actions; there
-  is no Type column, because the extension is already in the filename.
+- **The browser is the sandbox tree.** `FileGrid` reads
+  `GET /files/browse?path=` for the current folder (empty string is root),
+  renders subfolders first and then files, and keeps the folder in the URL
+  (`/files?path=characters/villains`). Breadcrumb segments navigate back;
+  `/files?file=<frame_id>` still opens a tracked file and
+  `/files?file_path=<relative path>` opens an untracked one. New folder creates
+  inside the current folder; `UploadZone` uploads into it and states the
+  destination. Folder rows navigate; every delete opens a confirmation modal,
+  and folder delete fetches `include_counts=true` first so it can say how many
+  files are inside before calling `DELETE /files/path?recursive=true`.
+- Rows show Name (folder icon, or extension icon + basename), Size, Date and
+  Actions. `file_size` and `modified` come from disk (`stat`) — browsing never
+  reads or caches content — and a missing size reads `—`. Untracked rows
+  (`frame_id: null`) download/open through `/files/raw*` and delete through
+  `/files/path`; tracked rows keep `/files/{frame_id}/download` and frame-based
+  delete.
+- The viewer displays the relative path (`/characters/the_champion.md`), loads
+  tracked files by frame id and untracked files through `/files/raw`, and its
+  Rename modal edits only the basename (folder and extension are kept): tracked
+  rename uses `PATCH /files/{frame_id}`, untracked rename uses `POST /files/move`.
+- `GET /files/list` carries `file_name`, `file_ext`, `file_size`, and `path`
+  alongside the frame. `file_ext` picks the row icon and extension labels;
+  without metadata every size used to render as `NaN`.
+- Chat filename mentions link known files to the Files page. Nested files are
+  matched by their relative path; duplicate basenames in two folders are linked
+  only by path (`characters/hero.md`), and an ambiguous bare basename stays plain
+  text rather than linking the wrong file. A unique nested basename still links
+  from prose, and its title shows the path.
 - `GET /files/{frame_id}/download` serves the **original bytes** with
   `Content-Disposition: attachment`. Download must not go through
   `GET /files/{frame_id}/content`: that route decodes as UTF-8 with
@@ -345,8 +368,9 @@ only place a value appears, and it is a count, not the file.
   blast radius here is the whole brain — with `AUTH_ENABLED=false` there is no
   auth in front of the API, and with it on the API is still reachable by the
   signed-in member.
-- Deleting goes through a confirmation modal — the row button opens it, the
-  modal's confirm calls `DELETE /files/{frame_id}`.
+- Deleting goes through a confirmation modal — the row button opens it; a file
+  confirm calls `DELETE /files/{frame_id}` (tracked) or `DELETE /files/path`
+  (untracked), and a folder confirm calls `DELETE /files/path?recursive=true`.
 
 ## Directory paths and the path API
 
@@ -453,11 +477,12 @@ relative to the sandbox root (`read_file("notes.md")`, `glob("mail/**/*.eml")`).
      --exclude='*.assistant-brain' --exclude='backups' ." \
     | tar xf - -C ~/Documents/Agent/Production
   ```
-- **Host-dropped files have no frame.** `glob` finds them and `read_file`
-  resolves them by path. `list_files` only adds frame-less physical files in a
-  global (`user_id` empty) call; for a normal user call it enriches file frames
-  only, so a host-dropped file is not yet in the memory/retrieval view. It carries
-  no memory until something writes it through `apply_file_to_memory`.
+- **Host-dropped files have no frame.** `glob` finds them, `read_file` resolves
+  them by path, and `list_files` lists them for a normal user call alongside file
+  frames, with `frame_id: null` and the relative `path` (the active account's
+  sandbox root scopes the disk scan). They still carry no memory until something
+  writes them through `apply_file_to_memory` (or a later indexing pass), so
+  memory/retrieval does not know them yet.
 - **A host edit does not refresh memory.** `read_file` reads the current bytes, so
   an answer is current, but the cached `file_profile` / `file_size` (built at
   upload/write time) can lag until the file is written through the app again.
@@ -514,6 +539,15 @@ as-is (timed + all-day, timezone preserved), the prose fallback, and the
 
 `assistant/tests/test_file_rename.py`: rename moves the disk file and its frame
 together, and refuses an overwrite or an extension change.
+
+`assistant/tests/test_files.py` (`TestHierarchicalFileBrowserApi`): folder
+browsing, frame enrichment and untracked listing, upload targets, path moves and
+deletes, reserved `users/`/symlink refusal, and `list_files` returning untracked
+files with `frame_id: null` plus `download` frames.
+
+`frontend/src/utils/fileLinks.test.ts` + `components/chat/fileMentions.test.tsx`:
+path-aware mention links, duplicate basenames across folders, and unambiguous
+nested basenames.
 
 `assistant/tests/test_append_search_file.py`: `append_file` creates then grows
 without reading, inserts a separator before a newline-less last line, and refuses

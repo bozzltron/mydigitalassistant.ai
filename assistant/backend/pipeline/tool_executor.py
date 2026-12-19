@@ -2310,25 +2310,26 @@ async def execute_glob(args: dict, user_id: str, session_id: str) -> ToolResult:
 
 
 async def execute_list_files(args: dict, user_id: str, session_id: str) -> ToolResult:
-    """List all files in the sandbox, enriched with memory frame data."""
+    """List files in the sandbox (disk files plus file frames), with relative paths."""
     try:
         from pathlib import Path
 
         from assistant.backend.pipeline.filesystem import list_sandbox_files
 
-        # Get physical files from sandbox
+        # Get physical files from the active account's sandbox
         sandbox_files = list_sandbox_files("**/*")
         sandbox_by_name = {f["path"]: f for f in sandbox_files}
 
         files = []
 
-        # Also get memory frames for enrichment
+        # Also get memory frames for enrichment — the shared source-type set,
+        # so downloads are not silently omitted.
         if _current_store() is not None:
             frames = await _current_store().list_frames(owner_user_id=int(user_id))
             file_frames = [
                 f
                 for f in frames
-                if f.source_type in ("file_upload", "file_create") and f.priority > 0
+                if f.source_type in FILE_FRAME_SOURCE_TYPES and f.priority > 0
             ]
 
             for frame in file_frames:
@@ -2359,25 +2360,27 @@ async def execute_list_files(args: dict, user_id: str, session_id: str) -> ToolR
                     "file_ext": slots_dict.get("file_ext", ""),
                     "file_size": file_size,
                     "created_at": frame.created_at if frame.created_at else None,
-                    "path": sandbox_info.get("path"),
+                    # A frame whose disk file is missing still reports its
+                    # recorded relative path instead of null.
+                    "path": sandbox_info.get("path") or file_safe_name or None,
                     "modified": sandbox_info.get("modified"),
                 })
 
-        # Add any sandbox files that don't have memory frames (orphaned)
-        # Only add orphaned files if no user_id filter (global view)
-        if not user_id:
-            for sf in sandbox_files:
-                if not any(f.get("path") == sf["path"] for f in files):
-                    files.append({
-                        "frame_id": None,
-                        "frame_name": None,
-                        "file_name": Path(sf["path"]).name,
-                        "file_ext": sf["ext"],
-                        "file_size": sf["size"],
-                        "created_at": None,
-                        "path": sf["path"],
-                        "modified": sf["modified"],
-                    })
+        # Add frame-less files on disk (host-dropped or injected). The active
+        # sandbox root is per account, so this is scoped to the caller; memory
+        # is not touched by listing.
+        for sf in sandbox_files:
+            if not any(f.get("path") == sf["path"] for f in files):
+                files.append({
+                    "frame_id": None,
+                    "frame_name": None,
+                    "file_name": Path(sf["path"]).name,
+                    "file_ext": sf["ext"],
+                    "file_size": sf["size"],
+                    "created_at": None,
+                    "path": sf["path"],
+                    "modified": sf["modified"],
+                })
 
         kept, total = _cap_entries_to_budget(files)
         data: dict = {"files": kept, "count": total}

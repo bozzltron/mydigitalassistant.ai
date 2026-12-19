@@ -12,7 +12,10 @@ import type { FileEntry } from '../types'
 
 export interface FileLink {
   id: string
+  /** Text the message must contain to link this file. */
   name: string
+  /** Sandbox-relative path, when the file list supplies one. */
+  path?: string
 }
 
 /** Names shorter than this are too generic to linkify ("a.txt", "log"). */
@@ -24,17 +27,77 @@ const SKIP_SELECTOR = 'pre, a, .confidence-tooltip'
 /** A filename is a whole token: not glued to a word, dash, or underscore. */
 const WORDISH = /[A-Za-z0-9_-]/
 
-/** Build the link set from the file list: display name → frame id, deduped. */
+const toPosix = (value: string): string =>
+  value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+
+const basenameOf = (value: string): string =>
+  toPosix(value).split('/').filter(Boolean).pop() || ''
+
+/** A file opens in its own folder when linked by path; root files stay simple. */
+function fileLinkHref(link: FileLink): string {
+  const name = link.path || link.name
+  const folder = name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : ''
+  if (!folder) return `/files?file=${link.id}`
+  return `/files?path=${encodeURIComponent(folder)}&file=${encodeURIComponent(link.id)}`
+}
+
+/**
+ * Build the link set from the file list.
+ *
+ * Nested files are matched by their relative path so duplicate basenames in two
+ * folders never alias. A bare basename is added only when a single file owns it;
+ * an ambiguous bare mention stays plain text rather than linking the wrong file.
+ */
 export function fileLinksFrom(files: FileEntry[]): FileLink[] {
+  const seenEntries = new Set<string>()
+  const candidates = files
+    .map((file) => {
+      const rawPath = (file.path || '').trim()
+      const rawName = (file.file_name || file.name || '').trim()
+      const explicitPath = toPosix(rawPath)
+      const path = explicitPath || toPosix(rawName)
+      const base = basenameOf(rawName) || basenameOf(path)
+      return { id: file.id, path, explicitPath, base }
+    })
+    .filter((entry) => {
+      if (entry.base.length < MIN_NAME_LENGTH) return false
+      // One entry per physical file, even if the list repeats it with a case
+      // variant of the same name.
+      const identity = (entry.explicitPath || entry.base).toLowerCase()
+      if (seenEntries.has(identity)) return false
+      seenEntries.add(identity)
+      return true
+    })
+
+  const baseCounts = new Map<string, number>()
+  for (const entry of candidates) {
+    const key = entry.base.toLowerCase()
+    baseCounts.set(key, (baseCounts.get(key) || 0) + 1)
+  }
+
   const seen = new Set<string>()
   const out: FileLink[] = []
-  for (const file of files) {
-    const name = (file.file_name || file.name || '').trim()
-    if (name.length < MIN_NAME_LENGTH) continue
-    const key = name.toLowerCase()
-    if (seen.has(key)) continue
+  const add = (link: FileLink) => {
+    const key = link.name.toLowerCase()
+    if (seen.has(key)) return
     seen.add(key)
-    out.push({ id: file.id, name })
+    out.push(link)
+  }
+
+  for (const entry of candidates) {
+    const nested =
+      entry.explicitPath.length > 0 &&
+      entry.explicitPath.toLowerCase() !== entry.base.toLowerCase()
+    if (nested) {
+      add({ id: entry.id, name: entry.path, path: entry.path })
+    }
+    if (baseCounts.get(entry.base.toLowerCase()) === 1) {
+      add(
+        entry.explicitPath
+          ? { id: entry.id, name: entry.base, path: entry.path }
+          : { id: entry.id, name: entry.base },
+      )
+    }
   }
   return out
 }
@@ -109,8 +172,11 @@ function linkifyNode(node: Text, links: FileLink[]): void {
 
     const anchor = document.createElement('a')
     anchor.className = 'file-mention'
-    anchor.setAttribute('href', `/files?file=${best.link.id}`)
-    anchor.setAttribute('title', `Open ${best.link.name} in Files`)
+    anchor.setAttribute('href', fileLinkHref(best.link))
+    anchor.setAttribute(
+      'title',
+      `Open /${best.link.path || best.link.name} in Files`,
+    )
     anchor.textContent = matched
 
     if (before) parent.insertBefore(document.createTextNode(before), current)
