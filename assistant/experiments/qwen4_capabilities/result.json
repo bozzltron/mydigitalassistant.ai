@@ -1,0 +1,1491 @@
+{
+  "model": "qwen4:35b-a3b-q4_K_M",
+  "utility_model": "qwen3.5:4b",
+  "metadata": {
+    "qwen4_tag": {
+      "name": "qwen4:35b-a3b-q4_K_M",
+      "model": "qwen4:35b-a3b-q4_K_M",
+      "modified_at": "2026-12-12T12:01:41.70610114-06:00",
+      "size": 36981025364,
+      "digest": "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd",
+      "details": {
+        "parent_model": "qwen4-35b-a3b-q4_K_M.gguf",
+        "format": "gguf",
+        "family": "qwen4exp",
+        "families": [
+          "qwen4exp"
+        ],
+        "parameter_size": "56.4B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 1048576,
+        "embedding_length": 2048,
+        "runner": "llamacpp"
+      },
+      "capabilities": [
+        "completion",
+        "vision",
+        "tools",
+        "thinking"
+      ]
+    },
+    "show": {
+      "capabilities": [
+        "completion",
+        "vision",
+        "tools",
+        "thinking"
+      ],
+      "thinking": {
+        "values": [
+          false,
+          "off",
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "default": "high"
+      },
+      "renderer": "qwen4",
+      "parser": "qwen4",
+      "template": "{{ .Prompt }}",
+      "template_source": "renderer_parser",
+      "parameters": "presence_penalty               0\nrepeat_penalty                 1\ntemperature                    1\ntop_k                          20\ntop_p                          0.95\ndraft_num_predict              4\nmin_p                          0",
+      "serving_context_length": 8192,
+      "requires": "0.40.21",
+      "details": {
+        "parent_model": "qwen4-35b-a3b-q4_K_M.gguf",
+        "format": "gguf",
+        "family": "qwen4exp",
+        "families": [
+          "qwen4exp"
+        ],
+        "parameter_size": "56.4B",
+        "quantization_level": "Q4_K_M",
+        "runner": "llamacpp"
+      },
+      "projector_info": {
+        "clip.has_vision_encoder": true,
+        "clip.projector_type": "qwen3vl_merger",
+        "clip.use_gelu": true,
+        "clip.vision.attention.head_count": 16,
+        "clip.vision.attention.layer_norm_epsilon": 1e-06,
+        "clip.vision.block_count": 27,
+        "clip.vision.embedding_length": 1152,
+        "clip.vision.feed_forward_length": 4304,
+        "clip.vision.image_mean": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "clip.vision.image_size": 768,
+        "clip.vision.image_std": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "clip.vision.is_deepstack_layers": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "clip.vision.patch_size": 16,
+        "clip.vision.projection_dim": 2048,
+        "clip.vision.spatial_merge_size": 2,
+        "general.architecture": "clip",
+        "general.basename": "Qwen4",
+        "general.file_type": 32,
+        "general.finetune": "35b",
+        "general.license": "apache-2.0",
+        "general.name": "Qwen4 35B A3B",
+        "general.parameter_count": 446571248,
+        "general.quantization_version": 2,
+        "general.sampling.temp": 1,
+        "general.sampling.top_k": 20,
+        "general.sampling.top_p": 0.95,
+        "general.size_label": "A3B",
+        "general.tags": [
+          "image-text-to-text"
+        ],
+        "general.type": "mmproj"
+      },
+      "model_info": {
+        "general.architecture": "qwen4exp",
+        "general.basename": "Qwen4",
+        "general.file_type": 15,
+        "general.license": "apache-2.0",
+        "general.parameter_count": 56376690560,
+        "general.quantization_version": 2,
+        "general.sampling.temp": 1,
+        "general.sampling.top_k": 20,
+        "general.sampling.top_p": 0.95,
+        "general.size_label": "35B-A3B",
+        "general.tags": [
+          "image-text-to-text"
+        ],
+        "general.type": "model",
+        "qwen4exp.attention.head_count": 16,
+        "qwen4exp.attention.head_count_kv": 2,
+        "qwen4exp.block_count": 41,
+        "qwen4exp.context_length": 1048576,
+        "qwen4exp.embedding_length": 2048,
+        "qwen4exp.embedding_length_per_layer_input": 128,
+        "qwen4exp.expert_count": 256,
+        "qwen4exp.expert_feed_forward_length": 512,
+        "qwen4exp.expert_shared_feed_forward_length": 512,
+        "qwen4exp.expert_used_count": 8,
+        "qwen4exp.rope.dimension_count": 64,
+        "qwen4exp.rope.dimension_sections": [
+          11,
+          11,
+          10,
+          0
+        ],
+        "qwen4exp.rope.freq_base": 10000000
+      }
+    },
+    "settings": {
+      "chat_model": "qwen4:35b-a3b-q4_K_M",
+      "tools_model": "qwen4:35b-a3b-q4_K_M",
+      "utility_model": "qwen3.5:4b",
+      "embedding_model": "qwen3-embedding:0.6b",
+      "math_model": "qwen3.5:4b",
+      "max_model": "",
+      "chat_num_ctx": 32768,
+      "utility_num_ctx": 4096,
+      "tools_num_ctx": 32768,
+      "math_num_ctx": 4096,
+      "max_num_ctx": 32768,
+      "chat_think_default": false,
+      "think_num_predict_cap": 4096,
+      "ollama_keep_alive": "-1",
+      "tools_keep_alive": "-1",
+      "max_tool_rounds": 10,
+      "max_tool_rounds_deep": 16
+    },
+    "ps_start": [
+      {
+        "name": "qwen4:35b-a3b-q4_K_M",
+        "size_gb": 22.22,
+        "size_vram_gb": 22.22,
+        "context_length": 8192
+      }
+    ]
+  },
+  "tools": {
+    "tool_count": 22,
+    "tool_names": [
+      "append_file",
+      "delete_file",
+      "download_file",
+      "edit_file",
+      "fetch_url",
+      "finalize",
+      "glob",
+      "list_files",
+      "mark_essential",
+      "plan",
+      "read_file",
+      "recall",
+      "rename_file",
+      "run_scheduled_task",
+      "search_episodes",
+      "search_file",
+      "send_email",
+      "think",
+      "upsert_association",
+      "upsert_slot",
+      "web_search",
+      "write_file"
+    ],
+    "schema_chars": 21345,
+    "single": [
+      {
+        "prompt": "List every file in my sandbox.",
+        "expected": "list_files",
+        "called": [
+          "list_files"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.399,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5701,
+        "eval_count": 14,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "Read notes/meeting.txt.",
+        "expected": "read_file",
+        "called": [
+          "read_file"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.46,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5700,
+        "eval_count": 28,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "Create notes/summary.txt with the text 'done'.",
+        "expected": "write_file",
+        "called": [
+          "write_file"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.754,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5705,
+        "eval_count": 49,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "Add the line 'follow up' to notes/log.txt without rewriting the file.",
+        "expected": "append_file",
+        "called": [
+          "append_file"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.722,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5710,
+        "eval_count": 41,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "Delete notes/old-draft.txt.",
+        "expected": "delete_file",
+        "called": [
+          "delete_file"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.563,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5702,
+        "eval_count": 31,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "Rename notes/draft.txt to notes/final.txt.",
+        "expected": "rename_file",
+        "called": [
+          "rename_file"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.761,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5705,
+        "eval_count": 44,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "Which markdown files match **/*.md?",
+        "expected": "glob",
+        "called": [
+          "glob"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.466,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5702,
+        "eval_count": 28,
+        "tool_call_count": 1
+      },
+      {
+        "prompt": "What do you remember about MailerLite?",
+        "expected": "recall",
+        "called": [
+          "recall"
+        ],
+        "valid_call": true,
+        "expected_first": true,
+        "wall_s": 1.421,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5703,
+        "eval_count": 26,
+        "tool_call_count": 1
+      }
+    ],
+    "single_valid": 8,
+    "single_expected_first": 8,
+    "multi": [
+      {
+        "id": "two_reads",
+        "prompt": "Read both notes/a.txt and notes/b.txt now; call the read_file tool for each file.",
+        "expect_names": [
+          "read_file",
+          "read_file"
+        ],
+        "called": [
+          "read_file",
+          "read_file"
+        ],
+        "call_count": 2,
+        "more_than_one": true,
+        "valid_call": true,
+        "wall_s": 2.003,
+        "error": null,
+        "done_reason": "stop"
+      },
+      {
+        "id": "two_writes",
+        "prompt": "Create two files separately: notes/a.txt with 'a' and notes/b.txt with 'b'. Call write_file once for each file.",
+        "expect_names": [
+          "write_file",
+          "write_file"
+        ],
+        "called": [
+          "write_file",
+          "write_file"
+        ],
+        "call_count": 2,
+        "more_than_one": true,
+        "valid_call": true,
+        "wall_s": 2.295,
+        "error": null,
+        "done_reason": "stop"
+      },
+      {
+        "id": "two_searches",
+        "prompt": "Run two separate web_search calls: one for the latest Mars rover news and one for the latest lunar eclipse news.",
+        "expect_names": [
+          "web_search",
+          "web_search"
+        ],
+        "called": [
+          "web_search",
+          "web_search"
+        ],
+        "call_count": 2,
+        "more_than_one": true,
+        "valid_call": true,
+        "wall_s": 2.099,
+        "error": null,
+        "done_reason": "stop"
+      }
+    ],
+    "multi_prompts_with_multiple_calls": 3
+  },
+  "structured": {
+    "rows": [
+      {
+        "mode": "json",
+        "id": "sister",
+        "wall_s": 0.973,
+        "error": null,
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 3,
+        "fact_total": 3,
+        "eval_count": 54,
+        "done_reason": "stop",
+        "content": "{\n  \"people\": [\"Ana\"],\n  \"places\": [\"Lisbon\"],\n  \"preferences\": {\n    \"favourite colour\": \"teal\"\n  },\n  \"dates\": [],\n  \"numbers\": []\n}"
+      },
+      {
+        "mode": "json",
+        "id": "cats",
+        "wall_s": 1.169,
+        "error": null,
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 1,
+        "fact_total": 3,
+        "eval_count": 47,
+        "done_reason": "stop",
+        "content": "{\n  \"people\": [],\n  \"places\": [],\n  \"preferences\": {},\n  \"dates\": [\"2026-10-14\"],\n  \"numbers\": [2]\n}"
+      },
+      {
+        "mode": "json",
+        "id": "bike",
+        "wall_s": 1.369,
+        "error": null,
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 2,
+        "fact_total": 2,
+        "eval_count": 63,
+        "done_reason": "stop",
+        "content": "{\n  \"people\": [],\n  \"places\": [],\n  \"preferences\": {\n    \"bike\": \"blue Trek\"\n  },\n  \"dates\": [\n    \"Saturdays\"\n  ],\n  \"numbers\": [\n    12\n  ]\n}"
+      },
+      {
+        "mode": "schema",
+        "id": "sister",
+        "wall_s": 0.934,
+        "error": null,
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 3,
+        "fact_total": 3,
+        "eval_count": 54,
+        "done_reason": "stop",
+        "content": "{\n  \"people\": [\"Ana\"],\n  \"places\": [\"Lisbon\"],\n  \"preferences\": {\n    \"favourite colour\": \"teal\"\n  },\n  \"dates\": [],\n  \"numbers\": []\n}"
+      },
+      {
+        "mode": "schema",
+        "id": "cats",
+        "wall_s": 0.89,
+        "error": null,
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 1,
+        "fact_total": 3,
+        "eval_count": 47,
+        "done_reason": "stop",
+        "content": "{\n  \"people\": [],\n  \"places\": [],\n  \"preferences\": {},\n  \"dates\": [\"2026-10-14\"],\n  \"numbers\": [2]\n}"
+      },
+      {
+        "mode": "schema",
+        "id": "bike",
+        "wall_s": 1.12,
+        "error": null,
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 2,
+        "fact_total": 2,
+        "eval_count": 63,
+        "done_reason": "stop",
+        "content": "{\n  \"people\": [],\n  \"places\": [],\n  \"preferences\": {\n    \"bike\": \"blue Trek\"\n  },\n  \"dates\": [\n    \"Saturdays\"\n  ],\n  \"numbers\": [\n    12\n  ]\n}"
+      }
+    ],
+    "summary": {
+      "json": {
+        "parse_ok": 3,
+        "schema_ok": 3,
+        "median_wall_s": 1.169,
+        "fact_hits": 6,
+        "fact_total": 8
+      },
+      "schema": {
+        "parse_ok": 3,
+        "schema_ok": 3,
+        "median_wall_s": 0.934,
+        "fact_hits": 6,
+        "fact_total": 8
+      }
+    }
+  },
+  "thinking": {
+    "rows": [
+      {
+        "condition": "omitted",
+        "id": "snail",
+        "expected": "day 8",
+        "check_ok": true,
+        "thinking_chars": 451,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 5.133,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 329,
+        "thinking": "The snail climbs 3 m during the day, slips 2 m each night. Net gain 1 m per day-night cycle.\n\nDay 1: up to 3, night to 1.\nDay 2: up to 4, night to 2.\nDay 3: up to 5, night to 3.\nDay 4: up to 6, night to 4.\nDay 5: up to 7, night to 5.\nDay 6: up to 8, night to 6.\nDay 7: up to 9, night to 7.\nDay 8: up to 10 \u2014 reaches top on day 8.\n\nSo day 8.\n\nCheck: at start of day n, position is n-1. During day n it reaches n-1+3 = n+2. Need n+2 \u2265 10 \u2192 n \u2265 8. Day 8.",
+        "content_head": "**Day 8.**\n\nEach full day\u2011and\u2011night cycle gains a net 1 metre, so at the start of day *n* the snail is at (*n* \u2212 1) metres. During day *n* it climbs to (*n* \u2212 1) + 3 = *n* + 2 metres.\n\nSetting *n* + 2 \u2265 10 gives *n* = 8: on day 8 it starts at 7 m, climbs 3 m, "
+      },
+      {
+        "condition": "omitted",
+        "id": "seating",
+        "expected": "C A B D",
+        "check_ok": true,
+        "thinking_chars": 451,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 4.154,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 233,
+        "thinking": "We have four seats in a row, positions 1-4 left to right.\n\nConstraints:\n- A is not at either end: A in position 2 or 3.\n- B is immediately to the right of A: B = A+1.\n- C is to the left of A.\n- D is nearest the right end: D in position 4.\n\nIf D is at position 4, then A must be at 2 or 3. If A=3, B=4 conflicts with D. So A=2, B=3, D=4, C=1.\n\nOrder: C, A, B, D.\n\nCheck: A not at end \u2713, B immediately right of A \u2713, C left of A \u2713, D nearest right end \u2713.",
+        "content_head": "**C, A, B, D**\n\n- D takes the right end (position 4), so A can't be at position 3 (B would need position 4).\n- Thus A is at position 2, B immediately right at position 3, and C fills position 1."
+      },
+      {
+        "condition": "omitted",
+        "id": "sequence",
+        "expected": "42",
+        "check_ok": true,
+        "thinking_chars": 142,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 3.116,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 186,
+        "thinking": "The sequence: 2, 6, 12, 20, 30. Differences: 4, 6, 8, 10 \u2192 next difference 12 \u2192 42. Also n(n+1): 1\u00b72=2, 2\u00b73=6, 3\u00b74=12, 4\u00b75=20, 5\u00b76=30, 6\u00b77=42.",
+        "content_head": "**42**\n\nThe terms are n(n+1): 1\u00d72, 2\u00d73, 3\u00d74, 4\u00d75, 5\u00d76, so the next is 6\u00d77 = 42. (Equivalently, the differences 4, 6, 8, 10 increase by 2 each time, so the next difference is 12.)"
+      },
+      {
+        "condition": "false",
+        "id": "snail",
+        "expected": "day 8",
+        "check_ok": true,
+        "thinking_chars": 0,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role"
+        ],
+        "wall_s": 2.384,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 119,
+        "thinking": "",
+        "content_head": "# The Snail Reaches the Top on **Day 8**\n\nHere's the reasoning:\n\n- **Net gain per full day-night cycle:** 3 m up \u2212 2 m down = **1 m per day**\n- By the **end of Day 7**, the snail has climbed **7 metres**.\n- On **Day 8**, it climbs 3 metres from the 7 m mark, r"
+      },
+      {
+        "condition": "false",
+        "id": "seating",
+        "expected": "C A B D",
+        "check_ok": true,
+        "thinking_chars": 0,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role"
+        ],
+        "wall_s": 4.212,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 251,
+        "thinking": "",
+        "content_head": "## Reasoning\n\nLet me work through the constraints step by step.\n\n**Constraint 1:** A is not at either end (not position 1, not position 4)\n**Constraint 2:** B is immediately to the right of A (B = A + 1)\n**Constraint 3:** C is to the left of A (C < A)\n**Constr"
+      },
+      {
+        "condition": "false",
+        "id": "sequence",
+        "expected": "42",
+        "check_ok": true,
+        "thinking_chars": 0,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role"
+        ],
+        "wall_s": 2.507,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 129,
+        "thinking": "",
+        "content_head": "The next number is **42**.\n\n**Pattern:** Each term follows the formula **n(n+1)**:\n\n| n | 1 | 2 | 3 | 4 | 5 | **6** |\n|---|---|---|---|---|---|--------|\n| n(n+1) | 2 | 6 | 12 | 20 | 30 | **42** |\n\nEquivalently, the differences between consecutive terms increas"
+      },
+      {
+        "condition": "true",
+        "id": "snail",
+        "expected": "day 8",
+        "check_ok": true,
+        "thinking_chars": 451,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 5.121,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 329,
+        "thinking": "The snail climbs 3 m during the day, slips 2 m each night. Net gain 1 m per day-night cycle.\n\nDay 1: up to 3, night to 1.\nDay 2: up to 4, night to 2.\nDay 3: up to 5, night to 3.\nDay 4: up to 6, night to 4.\nDay 5: up to 7, night to 5.\nDay 6: up to 8, night to 6.\nDay 7: up to 9, night to 7.\nDay 8: up to 10 \u2014 reaches top on day 8.\n\nSo day 8.\n\nCheck: at start of day n, position is n-1. During day n it reaches n-1+3 = n+2. Need n+2 \u2265 10 \u2192 n \u2265 8. Day 8.",
+        "content_head": "**Day 8.**\n\nEach full day\u2011and\u2011night cycle gains a net 1 metre, so at the start of day *n* the snail is at (*n* \u2212 1) metres. During day *n* it climbs to (*n* \u2212 1) + 3 = *n* + 2 metres.\n\nSetting *n* + 2 \u2265 10 gives *n* = 8: on day 8 it starts at 7 m, climbs 3 m, "
+      },
+      {
+        "condition": "true",
+        "id": "seating",
+        "expected": "C A B D",
+        "check_ok": true,
+        "thinking_chars": 451,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 3.889,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 233,
+        "thinking": "We have four seats in a row, positions 1-4 left to right.\n\nConstraints:\n- A is not at either end: A in position 2 or 3.\n- B is immediately to the right of A: B = A+1.\n- C is to the left of A.\n- D is nearest the right end: D in position 4.\n\nIf D is at position 4, then A must be at 2 or 3. If A=3, B=4 conflicts with D. So A=2, B=3, D=4, C=1.\n\nOrder: C, A, B, D.\n\nCheck: A not at end \u2713, B immediately right of A \u2713, C left of A \u2713, D nearest right end \u2713.",
+        "content_head": "**C, A, B, D**\n\n- D takes the right end (position 4), so A can't be at position 3 (B would need position 4).\n- Thus A is at position 2, B immediately right at position 3, and C fills position 1."
+      },
+      {
+        "condition": "true",
+        "id": "sequence",
+        "expected": "42",
+        "check_ok": true,
+        "thinking_chars": 142,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 3.083,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 186,
+        "thinking": "The sequence: 2, 6, 12, 20, 30. Differences: 4, 6, 8, 10 \u2192 next difference 12 \u2192 42. Also n(n+1): 1\u00b72=2, 2\u00b73=6, 3\u00b74=12, 4\u00b75=20, 5\u00b76=30, 6\u00b77=42.",
+        "content_head": "**42**\n\nThe terms are n(n+1): 1\u00d72, 2\u00d73, 3\u00d74, 4\u00d75, 5\u00d76, so the next is 6\u00d77 = 42. (Equivalently, the differences 4, 6, 8, 10 increase by 2 each time, so the next difference is 12.)"
+      },
+      {
+        "condition": "low",
+        "id": "snail",
+        "expected": "day 8",
+        "check_ok": true,
+        "thinking_chars": 297,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 4.242,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 199,
+        "thinking": "Classic: net 1 m per day. After day 7 it's at 7m (end of day 7 it's at 7? let's compute). Start day 1: climbs to 3, night slips to 1. Day 2: to 4, night 2. Day n end of day: n+2, night: n. So during day n it reaches n+2. Reaches 10 when n+2 >= 10 \u2192 n=8. Day 8: starts at 7, climbs to 10. So day 8.",
+        "content_head": "**Day 8.**\n\nEach full day\u2011and\u2011night cycle gains a net 1 metre, so at the start of day *n* the snail is at (*n*\u22121) metres. On day 8 it begins at 7 m and climbs 3 m to reach 10 m \u2014 the top \u2014 before slipping back."
+      },
+      {
+        "condition": "low",
+        "id": "seating",
+        "expected": "C A B D",
+        "check_ok": true,
+        "thinking_chars": 619,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 5.549,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 295,
+        "thinking": "We need order left to right. A not at either end, so A is position 2 or 3. B immediately right of A. C left of A. D nearest right end (position 4).\n\nIf A is position 2: B at 3, C left of A \u2192 C at 1, D at 4. Order: C, A, B, D. Check D nearest right end: yes position 4.\n\nIf A is position 3: B at 4, but D must be nearest right end \u2014 conflict. So answer C, A, B, D.\n\nWait, but \"D is nearest the right end\" \u2014 position 4. So answer: C A B D.\n\nHmm, but then C left of A trivially. Fine.\n\nActually wait \u2014 could there be an alternative where D is at position 4 and A at 3? Then B at 4 conflict. So unique.\n\nAnswer: C, A, B, D.",
+        "content_head": "**C, A, B, D**\n\n- D must be at the far right (position 4).\n- A can't be at an end, so A is in position 2 or 3; if A were 3, B would take position 4, conflicting with D. So A is 2, B is 3.\n- C, being left of A, takes position 1."
+      },
+      {
+        "condition": "low",
+        "id": "sequence",
+        "expected": "42",
+        "check_ok": true,
+        "thinking_chars": 100,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 2.396,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 140,
+        "thinking": "The sequence: 2, 6, 12, 20, 30 \u2014 differences 4, 6, 8, 10, next difference 12 \u2192 42. These are n(n+1).",
+        "content_head": "**42**\n\nThe terms are n(n+1): 1\u00b72, 2\u00b73, 3\u00b74, 4\u00b75, 5\u00b76, so the next is 6\u00b77 = 42. (Equivalently, the differences 4, 6, 8, 10 increase by 2 each time, so the next difference is 12.)"
+      },
+      {
+        "condition": "high",
+        "id": "snail",
+        "expected": "day 8",
+        "check_ok": true,
+        "thinking_chars": 451,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 5.022,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 329,
+        "thinking": "The snail climbs 3 m during the day, slips 2 m each night. Net gain 1 m per day-night cycle.\n\nDay 1: up to 3, night to 1.\nDay 2: up to 4, night to 2.\nDay 3: up to 5, night to 3.\nDay 4: up to 6, night to 4.\nDay 5: up to 7, night to 5.\nDay 6: up to 8, night to 6.\nDay 7: up to 9, night to 7.\nDay 8: up to 10 \u2014 reaches top on day 8.\n\nSo day 8.\n\nCheck: at start of day n, position is n-1. During day n it reaches n-1+3 = n+2. Need n+2 \u2265 10 \u2192 n \u2265 8. Day 8.",
+        "content_head": "**Day 8.**\n\nEach full day\u2011and\u2011night cycle gains a net 1 metre, so at the start of day *n* the snail is at (*n* \u2212 1) metres. During day *n* it climbs to (*n* \u2212 1) + 3 = *n* + 2 metres.\n\nSetting *n* + 2 \u2265 10 gives *n* = 8: on day 8 it starts at 7 m, climbs 3 m, "
+      },
+      {
+        "condition": "high",
+        "id": "seating",
+        "expected": "C A B D",
+        "check_ok": true,
+        "thinking_chars": 451,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 3.883,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 233,
+        "thinking": "We have four seats in a row, positions 1-4 left to right.\n\nConstraints:\n- A is not at either end: A in position 2 or 3.\n- B is immediately to the right of A: B = A+1.\n- C is to the left of A.\n- D is nearest the right end: D in position 4.\n\nIf D is at position 4, then A must be at 2 or 3. If A=3, B=4 conflicts with D. So A=2, B=3, D=4, C=1.\n\nOrder: C, A, B, D.\n\nCheck: A not at end \u2713, B immediately right of A \u2713, C left of A \u2713, D nearest right end \u2713.",
+        "content_head": "**C, A, B, D**\n\n- D takes the right end (position 4), so A can't be at position 3 (B would need position 4).\n- Thus A is at position 2, B immediately right at position 3, and C fills position 1."
+      },
+      {
+        "condition": "high",
+        "id": "sequence",
+        "expected": "42",
+        "check_ok": true,
+        "thinking_chars": 142,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 3.076,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 186,
+        "thinking": "The sequence: 2, 6, 12, 20, 30. Differences: 4, 6, 8, 10 \u2192 next difference 12 \u2192 42. Also n(n+1): 1\u00b72=2, 2\u00b73=6, 3\u00b74=12, 4\u00b75=20, 5\u00b76=30, 6\u00b77=42.",
+        "content_head": "**42**\n\nThe terms are n(n+1): 1\u00d72, 2\u00d73, 3\u00d74, 4\u00d75, 5\u00d76, so the next is 6\u00d77 = 42. (Equivalently, the differences 4, 6, 8, 10 increase by 2 each time, so the next difference is 12.)"
+      },
+      {
+        "condition": "xhigh",
+        "id": "snail",
+        "expected": "day 8",
+        "check_ok": false,
+        "thinking_chars": 1157,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 8.186,
+        "error": null,
+        "done_reason": "length",
+        "eval_count": 512,
+        "thinking": "The snail climbs 3 m during the day, slips 2 m each night. Net gain 1 m per day-night cycle.\n\nStart at 0. Day 1: climbs to 3, night slips to 1. Day 2: 4, night 2. Day 3: 5, night 3. Day 4: 6, night 4. Day 5: 7, night 5. Day 6: 8, night 6. Day 7: 9, night 7. Day 8: climbs to 10 \u2014 reaches top on day 8.\n\nWait, check day 7: starts at 7 (after night 6), climbs to 10? Let's recompute. After day 1 climb: 3, after night 1: 1. After day 2: 4, night: 2. Day 3: 5, night 3. Day 4: 6, night 4. Day 5: 7, night 5. Day 6: 8, night 6. Day 7: 9, night 7. Day 8: 10. Yes, day 8.\n\nHmm, but careful: on day 7 it reaches 9, not 10. So day 8. Answer: day 8.\n\nBut wait \u2014 some versions: does it reach top at 10 m during day 7? At start of day 7 it's at 7, climbs 3 \u2192 10. Let me recount: after night 6 it's at 6? Let's carefully list.\n\nPosition at start of day n = n-1 (since net 1 per cycle). Start day 1: 0. Day 1 climb \u2192 3, night \u2192 1. Start day 2: 1, climb \u2192 4, night \u2192 2. Start day 3: 2 \u2192 5, night 3. Start day 4: 3 \u2192 6, night 4. Start day 5: 4 \u2192 7, night 5. Start day 6: 5 \u2192 8, night 6. Start day 7: 6 \u2192 9, night 7. Start day 8: 7 \u2192 10. Yes day 8.\n\nSo answer: the 8th day.",
+        "content_head": ""
+      },
+      {
+        "condition": "xhigh",
+        "id": "seating",
+        "expected": "C A B D",
+        "check_ok": true,
+        "thinking_chars": 500,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 5.98,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 362,
+        "thinking": "We have four seats in a row, positions 1-4 left to right.\n\nConstraints:\n- A is not at either end: A in position 2 or 3.\n- B is immediately to the right of A: B = A+1.\n- C is to the left of A.\n- D is nearest the right end: D in position 4.\n\nIf A = 2, B = 3, D = 4, then C = 1. Check C left of A: yes. Order: C, A, B, D.\n\nIf A = 3, B = 4, but D must be at 4 \u2014 conflict. So A=2.\n\nAnswer: C, A, B, D.\n\nWait, \"D is nearest the right end\" \u2014 could mean D is at position 4 (rightmost). Yes.\n\nAnswer: C A B D.",
+        "content_head": "## Setting up\n\nLabel the seats 1\u20134 from left to right.\n\n**Constraints:**\n- A is not at an end \u2192 A is in seat 2 or 3\n- B is immediately right of A \u2192 B = A + 1\n- C is left of A\n- D is nearest the right end \u2192 D is in seat 4\n\n## Solving\n\nIf A were in seat 3, then "
+      },
+      {
+        "condition": "xhigh",
+        "id": "sequence",
+        "expected": "42",
+        "check_ok": true,
+        "thinking_chars": 142,
+        "content_has_think_tag": false,
+        "message_keys": [
+          "content",
+          "role",
+          "thinking"
+        ],
+        "wall_s": 3.045,
+        "error": null,
+        "done_reason": "stop",
+        "eval_count": 193,
+        "thinking": "The sequence: 2, 6, 12, 20, 30. Differences: 4, 6, 8, 10 \u2192 next difference 12 \u2192 42. Also n(n+1): 1\u00b72=2, 2\u00b73=6, 3\u00b74=12, 4\u00b75=20, 5\u00b76=30, 6\u00b77=42.",
+        "content_head": "**42**\n\nThe terms are n(n+1): 1\u00d72, 2\u00d73, 3\u00d74, 4\u00d75, 5\u00d76, so the next is 6\u00d77 = 42. Equivalently, the differences grow by 2 each time (4, 6, 8, 10, **12**), giving 30 + 12 = 42."
+      }
+    ],
+    "summary": {
+      "omitted": {
+        "errors": 0,
+        "truncated": 0,
+        "correct_checks": 3,
+        "median_wall_s": 4.154,
+        "median_eval_tokens": 233,
+        "thinking_present": 3
+      },
+      "false": {
+        "errors": 0,
+        "truncated": 0,
+        "correct_checks": 3,
+        "median_wall_s": 2.507,
+        "median_eval_tokens": 129,
+        "thinking_present": 0
+      },
+      "true": {
+        "errors": 0,
+        "truncated": 0,
+        "correct_checks": 3,
+        "median_wall_s": 3.889,
+        "median_eval_tokens": 233,
+        "thinking_present": 3
+      },
+      "low": {
+        "errors": 0,
+        "truncated": 0,
+        "correct_checks": 3,
+        "median_wall_s": 4.242,
+        "median_eval_tokens": 199,
+        "thinking_present": 3
+      },
+      "high": {
+        "errors": 0,
+        "truncated": 0,
+        "correct_checks": 3,
+        "median_wall_s": 3.883,
+        "median_eval_tokens": 233,
+        "thinking_present": 3
+      },
+      "xhigh": {
+        "errors": 0,
+        "truncated": 1,
+        "correct_checks": 2,
+        "median_wall_s": 5.98,
+        "median_eval_tokens": 362,
+        "thinking_present": 3
+      }
+    },
+    "thinking_tools": [
+      {
+        "condition": "false",
+        "called": [
+          "list_files"
+        ],
+        "valid_call": true,
+        "thinking_chars": 0,
+        "wall_s": 1.38,
+        "error": null,
+        "done_reason": "stop"
+      },
+      {
+        "condition": "true",
+        "called": [
+          "list_files"
+        ],
+        "valid_call": true,
+        "thinking_chars": 58,
+        "wall_s": 11.108,
+        "error": null,
+        "done_reason": "stop"
+      }
+    ]
+  },
+  "long_context": {
+    "needle": {
+      "prompt_chars": 55157,
+      "answer_contains_needle": true,
+      "content": "Q4-NEEDLE-7319",
+      "wall_s": 39.396,
+      "error": null,
+      "done_reason": "stop",
+      "prompt_eval_count": 17214,
+      "prompt_eval_duration_ms": 32446.6,
+      "eval_count": 12,
+      "load_duration_ms": 6649.2
+    },
+    "cache_pair": [
+      {
+        "index": 0,
+        "requested_word": "alpha",
+        "content": "alpha",
+        "wall_s": 15.311,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5008,
+        "prompt_eval_duration_ms": 8694.3,
+        "eval_count": 2,
+        "load_duration_ms": 6541.9
+      },
+      {
+        "index": 1,
+        "requested_word": "beta",
+        "content": "beta",
+        "wall_s": 1.03,
+        "error": null,
+        "done_reason": "stop",
+        "prompt_eval_count": 5008,
+        "prompt_eval_duration_ms": 965.7,
+        "eval_count": 2,
+        "load_duration_ms": 1.4
+      }
+    ],
+    "cache_prefill_ratio_second_over_first": 0.111,
+    "cache_wall_ratio_second_over_first": 0.067
+  },
+  "sampling": {
+    "extraction_rows": [
+      {
+        "temperature": 0.0,
+        "id": "sister",
+        "repeat": 0,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [], \"numbers\": [], \"people\": [\"Ana\"], \"places\": [\"Lisbon\"], \"preferences\": {\"favourite colour\": \"teal\"}}",
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 1.192,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "sister",
+        "repeat": 1,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [], \"numbers\": [], \"people\": [\"Ana\"], \"places\": [\"Lisbon\"], \"preferences\": {\"favourite colour\": \"teal\"}}",
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 0.935,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "sister",
+        "repeat": 2,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [], \"numbers\": [], \"people\": [\"Ana\"], \"places\": [\"Lisbon\"], \"preferences\": {\"favourite colour\": \"teal\"}}",
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 0.938,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "cats",
+        "repeat": 0,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"2026-10-14\"], \"numbers\": [2], \"people\": [], \"places\": [], \"preferences\": {}}",
+        "fact_hits": 1,
+        "fact_total": 3,
+        "wall_s": 1.226,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "cats",
+        "repeat": 1,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"2026-10-14\"], \"numbers\": [2], \"people\": [], \"places\": [], \"preferences\": {}}",
+        "fact_hits": 1,
+        "fact_total": 3,
+        "wall_s": 0.936,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "cats",
+        "repeat": 2,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"2026-10-14\"], \"numbers\": [2], \"people\": [], \"places\": [], \"preferences\": {}}",
+        "fact_hits": 1,
+        "fact_total": 3,
+        "wall_s": 0.941,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "bike",
+        "repeat": 0,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"Saturdays\"], \"numbers\": [12], \"people\": [], \"places\": [], \"preferences\": {\"bike\": \"blue Trek\"}}",
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.486,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "bike",
+        "repeat": 1,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"Saturdays\"], \"numbers\": [12], \"people\": [], \"places\": [], \"preferences\": {\"bike\": \"blue Trek\"}}",
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.189,
+        "error": null
+      },
+      {
+        "temperature": 0.0,
+        "id": "bike",
+        "repeat": 2,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"Saturdays\"], \"numbers\": [12], \"people\": [], \"places\": [], \"preferences\": {\"bike\": \"blue Trek\"}}",
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.19,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "sister",
+        "repeat": 0,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [], \"numbers\": [], \"people\": [\"Ana\"], \"places\": [\"Lisbon\"], \"preferences\": {\"colour\": \"teal\"}}",
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 0.725,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "sister",
+        "repeat": 1,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [], \"numbers\": [], \"people\": [\"Ana\"], \"places\": [\"Lisbon\"], \"preferences\": {\"favouriteColour\": \"teal\"}}",
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 1.048,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "sister",
+        "repeat": 2,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [], \"numbers\": [], \"people\": [\"Ana\"], \"places\": [\"Lisbon\"], \"preferences\": {\"colour\": \"teal\"}}",
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 0.843,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "cats",
+        "repeat": 0,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"2026-10-14\"], \"numbers\": [2], \"people\": [], \"places\": [], \"preferences\": {}}",
+        "fact_hits": 1,
+        "fact_total": 3,
+        "wall_s": 0.955,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "cats",
+        "repeat": 1,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"2026-10-14\"], \"numbers\": [2], \"people\": [], \"places\": [], \"preferences\": {}}",
+        "fact_hits": 1,
+        "fact_total": 3,
+        "wall_s": 0.943,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "cats",
+        "repeat": 2,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"2026-10-14\"], \"numbers\": [2], \"people\": [], \"places\": [], \"preferences\": {}}",
+        "fact_hits": 1,
+        "fact_total": 3,
+        "wall_s": 0.659,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "bike",
+        "repeat": 0,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"Saturdays\"], \"numbers\": [12], \"people\": [], \"places\": [], \"preferences\": {\"bike_brand\": \"Trek\", \"bike_color\": \"blue\"}}",
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.355,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "bike",
+        "repeat": 1,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"Saturdays\"], \"numbers\": [12], \"people\": [], \"places\": [], \"preferences\": {\"bike\": \"blue Trek\", \"cycling_day\": \"Saturdays\", \"cycling_distance\": \"12 km\"}}",
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.569,
+        "error": null
+      },
+      {
+        "temperature": 0.7,
+        "id": "bike",
+        "repeat": 2,
+        "parse_ok": true,
+        "schema_ok": true,
+        "normalized": "{\"dates\": [\"Saturdays\"], \"numbers\": [12], \"people\": [\"user\"], \"places\": [], \"preferences\": {\"activity\": \"cycling\", \"bike\": \"blue Trek\"}}",
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.269,
+        "error": null
+      }
+    ],
+    "extraction_summary": {
+      "0.0": {
+        "parse_ok": 9,
+        "schema_ok": 9,
+        "fact_hits": 18,
+        "fact_total": 24,
+        "unique_outputs_per_prompt": {
+          "sister": 1,
+          "cats": 1,
+          "bike": 1
+        },
+        "median_wall_s": 1.189
+      },
+      "0.7": {
+        "parse_ok": 9,
+        "schema_ok": 9,
+        "fact_hits": 18,
+        "fact_total": 24,
+        "unique_outputs_per_prompt": {
+          "sister": 2,
+          "cats": 1,
+          "bike": 3
+        },
+        "median_wall_s": 0.955
+      }
+    },
+    "chat_rows": [
+      {
+        "condition": "temp_0.3",
+        "repeat": 0,
+        "id": "ready",
+        "passed": true,
+        "content": "ready",
+        "wall_s": 0.266,
+        "error": null,
+        "eval_count": 2
+      },
+      {
+        "condition": "temp_0.3",
+        "repeat": 0,
+        "id": "math",
+        "passed": true,
+        "content": "84",
+        "wall_s": 0.281,
+        "error": null,
+        "eval_count": 3
+      },
+      {
+        "condition": "temp_0.3",
+        "repeat": 0,
+        "id": "fruits",
+        "passed": true,
+        "content": "Apple, banana",
+        "wall_s": 0.341,
+        "error": null,
+        "eval_count": 4
+      },
+      {
+        "condition": "temp_0.3",
+        "repeat": 1,
+        "id": "ready",
+        "passed": true,
+        "content": "ready",
+        "wall_s": 0.268,
+        "error": null,
+        "eval_count": 2
+      },
+      {
+        "condition": "temp_0.3",
+        "repeat": 1,
+        "id": "math",
+        "passed": true,
+        "content": "84",
+        "wall_s": 0.113,
+        "error": null,
+        "eval_count": 3
+      },
+      {
+        "condition": "temp_0.3",
+        "repeat": 1,
+        "id": "fruits",
+        "passed": true,
+        "content": "Apple, banana",
+        "wall_s": 0.161,
+        "error": null,
+        "eval_count": 4
+      },
+      {
+        "condition": "temp_0.7",
+        "repeat": 0,
+        "id": "ready",
+        "passed": true,
+        "content": "ready",
+        "wall_s": 0.11,
+        "error": null,
+        "eval_count": 2
+      },
+      {
+        "condition": "temp_0.7",
+        "repeat": 0,
+        "id": "math",
+        "passed": true,
+        "content": "84",
+        "wall_s": 0.097,
+        "error": null,
+        "eval_count": 3
+      },
+      {
+        "condition": "temp_0.7",
+        "repeat": 0,
+        "id": "fruits",
+        "passed": true,
+        "content": "Apple, mango",
+        "wall_s": 0.095,
+        "error": null,
+        "eval_count": 4
+      },
+      {
+        "condition": "temp_0.7",
+        "repeat": 1,
+        "id": "ready",
+        "passed": true,
+        "content": "ready",
+        "wall_s": 0.094,
+        "error": null,
+        "eval_count": 2
+      },
+      {
+        "condition": "temp_0.7",
+        "repeat": 1,
+        "id": "math",
+        "passed": true,
+        "content": "84",
+        "wall_s": 0.096,
+        "error": null,
+        "eval_count": 3
+      },
+      {
+        "condition": "temp_0.7",
+        "repeat": 1,
+        "id": "fruits",
+        "passed": true,
+        "content": "Apple, mango",
+        "wall_s": 0.098,
+        "error": null,
+        "eval_count": 4
+      },
+      {
+        "condition": "temp_0.7_top_p_0.8",
+        "repeat": 0,
+        "id": "ready",
+        "passed": true,
+        "content": "ready",
+        "wall_s": 0.093,
+        "error": null,
+        "eval_count": 2
+      },
+      {
+        "condition": "temp_0.7_top_p_0.8",
+        "repeat": 0,
+        "id": "math",
+        "passed": true,
+        "content": "84",
+        "wall_s": 0.093,
+        "error": null,
+        "eval_count": 3
+      },
+      {
+        "condition": "temp_0.7_top_p_0.8",
+        "repeat": 0,
+        "id": "fruits",
+        "passed": true,
+        "content": "Apple, mango",
+        "wall_s": 0.096,
+        "error": null,
+        "eval_count": 4
+      },
+      {
+        "condition": "temp_0.7_top_p_0.8",
+        "repeat": 1,
+        "id": "ready",
+        "passed": true,
+        "content": "ready",
+        "wall_s": 0.099,
+        "error": null,
+        "eval_count": 2
+      },
+      {
+        "condition": "temp_0.7_top_p_0.8",
+        "repeat": 1,
+        "id": "math",
+        "passed": true,
+        "content": "84",
+        "wall_s": 0.099,
+        "error": null,
+        "eval_count": 3
+      },
+      {
+        "condition": "temp_0.7_top_p_0.8",
+        "repeat": 1,
+        "id": "fruits",
+        "passed": true,
+        "content": "Apple, mango",
+        "wall_s": 0.096,
+        "error": null,
+        "eval_count": 4
+      }
+    ],
+    "chat_summary": {
+      "temp_0.3": {
+        "passed": 6,
+        "total": 6,
+        "median_wall_s": 0.267,
+        "errors": 0
+      },
+      "temp_0.7": {
+        "passed": 6,
+        "total": 6,
+        "median_wall_s": 0.097,
+        "errors": 0
+      },
+      "temp_0.7_top_p_0.8": {
+        "passed": 6,
+        "total": 6,
+        "median_wall_s": 0.096,
+        "errors": 0
+      }
+    }
+  },
+  "vision": {
+    "image_png_bytes": 279,
+    "answer": "There are two red squares on a white background.",
+    "mentions_two": true,
+    "mentions_red": true,
+    "mentions_white_background": true,
+    "wall_s": 0.965,
+    "error": null,
+    "done_reason": "stop",
+    "eval_count": 11
+  },
+  "role_allocation": {
+    "utility_extract": [
+      {
+        "id": "sister",
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 4.276,
+        "error": null,
+        "content": "{\n  \"people\": [\n    \"Ana\"\n  ],\n  \"places\": [\n    \"Lisbon\"\n  ],\n  \"preferences\": {\n    \"colour\": \"teal\"\n  },\n  \"dates\": [],\n  \"numbers\": []\n}"
+      },
+      {
+        "id": "cats",
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 3,
+        "fact_total": 3,
+        "wall_s": 1.287,
+        "error": null,
+        "content": "{\n  \"people\": [\n    \"Miso\",\n    \"Nori\"\n  ],\n  \"places\": [],\n  \"preferences\": {},\n  \"dates\": [\n    \"2026-10-14\"\n  ],\n  \"numbers\": [\n    2\n  ]\n}"
+      },
+      {
+        "id": "bike",
+        "parse_ok": true,
+        "schema_ok": true,
+        "fact_hits": 2,
+        "fact_total": 2,
+        "wall_s": 1.283,
+        "error": null,
+        "content": "{\n  \"people\": [],\n  \"places\": [],\n  \"preferences\": {\n    \"bike_color\": \"blue\",\n    \"bike_brand\": \"Trek\"\n  },\n  \"dates\": [\n    \"Saturdays\"\n  ],\n  \"numbers\": [\n    12\n  ]\n}"
+      }
+    ],
+    "utility_summary": [
+      {
+        "model": "qwen3.5:4b",
+        "mentions_ana": true,
+        "mentions_lisbon": true,
+        "mentions_trek": true,
+        "content": "The user has a blue Trek bicycle that they ride for 12 kilometers on Saturdays, while their sister Ana lives in Lisbon.",
+        "wall_s": 0.523,
+        "error": null
+      },
+      {
+        "model": "qwen4:35b-a3b-q4_K_M",
+        "mentions_ana": true,
+        "mentions_lisbon": true,
+        "mentions_trek": true,
+        "content": "The user's sister Ana lives in Lisbon, and the user owns a blue Trek bike used for a 12 km Saturday ride.",
+        "wall_s": 0.737,
+        "error": null
+      }
+    ],
+    "ps_after": [
+      {
+        "name": "qwen4:35b-a3b-q4_K_M",
+        "size_gb": 22.22,
+        "size_vram_gb": 22.22,
+        "context_length": 8192
+      },
+      {
+        "name": "qwen3.5:4b",
+        "size_gb": 3.14,
+        "size_vram_gb": 3.14,
+        "context_length": 4096
+      }
+    ]
+  }
+}
