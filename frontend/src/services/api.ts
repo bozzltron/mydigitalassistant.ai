@@ -16,6 +16,8 @@ import type {
   Association,
   FileEntry,
   FileUploadResult,
+  BrowseResult,
+  RawFileResponse,
   User,
   SessionSummary,
   SessionMessage,
@@ -444,12 +446,91 @@ export async function listFiles(): Promise<FileEntry[]> {
   return api<FileEntry[]>(`/files/list?user_id=${actingUser()}`)
 }
 
-export async function postFileUpload(file: File): Promise<FileUploadResult> {
-  debug('Uploading file:', file.name)
+/** Browse one folder from the sandbox disk (filesystem is the source of truth). */
+export async function browseFiles(
+  path = '',
+  options: { includeHidden?: boolean; includeCounts?: boolean } = {},
+): Promise<BrowseResult> {
+  debug('Browsing folder:', path || '/')
+  const params = new URLSearchParams({ user_id: String(actingUser()), path })
+  if (options.includeHidden) params.set('include_hidden', 'true')
+  if (options.includeCounts) params.set('include_counts', 'true')
+  return api<BrowseResult>(`/files/browse?${params.toString()}`)
+}
+
+export async function createFolder(
+  path: string,
+  parents = false,
+): Promise<{ status: string; path: string }> {
+  debug('Creating folder:', path)
+  return api<{ status: string; path: string }>(
+    `/files/folders?user_id=${actingUser()}`,
+    { method: 'POST', body: JSON.stringify({ path, parents }) },
+  )
+}
+
+export async function movePath(
+  fromPath: string,
+  toPath: string,
+): Promise<{
+  status: string
+  from_path: string
+  to_path: string
+  moved_files: number
+  moved_frames: number
+}> {
+  debug('Moving path:', fromPath, '->', toPath)
+  return api(`/files/move?user_id=${actingUser()}`, {
+    method: 'POST',
+    body: JSON.stringify({ from_path: fromPath, to_path: toPath }),
+  })
+}
+
+export async function deletePath(
+  path: string,
+  recursive = false,
+): Promise<{
+  status: string
+  path: string
+  files_removed: number
+  dirs_removed: number
+  pruned_frames: number
+}> {
+  debug('Deleting path:', path, 'recursive:', recursive)
+  const params = new URLSearchParams({
+    user_id: String(actingUser()),
+    path,
+    recursive: recursive ? 'true' : 'false',
+  })
+  return api(`/files/path?${params.toString()}`, { method: 'DELETE' })
+}
+
+/** URL for a path-based raw download (tracked or untracked). */
+export function rawFileDownloadUrl(path: string, inline = false): string {
+  const params = new URLSearchParams({
+    user_id: String(actingUser()),
+    path,
+  })
+  if (inline) params.set('inline', 'true')
+  return `${BASE_URL}/files/raw/download?${params.toString()}`
+}
+
+export async function readRawFile(path: string): Promise<RawFileResponse> {
+  debug('Reading raw file:', path)
+  const params = new URLSearchParams({
+    user_id: String(actingUser()),
+    path,
+  })
+  return api<RawFileResponse>(`/files/raw?${params.toString()}`)
+}
+
+export async function postFileUpload(file: File, folder = ''): Promise<FileUploadResult> {
+  debug('Uploading file:', file.name, 'into', folder || '/')
   const formData = new FormData()
   formData.append('file', file)
-  
-  const response = await fetch(`${BASE_URL}/files/upload?user_id=${actingUser()}`, {
+  const params = new URLSearchParams({ user_id: String(actingUser()) })
+  if (folder) params.set('path', folder)
+  const response = await fetch(`${BASE_URL}/files/upload?${params.toString()}`, {
     method: 'POST',
     body: formData,
     credentials: 'include',

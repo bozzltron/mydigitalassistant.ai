@@ -7,6 +7,10 @@ vi.mock('../../services/api', () => ({
   api: vi.fn(),
   renameFile: vi.fn(),
   saveFileContent: vi.fn(),
+  movePath: vi.fn(),
+  readRawFile: vi.fn(),
+  rawFileDownloadUrl: (path: string, inline = false) =>
+    `/files/raw/download?path=${encodeURIComponent(path)}${inline ? '&inline=true' : ''}`,
 }))
 
 const content = (over: Record<string, unknown>) => ({
@@ -239,5 +243,75 @@ describe('FileViewer print', () => {
       '_blank',
       'noopener',
     )
+  })
+})
+
+
+describe('FileViewer path-aware file browser', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('shows the relative path while the rename modal edits only the basename', async () => {
+    vi.mocked(api.api).mockResolvedValue(
+      content({
+        content: '# Champion',
+        path: 'characters/the_champion.md',
+        file_name: 'the_champion.md',
+        file_ext: 'md',
+      }) as never,
+    )
+    vi.mocked(api.renameFile).mockResolvedValue({
+      status: 'ok',
+      path: 'characters/the_hero.md',
+      old_path: 'characters/the_champion.md',
+    })
+    render(() => <FileViewer fileId="5" />)
+
+    await screen.findByText('the_champion.md')
+    expect(document.querySelector('.file-path')?.textContent).toBe(
+      '/characters/the_champion.md',
+    )
+    fireEvent.click(screen.getByText('Rename'))
+    const input = document.getElementById('rename-input') as HTMLInputElement
+    expect(input.value).toBe('the_champion')
+    fireEvent.input(input, { target: { value: 'the_hero' } })
+    fireEvent.click(screen.getByText('Save'))
+    await vi.waitFor(() =>
+      expect(api.renameFile).toHaveBeenCalledWith('5', 'the_hero.md'),
+    )
+  })
+
+  it('opens an untracked file by relative path and renames it with movePath', async () => {
+    const raw = {
+      path: 'characters/raw.txt', name: 'raw.txt', file_ext: 'txt', file_size: 4,
+      content: 'raw!', file_name: 'raw.txt', frame_id: null,
+    }
+    vi.mocked(api.readRawFile).mockResolvedValue(raw as never)
+    vi.mocked(api.movePath).mockResolvedValue({
+      status: 'ok', from_path: raw.path, to_path: 'characters/renamed.txt',
+      moved_files: 1, moved_frames: 0,
+    })
+    const onPathChange = vi.fn()
+    render(() => <FileViewer filePath={raw.path} onPathChange={onPathChange} />)
+
+    await screen.findByText('raw!')
+    expect(document.querySelector('.file-path')?.textContent).toBe('/characters/raw.txt')
+    expect(screen.queryByText('Edit')).toBeNull()
+    expect(screen.getByText('Download').closest('a')?.getAttribute('href')).toBe(
+      '/files/raw/download?path=characters%2Fraw.txt',
+    )
+
+    fireEvent.click(screen.getByText('Rename'))
+    const input = document.getElementById('rename-input') as HTMLInputElement
+    expect(input.value).toBe('raw')
+    fireEvent.input(input, { target: { value: 'renamed' } })
+    fireEvent.click(screen.getByText('Save'))
+
+    await vi.waitFor(() =>
+      expect(api.movePath).toHaveBeenCalledWith(
+        'characters/raw.txt',
+        'characters/renamed.txt',
+      ),
+    )
+    expect(onPathChange).toHaveBeenCalledWith('characters/renamed.txt')
   })
 })

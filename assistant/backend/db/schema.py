@@ -565,6 +565,110 @@ async def _migrate_drop_alerts_table(db) -> None:
         logger.info("Migration: alerts table dropped (alerts are frames of type 'alert')")
 
 
+async def _migrate_path_qualified_file_frames(db) -> None:
+    """Backfill path-qualified file-frame names and basename display names.
+
+    Before the hierarchical-file change a frame was named ``file_<basename>``
+    even for ``notes/x.txt``, and ``file_name`` could carry the whole relative
+    path. New writes use ``file_<encoded-relative-path>`` and a basename
+    display; existing frames are rewritten here so lookups by ``file_safe_name``
+    and unique frame names agree. Frame ids do not change, so links stay valid.
+    """
+    from assistant.backend.pipeline.file_names import (
+        file_frame_name,
+        file_row_frame_prefix,
+    )
+
+    marker = await db.execute_fetchall(
+        "SELECT value FROM metadata WHERE key = 'file_frames_path_qualified_v1'"
+    )
+    if marker and marker[0][0] == "1":
+        return
+    rows = await db.execute_fetchall(
+        "SELECT f.id, f.name, s.value FROM frames f "
+        "JOIN slots s ON s.frame_id = f.id AND s.key = 'file_safe_name' "
+        "WHERE f.deleted_at IS NULL"
+    )
+    changed = False
+    for frame_id, current_name, safe_value in rows:
+        if not safe_value:
+            continue
+        safe_name = str(safe_value).replace("\\", "/")
+        slots = {
+            row[0]: row[1]
+            for row in await db.execute_fetchall(
+                "SELECT key, value FROM slots WHERE frame_id = ? "
+                "AND key IN ('file_name', 'file_safe_name')",
+                (frame_id,),
+            )
+        }
+        display = slots.get("file_name")
+        if display is not None and ("/" in display or "\\" in display):
+            normalized = display.replace("\\", "/").rsplit("/", 1)[-1]
+            if normalized != display:
+                await db.execute(
+                    "UPDATE slots SET value = ? WHERE frame_id = ? AND key = 'file_name'",
+                    (normalized, frame_id),
+                )
+                changed = True
+        desired = file_frame_name(safe_name)
+        if current_name != desired:
+            clash = await db.execute_fetchall(
+                "SELECT id FROM frames WHERE name = ? AND id != ?",
+                (desired, frame_id),
+            )
+            if clash:
+                logger.warning(
+                    "File-frame migration skipped %s -> %s: name already used by frame %s",
+                    current_name, desired, clash[0][0],
+                )
+            else:
+                await db.execute(
+                    "UPDATE frames SET name = ? WHERE id = ?", (desired, frame_id)
+                )
+                current_name = desired
+                changed = True
+        row_prefix = file_row_frame_prefix(safe_name)
+        children = await db.execute_fetchall(
+            "SELECT f.id, f.name FROM associations a "
+            "JOIN frames f ON f.id = a.to_frame_id "
+            "WHERE a.from_frame_id = ? AND a.relation_type = 'part_of'",
+            (frame_id,),
+        )
+        for child_id, child_name in children:
+            if ".csv_row_" not in child_name:
+                continue
+            suffix = child_name.rsplit(".csv_row_", 1)[-1]
+            if not suffix.isdigit():
+                continue
+            desired_child = f"{row_prefix}{suffix}"
+            if child_name == desired_child:
+                continue
+            clash = await db.execute_fetchall(
+                "SELECT id FROM frames WHERE name = ? AND id != ?",
+                (desired_child, child_id),
+            )
+            if clash:
+                logger.warning(
+                    "File-row frame migration skipped %s -> %s: name already used by frame %s",
+                    child_name, desired_child, clash[0][0],
+                )
+                continue
+            await db.execute(
+                "UPDATE frames SET name = ? WHERE id = ?", (desired_child, child_id)
+            )
+            changed = True
+    # Mark the one-time backfill complete even when there was nothing to move;
+    # future boots skip the scan. Delete the key to force a re-run in tests.
+    await db.execute(
+        "INSERT OR REPLACE INTO metadata (key, value) "
+        "VALUES ('file_frames_path_qualified_v1', '1')"
+    )
+    await db.commit()
+    if changed:
+        logger.debug("Migration: path-qualified file frames normalised")
+
+
 async def init_db(db_path: str, db_key: str | None = None) -> None:
     """Open connection, apply schema, enable foreign keys + WAL, load sqlite-vec.
 
@@ -592,3 +696,4 @@ async def init_db(db_path: str, db_key: str | None = None) -> None:
         await _migrate_add_search_info(db)
         await _migrate_add_conflict_provenance(db)
         await _migrate_drop_alerts_table(db)
+        await _migrate_path_qualified_file_frames(db)

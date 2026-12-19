@@ -11,7 +11,7 @@ interface UploadedFile {
   error?: string;
 }
 
-export const UploadZone = () => {
+export const UploadZone = (props: { path?: string } = {}) => {
   const [files, setFiles] = createSignal<UploadedFile[]>([]);
   const [isDragging, setIsDragging] = createSignal(false);
   const [toast, setToast] = createSignal<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -72,12 +72,15 @@ export const UploadZone = () => {
       setFiles(prev => [...prev, newFile]);
 
       try {
-        await postFileUpload(file);
+        await postFileUpload(file, props.path || '');
         setFiles(prev =>
           prev.map(f =>
             f.id === fileId ? { ...f, status: 'completed' } : f
           )
         );
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('files-changed'));
+        }
         showToast(`Uploaded: ${file.name}`, 'success');
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : 'Upload failed';
@@ -97,9 +100,11 @@ export const UploadZone = () => {
     else return (bytes / 1048576).toFixed(1) + ' MB';
   };
 
+  const targetLabel = () => (props.path ? `/${props.path}` : 'the files root');
   return (
     <div class="upload-zone">
       <h3>Upload Files</h3>
+      <p class="upload-target">Uploads go to {targetLabel()}</p>
 
       <div
         class={`drop-area ${isDragging() ? 'dragging' : ''}`}

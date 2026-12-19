@@ -747,3 +747,70 @@
     animation: none;
   }
 }
+
+/* Breadcrumb + folder toolbar above the browser/upload panes. */
+.files-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.files-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.crumb-button {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.2rem 0.35rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.crumb-button:hover {
+  color: var(--text);
+  background: var(--bg);
+}
+
+.crumb-button[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.crumb-sep {
+  color: var(--text-dim);
+  opacity: 0.55;
+  font-size: 0.8rem;
+}
+
+.upload-target {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  margin: -0.6rem 0 0.85rem;
+}
+
+.folder-icon {
+  color: var(--accent);
+}
+
+.file-path {
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  margin: -0.35rem 0 0.5rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

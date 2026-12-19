@@ -176,6 +176,7 @@ export interface Conflict {
 /** Response from `POST /files/upload` (see `upload_file_to_memory`). */
 export interface FileUploadResult {
   status: string
+  path?: string
   file_name: string
   file_size: number
   file_ext: string
@@ -192,12 +193,52 @@ export interface FileUploadResult {
 export interface FileEntry {
   id: string
   name: string
+  path?: string | null
   file_name?: string | null
   file_ext?: string | null
   file_size?: number | null
   type: string
   created_at: string
   updated_at: string
+}
+
+/** One folder row from `GET /files/browse`. */
+export interface BrowserFolder {
+  name: string
+  path: string
+  modified?: number | null
+  file_count?: number | null
+}
+
+/** One file row from `GET /files/browse`; `frame_id` is null for untracked files. */
+export interface BrowserFile {
+  name: string
+  path: string
+  file_ext?: string | null
+  file_size?: number | null
+  modified?: number | null
+  frame_id?: number | null
+  file_name?: string | null
+  source_type?: string | null
+}
+
+export interface BrowseResult {
+  path: string
+  parent: string | null
+  folders: BrowserFolder[]
+  files: BrowserFile[]
+}
+
+/** A file read by relative path (`GET /files/raw`), tracked or not. */
+export interface RawFileResponse {
+  path: string
+  name: string
+  file_ext: string
+  file_size: number
+  content: string
+  content_format?: string
+  frame_id?: number | null
+  file_name?: string | null
 }
 
 export interface User {

@@ -181,7 +181,9 @@ async def download_to_sandbox(
 
     written = write_sandbox_bytes(relative, data, overwrite=False)
     sandbox_relative = str(written.relative_to(get_sandbox_root()))
-    frame_name = f"file_{written.name}"
+    from assistant.backend.pipeline.file_names import file_frame_name
+
+    frame_name = file_frame_name(sandbox_relative)
 
     try:
         from assistant.backend.pipeline.files import apply_file_to_memory

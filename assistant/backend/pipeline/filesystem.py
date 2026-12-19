@@ -7,6 +7,7 @@ All file operations go through this module to ensure:
 - Atomic writes (temp file + rename)
 """
 
+import shutil
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -50,6 +51,68 @@ class SymlinkEscapeError(SandboxError):
     pass
 
 
+class DirectoryNotEmptyError(SandboxError):
+    """Raised when deleting a non-empty folder without recursive=True."""
+    pass
+
+
+# On the legacy first-account root other accounts' sandboxes live in
+# `/app/data/users/<id>`. The folder browser must treat that top-level subtree as
+# reserved system space, not as a user project.
+_RESERVED_LEGACY_ROOT_ENTRIES = ("users",)
+
+
+def _is_legacy_root() -> bool:
+    """True for account 1's root (the one that contains other accounts)."""
+    return get_sandbox_root().resolve() == SANDBOX_ROOT
+
+
+def _is_reserved_path(path: Path) -> bool:
+    """True when ``path`` falls inside the legacy root's reserved users/ tree."""
+    if not _is_legacy_root():
+        return False
+    try:
+        rel = path.relative_to(get_sandbox_root())
+    except ValueError:
+        return True
+    return bool(rel.parts) and rel.parts[0].lower() in _RESERVED_LEGACY_ROOT_ENTRIES
+
+
+def normalize_sandbox_relative(
+    relative_path: str | None, *, allow_root: bool = True
+) -> str:
+    """Canonical POSIX relative path for the public path routes.
+
+    ``""`` is the sandbox root. Backslashes, absolute paths, NUL bytes and any
+    ``..`` path component is refused rather than silently normalized; callers that
+    want the tool behaviour of resolving ``a/../b`` still use
+    ``resolve_sandbox_path`` directly.
+    """
+    raw = "" if relative_path is None else str(relative_path)
+    if "\x00" in raw:
+        raise PathTraversalError("Path contains a NUL byte")
+    if "\\" in raw:
+        raise PathTraversalError("Backslashes are not allowed in sandbox paths")
+    if raw.strip() in ("", ".", "/"):
+        if allow_root:
+            return ""
+        raise PathTraversalError("A path is required")
+    if raw.startswith("/"):
+        raise PathTraversalError("Path must be relative to the sandbox root")
+    parts: list[str] = []
+    for part in raw.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise PathTraversalError(f"Path '{relative_path}' escapes sandbox")
+        parts.append(part)
+    if not parts:
+        if allow_root:
+            return ""
+        raise PathTraversalError("A path is required")
+    return "/".join(parts)
+
+
 def resolve_sandbox_path(relative_path: str) -> Path:
     """Resolve a relative path within the sandbox, preventing traversal.
 
@@ -76,6 +139,10 @@ def resolve_sandbox_path(relative_path: str) -> Path:
         requested.relative_to(root)
     except ValueError as e:
         raise PathTraversalError(f"Path '{relative_path}' escapes sandbox") from e
+    if _is_reserved_path(requested):
+        raise PathTraversalError(
+            f"Path '{relative_path}' is reserved for another account's sandbox"
+        )
 
     return requested
 
@@ -130,6 +197,8 @@ def list_sandbox_files(pattern: str = "**/*") -> list[dict]:
     files = []
 
     for m in matches[:MAX_GLOB_RESULTS]:
+        if _is_reserved_path(m):
+            continue
         if m.is_file():
             try:
                 rel = m.relative_to(root)
@@ -287,6 +356,143 @@ def rename_sandbox_file(relative_path: str, new_name: str) -> tuple[Path, Path]:
     old_path.rename(new_path)
     return old_path, new_path
 
+
+
+def list_directory(
+    relative_path: str = "",
+    *,
+    include_hidden: bool = False,
+    include_counts: bool = False,
+) -> dict:
+    """List one folder inside the active account's sandbox.
+
+    Returns ``{path, parent, folders, files}``. The disk is the source of truth;
+    frames are added by the HTTP layer for entries that have one. Dotfiles and
+    symlinks are omitted by default, and the legacy root's ``users/`` subtree is
+    never returned.
+    """
+    normalized = normalize_sandbox_relative(relative_path, allow_root=True)
+    root = get_sandbox_root()
+    target = root if normalized == "" else resolve_sandbox_path(normalized)
+    validate_path_safety(target)
+    if not target.exists():
+        raise FileNotFoundError(f"Folder not found: {normalized or '/'}")
+    if not target.is_dir():
+        raise NotADirectoryError(f"Not a folder: {normalized}")
+
+    folders: list[dict] = []
+    files: list[dict] = []
+    for child in target.iterdir():
+        if not include_hidden and child.name.startswith("."):
+            continue
+        if child.is_symlink():
+            continue
+        if _is_reserved_path(child):
+            continue
+        try:
+            stat = child.stat()
+            rel = child.relative_to(root).as_posix()
+        except (OSError, ValueError):
+            continue
+        if child.is_dir():
+            entry = {
+                "name": child.name,
+                "path": rel,
+                "modified": stat.st_mtime,
+            }
+            if include_counts:
+                entry["file_count"] = sum(
+                    1
+                    for item in child.rglob("*")
+                    if item.is_file() and not item.is_symlink()
+                )
+            folders.append(entry)
+        elif child.is_file():
+            files.append(
+                {
+                    "name": child.name,
+                    "path": rel,
+                    "size": stat.st_size,
+                    "modified": stat.st_mtime,
+                    "file_ext": child.suffix.lstrip(".").lower(),
+                }
+            )
+    folders.sort(key=lambda entry: entry["name"].casefold())
+    files.sort(key=lambda entry: entry["name"].casefold())
+    parent = None if normalized == "" else (
+        normalized.rsplit("/", 1)[0] if "/" in normalized else ""
+    )
+    return {"path": normalized, "parent": parent, "folders": folders, "files": files}
+
+
+def make_directory(relative_path: str, *, parents: bool = False) -> str:
+    """Create one folder inside the active sandbox and return its relative path."""
+    normalized = normalize_sandbox_relative(relative_path, allow_root=False)
+    path = resolve_sandbox_path(normalized)
+    validate_path_safety(path)
+    if path == get_sandbox_root():
+        raise ValueError("Cannot create the sandbox root")
+    if path.exists():
+        raise FileExistsError(f"Path already exists: {normalized}")
+    if not parents and not path.parent.is_dir():
+        raise FileNotFoundError(f"Parent folder not found: {normalized.rsplit('/', 1)[0]}")
+    path.mkdir(parents=parents, exist_ok=False)
+    return path.relative_to(get_sandbox_root()).as_posix()
+
+
+def move_sandbox_path(from_path: str, to_path: str) -> tuple[Path, Path]:
+    """Move/rename a file or folder inside the active sandbox.
+
+    Destination's parent must already exist; destination itself must not exist.
+    A folder cannot be moved into one of its own descendants, and the sandbox
+    root cannot be moved. Returns the resolved ``(old, new)`` paths.
+    """
+    old_rel = normalize_sandbox_relative(from_path, allow_root=False)
+    new_rel = normalize_sandbox_relative(to_path, allow_root=False)
+    old_path = resolve_sandbox_path(old_rel)
+    new_path = resolve_sandbox_path(new_rel)
+    validate_path_safety(old_path)
+    validate_path_safety(new_path)
+    root = get_sandbox_root()
+    if old_path == root or new_path == root:
+        raise ValueError("Cannot move the sandbox root")
+    if not old_path.exists():
+        raise FileNotFoundError(f"Path not found: {old_rel}")
+    if new_path.exists():
+        raise FileExistsError(f"Path already exists: {new_rel}")
+    if not new_path.parent.is_dir():
+        raise FileNotFoundError(f"Destination folder not found: {new_rel.rsplit('/', 1)[0]}")
+    if old_path.is_dir() and (new_path == old_path or new_path.is_relative_to(old_path)):
+        raise ValueError("Cannot move a folder into itself")
+    old_path.rename(new_path)
+    return old_path, new_path
+
+
+def delete_sandbox_path(relative_path: str, *, recursive: bool = False) -> dict:
+    """Delete a file or folder inside the active sandbox.
+
+    A non-empty folder requires ``recursive=True``. Returns counts of removed
+    files/folders so the API can report and confirm what was deleted.
+    """
+    normalized = normalize_sandbox_relative(relative_path, allow_root=False)
+    path = resolve_sandbox_path(normalized)
+    validate_path_safety(path)
+    if path == get_sandbox_root():
+        raise ValueError("Cannot delete the sandbox root")
+    if not path.exists():
+        raise FileNotFoundError(f"Path not found: {normalized}")
+    if path.is_dir():
+        has_entries = any(path.iterdir())
+        if has_entries and not recursive:
+            raise DirectoryNotEmptyError(
+                f"Folder is not empty: {normalized}; pass recursive=true to delete it"
+            )
+        files_removed = sum(1 for p in path.rglob("*") if p.is_file())
+        dirs_removed = sum(1 for p in path.rglob("*") if p.is_dir()) + 1
+        shutil.rmtree(path)
+        return {"files_removed": files_removed, "dirs_removed": dirs_removed}
+    path.unlink()
+    return {"files_removed": 1, "dirs_removed": 0}
 
 def get_sandbox_root() -> Path:
     """The sandbox root for the current account (for testing/inspection)."""

@@ -59,7 +59,9 @@ async def test_downloaded_document_is_written_with_provenance(tmp_path, monkeypa
     assert result["path"] == "downloads/q3.pdf"
     assert (tmp_path / "downloads" / "q3.pdf").read_bytes() == b"%PDF-1.4 test"
     assert result["frame_id"] == 42
-    assert result["frame_name"] == "file_q3.pdf"
+    from assistant.backend.pipeline.file_names import file_frame_name
+
+    assert result["frame_name"] == file_frame_name("downloads/q3.pdf")
     assert captured["source_type"] == "download"
     assert captured["source_url"] == "https://example.com/reports/q3.pdf"
     assert captured["safe_filename"] == "downloads/q3.pdf"

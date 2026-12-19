@@ -207,3 +207,28 @@ async def test_editing_a_file_replaces_its_metadata_with_no_conflict(store):
     conflicts = await store.get_conflicts_for_frame(summary["frame_id"])
     meta = [c for c in conflicts if c.slot_key in metadata_keys]
     assert meta == [], f"deterministic metadata created conflicts: {[c.slot_key for c in meta]}"
+
+
+@pytest.mark.asyncio
+async def test_apply_defaults_to_path_qualified_frame_and_basename(store):
+    """Default frame_name is path-qualified; file_name is the visible basename."""
+    from assistant.backend.pipeline.file_names import file_frame_name
+    from assistant.backend.pipeline.files import apply_file_to_memory
+
+    user = await store.create_user("default_name_user")
+    summary = await apply_file_to_memory(
+        store,
+        safe_filename="characters/hero.md",
+        ext="md",
+        content_bytes=b"# Hero",
+        user_id=user.id or 1,
+        source_type="file_create",
+        source_reliability=0.8,
+    )
+    assert summary["frame_name"] == file_frame_name("characters/hero.md")
+    assert summary["file_name"] == "hero.md"
+    frame = await store.get_frame_by_name(file_frame_name("characters/hero.md"))
+    assert frame is not None
+    slots = {s.key: s.value for s in await store.get_slots_for_frame(frame.id)}
+    assert slots["file_name"] == "hero.md"
+    assert slots["file_safe_name"] == "characters/hero.md"

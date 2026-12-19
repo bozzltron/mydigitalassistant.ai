@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { api, postChatStream, getFrames, getAssociations, listFiles, postFileUpload, deleteFile, getUserSessions, createNewConversation, updateConversationTitle, getSessionMessages, getAssistantName, getSettings, postFeedback, postCorrection, transcribeAudio, getOGPreview, createTurnId } from '../services/api'
+import { api, postChatStream, getFrames, getAssociations, listFiles, postFileUpload, deleteFile, getUserSessions, createNewConversation, updateConversationTitle, getSessionMessages, getAssistantName, getSettings, postFeedback, postCorrection, transcribeAudio, getOGPreview, createTurnId, browseFiles, createFolder, movePath, deletePath, rawFileDownloadUrl, readRawFile } from '../services/api'
 import { setActingUser } from './actingUser'
 
 const mockFetch = vi.fn()
@@ -647,5 +647,73 @@ describe('api service', () => {
       const body = JSON.parse(call[1].body)
       expect(body.max_intelligence).toBeUndefined()
     })
+  describe('path-based file browser api', () => {
+    it('browses folders with encoded path and optional flags', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(JSON.stringify({ path: 'characters', parent: '', folders: [], files: [] })),
+      })
+      await browseFiles('characters/villains', { includeHidden: true, includeCounts: true })
+      const url = mockFetch.mock.calls[0][0] as string
+      const parsed = new URL(`http://x${url}`)
+      expect(parsed.pathname).toBe('/files/browse')
+      expect(parsed.searchParams.get('user_id')).toBe('7')
+      expect(parsed.searchParams.get('path')).toBe('characters/villains')
+      expect(parsed.searchParams.get('include_hidden')).toBe('true')
+      expect(parsed.searchParams.get('include_counts')).toBe('true')
+    })
+
+    it('creates a folder', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(JSON.stringify({ status: 'ok', path: 'characters/villains' })),
+      })
+      await createFolder('characters/villains')
+      expect(mockFetch.mock.calls[0][0]).toBe('/files/folders?user_id=7')
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({
+        path: 'characters/villains',
+        parents: false,
+      })
+    })
+
+    it('moves a path', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(JSON.stringify({ status: 'ok', from_path: 'a', to_path: 'b', moved_files: 1, moved_frames: 1 })),
+      })
+      await movePath('a', 'b')
+      expect(mockFetch.mock.calls[0][0]).toBe('/files/move?user_id=7')
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ from_path: 'a', to_path: 'b' })
+    })
+
+    it('deletes a path recursively and reads raw files', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(JSON.stringify({ status: 'ok', path: 'characters', files_removed: 2, dirs_removed: 1, pruned_frames: 1 })),
+      })
+      await deletePath('characters', true)
+      expect(mockFetch.mock.calls[0][0]).toBe(
+        '/files/path?user_id=7&path=characters&recursive=true',
+      )
+      expect(mockFetch.mock.calls[0][1].method).toBe('DELETE')
+
+      await readRawFile('characters/hero.md')
+      expect(mockFetch.mock.calls[1][0]).toBe('/files/raw?user_id=7&path=characters%2Fhero.md')
+
+      expect(rawFileDownloadUrl('characters/hero.md', true)).toBe(
+        '/files/raw/download?user_id=7&path=characters%2Fhero.md&inline=true',
+      )
+    })
+
+    it('uploads into a folder when one is given', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ status: 'ok' }),
+      })
+      await postFileUpload(new File(['x'], 'x.txt'), 'characters')
+      expect(mockFetch.mock.calls[0][0]).toBe('/files/upload?user_id=7&path=characters')
+    })
+  })
+
   })
 })

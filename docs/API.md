@@ -10,6 +10,7 @@ and `assistant/AGENTS.md`; this file only answers "what paths exist".
 | Method | Path | Purpose |
 |---|---|---|
 | `DELETE` | `/conversations/{session_id}` | Delete a conversation session and its episodes (soft delete). |
+| `DELETE` | `/files/path` | Delete a sandbox file or folder; a non-empty folder needs recursive=true. |
 | `DELETE` | `/files/{frame_id}` | Delete a file frame and its associated file. |
 | `DELETE` | `/tasks/{task_id}` | Soft-delete one of the caller's tasks. |
 | `GET` | `/alerts` | Get alerts for a user (learning monitor). |
@@ -32,7 +33,10 @@ and `assistant/AGENTS.md`; this file only answers "what paths exist".
 | `GET` | `/email/outbox` | The signed-in account's recent sends and failures (no message bodies). |
 | `GET` | `/favicon.ico` | The favicon. Browsers ask for `.ico`, so that request is answered with the SVG. |
 | `GET` | `/favicon.svg` | The favicon. |
+| `GET` | `/files/browse` | List one sandbox folder: subfolders and files, enriched with frame metadata. |
 | `GET` | `/files/list` | List all file frames for a user. |
+| `GET` | `/files/raw` | Read a sandbox file by relative path (tracked or not) for the viewer. |
+| `GET` | `/files/raw/download` | Serve a sandbox file's original bytes by relative path (tracked or not). |
 | `GET` | `/files/search` | Search uploaded files by query, optionally filtered to one file type. |
 | `GET` | `/files/{frame_id}` | Get file details and content by frame ID. |
 | `GET` | `/files/{frame_id}/content` | Get file content by frame ID for download. |
@@ -83,7 +87,9 @@ and `assistant/AGENTS.md`; this file only answers "what paths exist".
 | `POST` | `/db/restore` | Restore the SQLite DB from a backup file in the data volume. |
 | `POST` | `/email/test` | Send one test message to the household address (or an allowlisted one). |
 | `POST` | `/feedback` | Submit feedback (reaction or correction) for an assistant message. |
-| `POST` | `/files/upload` | Upload and process a file. |
+| `POST` | `/files/folders` | Create one folder inside the sandbox (parents=false requires its parent). |
+| `POST` | `/files/move` | Move or rename a sandbox file/folder; tracked file frames follow the path. |
+| `POST` | `/files/upload` | Upload and process a file into a sandbox folder. |
 | `POST` | `/memory/conflicts/{conflict_id}/resolve` | Manually resolve a conflict by setting the slot to a specific value. |
 | `POST` | `/memory/frames/{frame_id}/forget` | Soft-delete a frame by setting priority to 0. |
 | `POST` | `/memory/slots/{slot_id}/forget` | Soft-delete a slot by setting priority to 0. |

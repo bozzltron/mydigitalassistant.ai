@@ -86,17 +86,22 @@ def tool_executor(store, stub_llm, stub_search):
 
 @pytest.fixture(autouse=True)
 async def clean_sandbox():
-    """Clean sandbox directory before each test."""
+    """Clean sandbox directory before and after each test."""
     import shutil
     from pathlib import Path
-    sandbox = Path("/app/data")
-    if sandbox.exists():
-        for item in sandbox.iterdir():
-            if item.is_file():
-                item.unlink()
-            else:
-                shutil.rmtree(item)
+
+    def _clean():
+        sandbox = Path("/app/data")
+        if sandbox.exists():
+            for item in sandbox.iterdir():
+                if item.is_file() or item.is_symlink():
+                    item.unlink()
+                else:
+                    shutil.rmtree(item)
+
+    _clean()
     yield
+    _clean()
 
 
 class TestFileExtraction:
@@ -1129,11 +1134,15 @@ class TestFileWriteParity:
             {"path": "parity_notes/weekly.md", "content": "hello"},
             str(user.id), "test",
         )
-        frame = await store.get_frame_by_name("file_weekly.md")
-        assert frame is not None, "frame is named from the basename"
+        from assistant.backend.pipeline.file_names import file_frame_name
+
+        frame = await store.get_frame_by_name(file_frame_name("parity_notes/weekly.md"))
+        assert frame is not None, "frame is named from the sandbox-relative path"
         safe = await store.get_slot(frame.id, "file_safe_name")
         assert safe is not None
         assert safe.value == "parity_notes/weekly.md"
+        display = await store.get_slot(frame.id, "file_name")
+        assert display is not None and display.value == "weekly.md"
 
     @pytest.mark.asyncio
     async def test_write_file_requires_extension(self, store, stub_llm):
@@ -1400,3 +1409,355 @@ async def test_rewriting_a_file_moves_its_updated_at(store):
     assert edited.updated_at > created.updated_at, (
         "an edit must move the frame's updated_at, or the Files list never re-sorts"
     )
+
+
+@pytest.mark.asyncio
+async def test_upload_writes_to_the_active_account_sandbox_root(store, tmp_path):
+    """Account 2's upload must land under its own root, not hardcoded /app/data."""
+    from assistant.backend.main import upload_file_to_memory
+    from assistant.backend.pipeline import filesystem
+
+    user = await store.create_user("sandbox_upload_user")
+    account_root = tmp_path / "users" / str(user.id)
+    account_root.mkdir(parents=True)
+    filesystem.set_active_root(account_root)
+    try:
+        result = await upload_file_to_memory(
+            "notes.txt", b"hello account", "txt", store, user.id
+        )
+        assert (account_root / "notes.txt").read_bytes() == b"hello account"
+        assert not (filesystem.SANDBOX_ROOT / "notes.txt").exists()
+        frame = await store.get_frame_by_name("file_notes.txt")
+        assert frame is not None
+        slots = {s.key: s.value for s in await store.get_slots_for_frame(frame.id)}
+        assert slots["file_safe_name"] == "notes.txt"
+        assert slots["file_name"] == "notes.txt"
+        assert result["file_name"] == "notes.txt"
+    finally:
+        filesystem.set_active_root(None)
+        (filesystem.SANDBOX_ROOT / "notes.txt").unlink(missing_ok=True)
+
+
+class TestHierarchicalFileBrowserApi:
+    """H2: folder browsing, path-based mutations, upload target, isolation."""
+
+    @pytest.mark.asyncio
+    async def test_browse_nested_folders_enriches_frames_and_shows_untracked(
+        self, client, store
+    ):
+        from assistant.backend.pipeline import filesystem
+
+        created = client.post("/files/folders", json={"path": "characters"})
+        assert created.status_code == 200, created.text
+        assert created.json()["path"] == "characters"
+        nested = client.post("/files/folders", json={"path": "characters/villains"})
+        assert nested.status_code == 200
+
+        uploaded = client.post(
+            "/files/upload",
+            params={"path": "characters"},
+            files={"file": ("hero.md", b"# Hero")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        assert uploaded.json()["path"] == "characters/hero.md"
+        assert (filesystem.SANDBOX_ROOT / "characters/hero.md").read_bytes() == b"# Hero"
+        assert not (filesystem.SANDBOX_ROOT / "hero.md").exists()
+
+        (filesystem.SANDBOX_ROOT / "characters/raw-notes.txt").write_text("on disk")
+        (filesystem.SANDBOX_ROOT / "characters/.hidden").write_text("hidden")
+
+        # A frame whose file is gone (left by an older/host edit) is not shown
+        # and does not break the disk-backed listing.
+        stale = await store.create_frame(
+            "file_characters%2Fgone.md", "entity", source_type="file_create",
+            owner_user_id=client.user_id,
+        )
+        await store.upsert_slot(
+            stale.id, "file_name", "gone.md", source_type="file_create"
+        )
+        await store.upsert_slot(
+            stale.id, "file_safe_name", "characters/gone.md", source_type="file_create"
+        )
+
+        root = client.get("/files/browse")
+        assert root.status_code == 200
+        root_body = root.json()
+        assert root_body["path"] == ""
+        assert root_body["parent"] is None
+        assert [f["name"] for f in root_body["folders"]] == ["characters"]
+        assert all(f["name"] != "users" for f in root_body["folders"])
+
+        root_counted = client.get(
+            "/files/browse", params={"include_counts": "true"}
+        )
+        assert root_counted.status_code == 200
+        assert root_counted.json()["folders"][0]["file_count"] == 3
+
+        listing = client.get("/files/browse", params={"path": "characters"})
+        assert listing.status_code == 200
+        body = listing.json()
+        assert body["path"] == "characters"
+        assert body["parent"] == ""
+        assert [f["path"] for f in body["folders"]] == ["characters/villains"]
+        files = {entry["name"]: entry for entry in body["files"]}
+        assert set(files) == {"hero.md", "raw-notes.txt"}  # dotfile hidden
+        assert files["hero.md"]["path"] == "characters/hero.md"
+        assert files["hero.md"]["frame_id"] is not None
+        assert files["hero.md"]["file_name"] == "hero.md"
+        assert files["raw-notes.txt"]["frame_id"] is None
+        assert files["raw-notes.txt"]["file_size"] == len(b"on disk")
+
+        hidden = client.get(
+            "/files/browse", params={"path": "characters", "include_hidden": "true"}
+        )
+        assert ".hidden" in [entry["name"] for entry in hidden.json()["files"]]
+
+        # List response now carries the relative path too.
+        listed = client.get("/files/list").json()
+        hero = next(entry for entry in listed if entry["file_name"] == "hero.md")
+        assert hero["path"] == "characters/hero.md"
+
+    @pytest.mark.asyncio
+    async def test_folder_create_and_upload_validation(self, client):
+        assert client.post("/files/folders", json={"path": ""}).status_code == 400
+        assert client.post("/files/folders", json={"path": "a/b"}).status_code == 404
+        created = client.post("/files/folders", json={"path": "a/b", "parents": True})
+        assert created.status_code == 200
+        assert client.post("/files/folders", json={"path": "a/b"}).status_code == 409
+        bad = client.post(
+            "/files/upload",
+            params={"path": "missing"},
+            files={"file": ("x.txt", b"x")},
+        )
+        assert bad.status_code == 404
+        traversal = client.post(
+            "/files/upload",
+            params={"path": "../escape"},
+            files={"file": ("x.txt", b"x")},
+        )
+        assert traversal.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_raw_read_and_download_work_for_tracked_and_untracked_files(self, client):
+        from assistant.backend.pipeline import filesystem
+
+        (filesystem.SANDBOX_ROOT / "notes.txt").write_text("untracked bytes")
+        raw = client.get("/files/raw", params={"path": "notes.txt"})
+        assert raw.status_code == 200, raw.text
+        assert raw.json()["content"] == "untracked bytes"
+        assert raw.json()["frame_id"] is None
+        assert raw.json()["file_name"] == "notes.txt"
+
+        # Reading is from disk on every call; an edit is immediately visible.
+        (filesystem.SANDBOX_ROOT / "notes.txt").write_text("edited bytes")
+        edited = client.get("/files/raw", params={"path": "notes.txt"})
+        assert edited.json()["content"] == "edited bytes"
+
+        dl = client.get("/files/raw/download", params={"path": "notes.txt"})
+        assert dl.status_code == 200 and dl.content == b"edited bytes"
+        inline = client.get(
+            "/files/raw/download", params={"path": "notes.txt", "inline": "true"}
+        )
+        assert inline.status_code == 200 and inline.content == b"edited bytes"
+
+        uploaded = client.post(
+            "/files/upload", files={"file": ("tracked.txt", b"tracked bytes")}
+        )
+        assert uploaded.status_code == 200
+        raw_tracked = client.get("/files/raw", params={"path": "tracked.txt"})
+        assert raw_tracked.json()["frame_id"] == uploaded.json()["frame_id"]
+        assert raw_tracked.json()["content"] == "tracked bytes"
+
+        assert client.get("/files/raw", params={"path": "../etc/passwd"}).status_code == 400
+        assert client.get("/files/raw", params={"path": "absent.txt"}).status_code == 404
+        assert client.get("/files/raw/download", params={"path": "absent.txt"}).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_move_file_and_folder_keeps_frames_in_sync(self, client, store):
+        from assistant.backend.pipeline import filesystem
+        from assistant.backend.pipeline.file_names import file_frame_name
+
+        assert client.post("/files/folders", json={"path": "project_a"}).status_code == 200
+        assert client.post("/files/folders", json={"path": "project_b"}).status_code == 200
+        up = client.post(
+            "/files/upload",
+            params={"path": "project_a"},
+            files={"file": ("notes.txt", b"project a")},
+        )
+        assert up.status_code == 200
+        frame_id = up.json()["frame_id"]
+
+        moved = client.post(
+            "/files/move",
+            json={"from_path": "project_a/notes.txt", "to_path": "project_b/notes.txt"},
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["moved_files"] == 1
+        assert moved.json()["moved_frames"] == 1
+        assert not (filesystem.SANDBOX_ROOT / "project_a/notes.txt").exists()
+        assert (filesystem.SANDBOX_ROOT / "project_b/notes.txt").read_bytes() == b"project a"
+        frame = await store.get_frame(frame_id)
+        assert frame is not None and frame.name == file_frame_name("project_b/notes.txt")
+        slots = {s.key: s.value for s in await store.get_slots_for_frame(frame_id)}
+        assert slots["file_safe_name"] == "project_b/notes.txt"
+        assert slots["file_name"] == "notes.txt"
+
+        # Move a whole folder (with tracked + untracked files) -> frames follow.
+        (filesystem.SANDBOX_ROOT / "project_b/untracked.txt").write_text("raw")
+        assert client.post("/files/folders", json={"path": "archive"}).status_code == 200
+        folder_move = client.post(
+            "/files/move",
+            json={"from_path": "project_b", "to_path": "archive/project_b"},
+        )
+        assert folder_move.status_code == 200, folder_move.text
+        assert folder_move.json()["moved_files"] == 2
+        assert folder_move.json()["moved_frames"] == 1
+        assert (
+            filesystem.SANDBOX_ROOT / "archive/project_b/notes.txt"
+        ).read_bytes() == b"project a"
+        assert (filesystem.SANDBOX_ROOT / "archive/project_b/untracked.txt").read_text() == "raw"
+        assert not (filesystem.SANDBOX_ROOT / "project_b").exists()
+        frame = await store.get_frame(frame_id)
+        slots = {s.key: s.value for s in await store.get_slots_for_frame(frame_id)}
+        assert frame.name == file_frame_name("archive/project_b/notes.txt")
+        assert slots["file_safe_name"] == "archive/project_b/notes.txt"
+
+        # Refusals: existing destination, folder into itself, traversal, missing parent.
+        assert client.post(
+            "/files/move",
+            json={
+                "from_path": "archive/project_b/notes.txt",
+                "to_path": "archive/project_b/notes.txt",
+            },
+        ).status_code == 409
+        assert client.post(
+            "/files/move",
+            json={"from_path": "archive", "to_path": "archive/inside"},
+        ).status_code == 400
+        assert client.post(
+            "/files/move",
+            json={"from_path": "../x", "to_path": "y"},
+        ).status_code == 400
+        assert client.post(
+            "/files/move",
+            json={"from_path": "archive/project_b/notes.txt", "to_path": "no_parent/x.txt"},
+        ).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_path_file_and_folder_prunes_frames(self, client, store):
+        from assistant.backend.pipeline import filesystem
+        from assistant.backend.pipeline.file_names import file_frame_name
+
+        assert client.post("/files/folders", json={"path": "trash"}).status_code == 200
+        assert client.post("/files/folders", json={"path": "trash/sub"}).status_code == 200
+        up = client.post(
+            "/files/upload",
+            params={"path": "trash/sub"},
+            files={"file": ("old.txt", b"old")},
+        )
+        assert up.status_code == 200
+        frame_id = up.json()["frame_id"]
+        (filesystem.SANDBOX_ROOT / "trash/sub/raw.txt").write_text("raw")
+
+        nonempty = client.delete("/files/path", params={"path": "trash"})
+        assert nonempty.status_code == 409
+        assert (filesystem.SANDBOX_ROOT / "trash/sub/old.txt").exists()
+
+        deleted = client.delete(
+            "/files/path", params={"path": "trash", "recursive": "true"}
+        )
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["files_removed"] == 2
+        assert deleted.json()["pruned_frames"] == 1
+        assert not (filesystem.SANDBOX_ROOT / "trash").exists()
+        assert await store.get_frame(frame_id) is None
+        assert await store.get_frame_by_name(file_frame_name("trash/sub/old.txt")) is None
+        assert client.delete("/files/path", params={"path": "trash"}).status_code == 404
+        assert client.delete("/files/path", params={"path": ".."}).status_code == 400
+        assert client.delete("/files/path", params={"path": "trash/../x"}).status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_legacy_root_users_subtree_and_escaping_symlinks_are_denied(
+        self, client, tmp_path
+    ):
+        from assistant.backend.pipeline import filesystem
+
+        other = filesystem.SANDBOX_ROOT / "users" / "2"
+        other.mkdir(parents=True, exist_ok=True)
+        (other / "secret.txt").write_text("other account")
+        try:
+            root = client.get("/files/browse")
+            assert root.status_code == 200
+            assert "users" not in [entry["name"] for entry in root.json()["folders"]]
+
+            for path in ("users", "users/2", "users/2/secret.txt"):
+                assert client.get("/files/browse", params={"path": path}).status_code == 400
+                assert client.get("/files/raw", params={"path": path}).status_code == 400
+                assert client.get("/files/raw/download", params={"path": path}).status_code == 400
+                created = client.post("/files/folders", json={"path": f"{path}/new"})
+                assert created.status_code == 400
+                assert client.post(
+                    "/files/move",
+                    json={"from_path": path, "to_path": "elsewhere"},
+                ).status_code == 400
+                assert client.delete("/files/path", params={"path": path}).status_code == 400
+            upload = client.post(
+                "/files/upload",
+                params={"path": "users/2"},
+                files={"file": ("x.txt", b"x")},
+            )
+            assert upload.status_code == 400
+
+            outside = tmp_path / "outside.txt"
+            outside.write_text("outside")
+            link = filesystem.SANDBOX_ROOT / "escape-link.txt"
+            link.symlink_to(outside)
+            try:
+                assert not any(
+                    entry["name"] == "escape-link.txt"
+                    for entry in client.get("/files/browse").json()["files"]
+                )
+                raw = client.get("/files/raw", params={"path": "escape-link.txt"})
+                assert raw.status_code == 400
+                deleted = client.delete(
+                    "/files/path", params={"path": "escape-link.txt"}
+                )
+                assert deleted.status_code == 400
+            finally:
+                link.unlink(missing_ok=True)
+        finally:
+            import shutil
+
+            shutil.rmtree(filesystem.SANDBOX_ROOT / "users", ignore_errors=True)
+
+    @pytest.mark.asyncio
+    async def test_patch_rename_of_nested_file_keeps_folder_and_updates_path(self, client, store):
+        from assistant.backend.pipeline import filesystem
+        from assistant.backend.pipeline.file_names import file_frame_name
+
+        assert client.post("/files/folders", json={"path": "characters"}).status_code == 200
+        uploaded = client.post(
+            "/files/upload",
+            params={"path": "characters"},
+            files={"file": ("the_trickster.md", b"# trickster")},
+        )
+        assert uploaded.status_code == 200
+        frame_id = uploaded.json()["frame_id"]
+        renamed = client.patch(
+            f"/files/{frame_id}", json={"new_name": "the_champion.md"}
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["path"] == "characters/the_champion.md"
+        assert (filesystem.SANDBOX_ROOT / "characters/the_champion.md").is_file()
+        assert not (filesystem.SANDBOX_ROOT / "the_champion.md").exists()
+        frame = await store.get_frame(frame_id)
+        assert frame is not None and frame.name == file_frame_name(
+            "characters/the_champion.md"
+        )
+        slots = {s.key: s.value for s in await store.get_slots_for_frame(frame_id)}
+        assert slots["file_name"] == "the_champion.md"
+        assert slots["file_safe_name"] == "characters/the_champion.md"
+        entry = next(
+            e for e in client.get("/files/list").json() if e["id"] == frame_id
+        )
+        assert entry["path"] == "characters/the_champion.md"

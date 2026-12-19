@@ -183,7 +183,7 @@ uploads a thousand files, and `.eml` is deliberately not in the upload allowlist
 
 `rename_file(path, new_name)` — the agent tool — and `PATCH /files/{frame_id}
 {new_name}` — the Files-page route — share **one implementation**
-(`files.rename_file`). It moves the disk file and its `file_<name>` frame
+(`files.rename_file`). It moves the disk file and its path-qualified file frame
 together, so the old name stops resolving and the new one works immediately. It
 keeps the extension fixed — renaming a `.txt` to `.docx` would leave text bytes
 under a document name — and refuses to overwrite an existing file rather than
@@ -191,13 +191,18 @@ silently clobber it. A bare `new_name` keeps the file in its folder; include a
 slash to move it. It is a first-class operation on purpose: the model should not
 have to compose read+write+delete, which can lose the file if it fails midway.
 
-**A rename updates memory so it names the file correctly.** `file_name` becomes
-the new **display name** (the basename) and `file_safe_name` the new path — the
-two differ for a nested file (`notes/x.txt`), and writing the path into both was a
-bug that made a nested file's display name `notes/x.txt`. The CSV row children
-(`file_<base>.csv_row_N`) embed the parent's base, so they are renamed too. Old
-episodes still quote the old name; that is history, and the fuzzy resolver
-("Why this bites") still reads it.
+**Frames are path-qualified and looked up by path.** `file_safe_name` is the
+sandbox-relative path and `file_name` is always the basename the user sees
+(`notes/x.txt` → `x.txt`); `apply_file_to_memory` defaults both that way. The frame
+name is `file_` + the percent-encoded relative path (`file_notes%2Fx.txt`; a root
+file keeps `file_x.txt`). Two folders can therefore both hold `README.md` with
+two independent frames, and rename/delete/edit find a frame through its
+`file_safe_name` slot, never via a basename. CSV row children embed the parent's
+encoded stem (`file_notes%2Fpeople.csv_row_1`). A rename updates `file_name`,
+`file_safe_name`, the frame name and its CSV row names; `init_db` backfills
+legacy basename-named nested frames once (frame ids do not change, so links
+survive). Old episodes still quote the old name; that is history, and the fuzzy
+resolver ("Why this bites") still reads it.
 
 ## The two names of every file
 
@@ -206,18 +211,18 @@ file bugs:
 
 | What | Example | Where it lives |
 |------|---------|----------------|
-| **Frame name** | `file_subscribers_active.csv` | SQLite `frames.name` (UNIQUE) |
-| **Disk name** (`file_safe_name` slot) | `subscribers_active.csv` | `/app/data/` in the container |
+| **Frame name** | `file_characters%2Fthe_trickster.md` | SQLite `frames.name` (UNIQUE) |
+| **Disk path** (`file_safe_name` slot) | `characters/the_trickster.md` | `/app/data/` in the container |
+| **Display name** (`file_name` slot) | `the_trickster.md` | the Files UI |
 
-- **Disk name = the user's exact file name**, sanitized only where the
-  filesystem forces it (spaces / unsafe characters become `_`). No timestamp,
+- **Disk path = the sandbox-relative path**, each component sanitized only where
+  the filesystem forces it (spaces / unsafe characters become `_`). No timestamp,
   no numeric prefix.
-- **Frame name = `file_` + disk name.** It is readable on purpose: the Files UI
-  and the brain graph show it, and `frames.name` is UNIQUE so re-uploads of the
-  same name *merge* into the existing frame.
-- The `file_name` slot stores the display name — the basename the user sees
-  (`notes/x.txt` → `x.txt`), which is **not** the same as `file_safe_name` (the
-  path) for a nested file.
+- **Frame name = `file_` + percent-encoded relative path.** It is readable on
+  purpose and unique across folders (`frames.name` is UNIQUE); identical paths
+  merge into the same frame. A root file keeps `file_<name>` exactly.
+- The `file_name` slot stores the display name — the **basename** (`notes/x.txt` →
+  `x.txt`), never a path, and not the same as `file_safe_name` for a nested file.
 
 ### Why this bites (the logged bug)
 The model reads uploaded files via `read_file`. It frequently quotes the
@@ -230,7 +235,7 @@ disk naming), and the model recalls those too.
 
 **`execute_read_file` therefore resolves a `path` in this order:**
 1. literal sandbox path (`subscribers_active.csv`)
-2. as an upload frame name: `file_<basename>` → its `file_safe_name` slot
+2. as an upload frame name: `file_<basename>` or a path-qualified nested name → its `file_safe_name` slot
 3. with a leading `file_` prefix stripped (covers historical `upload_…` disk names)
 4. a **unique fuzzy match** against the user's uploaded files (same extension
    plus exact/suffix name containment or ≥2 shared non-numeric tokens), so names
@@ -263,7 +268,7 @@ every writer funnels through it, so a new call site cannot reintroduce the copy.
 
 ## Memory shape of an upload
 
-One frame per uploaded file (`frames.name = file_<safe>`, `source_type=file_upload`):
+One frame per uploaded file (`frames.name = file_<encoded path>`, `source_type=file_upload`):
 
 - `file_name` / `file_ext` / `file_size` / `file_safe_name`
 - `file_profile` — a deterministic shape (see "The file profile" below), so
@@ -343,6 +348,41 @@ only place a value appears, and it is a count, not the file.
 - Deleting goes through a confirmation modal — the row button opens it, the
   modal's confirm calls `DELETE /files/{frame_id}`.
 
+## Directory paths and the path API
+
+Paths are POSIX-style paths relative to the active account's sandbox root
+(``""`` is the root). The Files API and the path helpers share one validator
+(`filesystem.normalize_sandbox_relative` / `resolve_sandbox_path`): absolute paths,
+backslashes, NUL bytes and any `..` segment are refused; traversal and escaping
+symlinks are rejected before disk access; the legacy first-account root reserves the
+top-level `users/` tree (other accounts' sandboxes) from listing and every path
+operation.
+
+- `GET /files/browse?path=<folder>&user_id=…` lists one folder from disk
+  (`{path,parent,folders,files}`), enriching files that have a frame with
+  `frame_id`/`file_name`/`source_type`. Untracked files appear with
+  `frame_id: null`; a frame whose file is missing is not shown. Dotfiles and
+  symlinks are omitted by default (`include_hidden=true` shows dotfiles);
+  `include_counts=true` adds each folder's recursive file count for delete
+  confirmation. Listing reads metadata (`stat`) only — never file contents and
+  never creates frames.
+- `POST /files/folders {path, parents}` creates a folder; `POST /files/move
+  {from_path, to_path}` moves/renames a file or folder (frames under the path are
+  repointed; destination parent must exist); `DELETE /files/path?path=&recursive=`
+  deletes a file/folder (non-empty folders need `recursive=true`; frame clusters for
+  every removed file are pruned). Moving a folder into itself, moving/deleting the
+  root, and any path outside the root are refused.
+- `POST /files/upload?path=<folder>&user_id=…` uploads into an existing folder; the
+  filename is sanitised to a basename as before, and the frame records the full
+  relative path.
+- `GET /files/raw?path=` and `GET /files/raw/download?path=&inline=` read/serve a
+  file by relative path, tracked or untracked, always from current disk bytes (no
+  content slot or cache). `PATCH /files/{frame_id}` keeps the original shared
+  rename contract (`new_name` is a basename within the same folder unless it
+  contains a slash); the browser's rename modal sends a bare basename.
+- `GET /files/list` and search now include the relative `path` alongside the
+  existing frame fields.
+
 ## Sandbox rules
 
 - All ops route through `pipeline/filesystem.py`: `SANDBOX_ROOT = /app/data`,
@@ -413,9 +453,11 @@ relative to the sandbox root (`read_file("notes.md")`, `glob("mail/**/*.eml")`).
      --exclude='*.assistant-brain' --exclude='backups' ." \
     | tar xf - -C ~/Documents/Agent/Production
   ```
-- **Host-dropped files have no frame.** `list_files` lists them with
-  `frame_id: null`, `glob` finds them, and `read_file` resolves them by path. They
-  carry no memory until something writes them through `apply_file_to_memory`.
+- **Host-dropped files have no frame.** `glob` finds them and `read_file`
+  resolves them by path. `list_files` only adds frame-less physical files in a
+  global (`user_id` empty) call; for a normal user call it enriches file frames
+  only, so a host-dropped file is not yet in the memory/retrieval view. It carries
+  no memory until something writes it through `apply_file_to_memory`.
 - **A host edit does not refresh memory.** `read_file` reads the current bytes, so
   an answer is current, but the cached `file_profile` / `file_size` (built at
   upload/write time) can lag until the file is written through the app again.

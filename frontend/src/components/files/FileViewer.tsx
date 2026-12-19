@@ -1,5 +1,12 @@
 import { createSignal, Show, createMemo, createEffect } from 'solid-js';
-import { api, renameFile, saveFileContent } from '../../services/api';
+import {
+  api,
+  movePath,
+  rawFileDownloadUrl,
+  readRawFile,
+  renameFile,
+  saveFileContent,
+} from '../../services/api';
 import DOMPurify from 'dompurify';
 import { renderMarkdown } from '../../utils/markdown';
 import { sandboxedHtml } from '../../utils/htmlPreview';
@@ -10,6 +17,7 @@ import { FileIcon, fileKind } from '../ui/Icons';
 interface FileContentResponse {
   frame_id: number;
   frame_name: string;
+  path?: string | null;
   content: string;
   content_format?: string;
   file_name: string | null;
@@ -32,7 +40,12 @@ const MARKDOWN_EXTS = new Set(['md', 'markdown']);
 // a .html file gets a real preview instead of a wall of markup.
 const HTML_EXTS = new Set(['html']);
 
-export const FileViewer = (props: { fileId?: string | null }) => {
+export const FileViewer = (props: {
+  fileId?: string | null;
+  /** Sandbox-relative path for an untracked file (no frame id yet). */
+  filePath?: string | null;
+  onPathChange?: (path: string) => void;
+}) => {
   const [fileData, setFileData] = createSignal<FileContentResponse | null>(null);
   const [isLoading, setIsLoading] = createSignal(false);
   const [toast, setToast] = createSignal<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -42,16 +55,28 @@ export const FileViewer = (props: { fileId?: string | null }) => {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const loadFile = async () => {
+  const loadFile = async (overridePath?: string) => {
     const fileId = props.fileId;
-    if (!fileId) {
+    const path = overridePath ?? props.filePath;
+    if (!fileId && !path) {
       setFileData(null);
       return;
     }
 
     setIsLoading(true);
     try {
-      const data = await api<FileContentResponse>(`/files/${fileId}/content`);
+      const data = fileId
+        ? await api<FileContentResponse>(`/files/${fileId}/content`)
+        : await readRawFile(path!).then((raw) => ({
+            frame_id: raw.frame_id ?? 0,
+            frame_name: raw.name,
+            path: raw.path,
+            content: raw.content,
+            content_format: raw.content_format,
+            file_name: raw.file_name ?? raw.name,
+            file_ext: raw.file_ext,
+            file_size: raw.file_size,
+          }));
       setFileData(data);
     } catch (error) {
       console.error('Failed to load file:', error);
@@ -64,8 +89,9 @@ export const FileViewer = (props: { fileId?: string | null }) => {
 
   createEffect(() => {
     const fileId = props.fileId;
-    if (fileId) {
-      loadFile();
+    const path = props.filePath;
+    if (fileId || path) {
+      void loadFile();
     } else {
       setFileData(null);
     }
@@ -83,11 +109,14 @@ export const FileViewer = (props: { fileId?: string | null }) => {
   // showing "no preview".
   const isPdf = createMemo(() => ext() === 'pdf');
 
-  const displayName = createMemo(
-    () => fileData()?.file_name || fileData()?.frame_name || ''
-  );
-  // The rename modal edits the base name; the extension is fixed (the backend
-  // refuses a change, and the file's bytes would not match a new one anyway).
+  const filePathDisplay = createMemo(() => fileData()?.path || props.filePath || '');
+  const displayName = createMemo(() => {
+    const name = fileData()?.file_name || fileData()?.frame_name || '';
+    return name.replace(/\\/g, '/').split('/').filter(Boolean).pop() || name;
+  });
+  // The rename modal edits the base name only; the folder and extension are
+  // fixed (the backend refuses an extension change, and the browser keeps the
+  // folder by sending a bare basename).
   const baseName = createMemo(() => {
     const name = displayName();
     const e = ext();
@@ -102,7 +131,9 @@ export const FileViewer = (props: { fileId?: string | null }) => {
 
   // In-place editing: text files only (a textarea cannot round-trip binary bytes,
   // and the backend refuses them with 415 anyway).
-  const canEdit = createMemo(() => isText() || isMarkdown() || isHtml());
+  const canEdit = createMemo(
+    () => Boolean(props.fileId) && (isText() || isMarkdown() || isHtml()),
+  );
   const [isEditing, setIsEditing] = createSignal(false);
   const [editDraft, setEditDraft] = createSignal('');
   const [isSavingEdit, setIsSavingEdit] = createSignal(false);
@@ -150,9 +181,27 @@ export const FileViewer = (props: { fileId?: string | null }) => {
    * `printing-document` class. A PDF is handed to the browser's own viewer,
    * which owns the print dialog for it.
    */
+  const downloadHref = () => {
+    if (props.fileId) return `/files/${props.fileId}/download`;
+    const path = fileData()?.path || props.filePath || '';
+    return path ? rawFileDownloadUrl(path) : '#';
+  };
+
+  const openInlinePdf = () => {
+    if (props.fileId) {
+      window.open(`/files/${props.fileId}/download?inline=true`, '_blank', 'noopener');
+    } else if (fileData()?.path || props.filePath) {
+      window.open(
+        rawFileDownloadUrl((fileData()?.path || props.filePath)!),
+        '_blank',
+        'noopener',
+      );
+    }
+  };
+
   const printDocument = () => {
     if (isPdf()) {
-      window.open(`/files/${props.fileId}/download?inline=true`, '_blank', 'noopener');
+      openInlinePdf();
       return;
     }
     const root = document.documentElement;
@@ -173,14 +222,24 @@ export const FileViewer = (props: { fileId?: string | null }) => {
   const saveRename = async () => {
     const fileId = props.fileId;
     const draft = renameDraft().trim();
-    if (!fileId || !draft) return;
+    if ((!fileId && !props.filePath) || !draft) return;
     setIsRenaming(true);
     try {
-      await renameFile(fileId, `${draft}.${ext()}`);
-      setRenameOpen(false);
-      // The frame id is unchanged by a rename, so reload by id to pick up the
-      // new name, and let the grid refresh.
-      await loadFile();
+      if (fileId) {
+        await renameFile(fileId, `${draft}.${ext()}`);
+        setRenameOpen(false);
+        // The frame id is unchanged by a rename, so reload by id to pick up the
+        // new name, and let the grid refresh.
+        await loadFile();
+      } else {
+        const current = fileData()?.path || props.filePath || '';
+        const dir = current.includes('/') ? current.slice(0, current.lastIndexOf('/')) : '';
+        const next = `${dir ? `${dir}/` : ''}${draft}.${ext()}`;
+        await movePath(current, next);
+        setRenameOpen(false);
+        props.onPathChange?.(next);
+        await loadFile(next);
+      }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('files-changed'));
       }
@@ -218,7 +277,10 @@ export const FileViewer = (props: { fileId?: string | null }) => {
           <div class="file-header">
             <span class="file-icon-large"><FileIcon kind={fileKind(fileData()?.file_ext)} size={24} /></span>
             <div class="file-meta-info">
-              <h3>{fileData()?.file_name || fileData()?.frame_name}</h3>
+              <h3>{displayName() || fileData()?.frame_name}</h3>
+              <Show when={filePathDisplay()}>
+                <div class="file-path" title={filePathDisplay()}>/{filePathDisplay()}</div>
+              </Show>
               <div class="file-details">
                 <span class="file-ext">{fileData()?.file_ext?.toUpperCase() || 'FILE'}</span>
                 <span class="file-size">{formatFileSize(fileData()?.file_size)}</span>
@@ -235,7 +297,7 @@ export const FileViewer = (props: { fileId?: string | null }) => {
               <button class="btn-secondary" onClick={openRename}>Rename</button>
               <a
                 class="btn-secondary file-download"
-                href={`/files/${props.fileId}/download`}
+                href={downloadHref()}
                 download=""
               >
                 Download
@@ -306,7 +368,7 @@ export const FileViewer = (props: { fileId?: string | null }) => {
                     <p class="file-no-preview-hint">The browser renders PDFs natively.</p>
                     <a
                       class="btn-primary"
-                      href={`/files/${props.fileId}/download?inline=true`}
+                      href={props.fileId ? `/files/${props.fileId}/download?inline=true` : rawFileDownloadUrl(fileData()?.path || props.filePath || '', true)}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -355,8 +417,8 @@ export const FileViewer = (props: { fileId?: string | null }) => {
             <span class="rename-ext">.{ext()}</span>
           </div>
           <p class="modal-hint">
-            The extension is kept. Renaming updates the file's memory so the agent
-            knows it by the new name.
+            The folder and extension are kept. Renaming updates the file's memory
+            so the agent knows it by the new name.
           </p>
           <div class="modal-actions">
             <button class="btn-secondary" onClick={() => setRenameOpen(false)}>

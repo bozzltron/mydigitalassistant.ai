@@ -1078,9 +1078,11 @@ async def put_map(
     # truth, so a memory problem must not turn a save that happened into a 500 the
     # UI reports as "could not save".
     try:
+        from assistant.backend.pipeline.file_names import file_frame_name
+
         await apply_file_to_memory(
             store,
-            frame_name=f"file_{name}",
+            frame_name=file_frame_name(name),
             safe_filename=name,
             ext="geojson",
             content_bytes=content,
@@ -3250,6 +3252,8 @@ async def upload_file_to_memory(
     ext: str,
     store: MemoryStore,
     user_id: int,
+    *,
+    folder: str = "",
 ) -> dict:
     """Upload a file to memory and disk. Returns file metadata and frame info.
 
@@ -3259,35 +3263,46 @@ async def upload_file_to_memory(
     assistant/experiments/file_write_parity/).
     """
     import re
-    from pathlib import Path
 
+    from assistant.backend.pipeline.file_names import file_frame_name
     from assistant.backend.pipeline.files import apply_file_to_memory
-
-    data_dir = Path("/app/data")
-    data_dir.mkdir(exist_ok=True)
+    from assistant.backend.pipeline.filesystem import (
+        normalize_sandbox_relative,
+        resolve_sandbox_path,
+        validate_path_safety,
+        write_sandbox_bytes,
+    )
 
     # Preserve the uploaded file's own name on disk — no timestamp rewrite.
     # Sanitize only filesystem-unsafe characters; same-name re-uploads overwrite
-    # the same single copy and merge at the frame level.
-    original_base = filename.rsplit(".", 1)[0] if "." in filename else filename
+    # the same single copy and merge at the frame level. Write through the one
+    # sandbox writer so the active account's root (not hardcoded /app/data) and
+    # its traversal/symlink checks apply.
+    folder = normalize_sandbox_relative(folder, allow_root=True)
+    if folder:
+        target = resolve_sandbox_path(folder)
+        validate_path_safety(target)
+        if not target.is_dir():
+            raise FileNotFoundError(f"Folder not found: {folder}")
+    display_name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    original_base = display_name.rsplit(".", 1)[0] if "." in display_name else display_name
     sanitized_base = re.sub(r'[^a-zA-Z0-9_.-]', '_', original_base)[:100]
-    safe_filename = f"{sanitized_base}.{ext}"
-    file_path = data_dir / safe_filename
+    filename_on_disk = f"{sanitized_base}.{ext}"
+    safe_filename = f"{folder}/{filename_on_disk}" if folder else filename_on_disk
+    write_sandbox_bytes(safe_filename, content, overwrite=True)
 
-    with open(file_path, "wb") as f:
-        f.write(content)
-
-    return await apply_file_to_memory(
+    result = await apply_file_to_memory(
         store,
-        frame_name=f"file_{sanitized_base}.{ext}",
+        frame_name=file_frame_name(safe_filename),
         safe_filename=safe_filename,
         ext=ext,
         content_bytes=content,
         user_id=user_id,
         source_type="file_upload",
         source_reliability=0.7,
-        display_name=filename,
+        display_name=display_name,
     )
+    return {**result, "path": safe_filename}
 
 
 
@@ -3295,13 +3310,15 @@ async def upload_file_to_memory(
 async def upload_file(
     user_id: int,
     file: UploadFile = File(...),
+    path: str = "",
     store: MemoryStore = _Depends(get_store),
 ):
-    """Upload and process a file.
+    """Upload and process a file into a sandbox folder.
 
-    Supported formats come from SUPPORTED_UPLOAD_EXTS (the single source of
-    truth), mirrored by the frontend. Legacy .doc/.ppt are rejected — re-save as
-    .docx/.pdf. Returns file metadata and extracted content.
+    ``path`` is the destination folder (empty = sandbox root); it must already
+    exist. Supported formats come from SUPPORTED_UPLOAD_EXTS (the single source
+    of truth), mirrored by the frontend. Legacy .doc/.ppt are rejected — re-save
+    as .docx/.pdf. Returns file metadata, extracted content and relative path.
     """
     # Validate file type
     filename = file.filename or "unknown"
@@ -3320,7 +3337,21 @@ async def upload_file(
         )
     
     content = await file.read()
-    return await upload_file_to_memory(filename, content, ext, store, user_id)
+    from assistant.backend.pipeline.filesystem import (
+        PathTraversalError,
+        SymlinkEscapeError,
+    )
+
+    try:
+        return await upload_file_to_memory(
+            filename, content, ext, store, user_id, folder=path
+        )
+    except (PathTraversalError, SymlinkEscapeError, NotADirectoryError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 # --- File API Endpoints ---
@@ -3339,6 +3370,7 @@ def _slot_int(value: str | None) -> int | None:
 class FileFrameResponse(BaseModel):
     id: int
     name: str
+    path: str | None = None
     file_name: str | None = None
     file_ext: str | None = None
     file_size: int | None = None
@@ -3361,6 +3393,7 @@ class FileSearchResponse(BaseModel):
 class FileContentResponse(BaseModel):
     frame_id: int
     frame_name: str
+    path: str | None = None
     content: str
     # `html` for a rendered .docx preview (P3 · T3b); text for everything else.
     content_format: str = "text"
@@ -3399,7 +3432,7 @@ async def list_files(
             rows = await db.execute_fetchall(
                 f"SELECT frame_id, key, value FROM slots "
                 f"WHERE frame_id IN ({placeholders}) "
-                f"AND key IN ('file_name', 'file_ext', 'file_size')",
+                f"AND key IN ('file_name', 'file_ext', 'file_size', 'file_safe_name')",
                 ids,
             )
         for row_frame_id, key, value in rows:
@@ -3412,6 +3445,7 @@ async def list_files(
         FileFrameResponse(
             id=frame.id,
             name=frame.name,
+            path=slot(frame.id, "file_safe_name"),
             file_name=slot(frame.id, "file_name"),
             file_ext=slot(frame.id, "file_ext"),
             file_size=_slot_int(slot(frame.id, "file_size")),
@@ -3477,6 +3511,7 @@ async def search_files(
             FileFrameResponse(
                 id=frame.id,
                 name=frame.name,
+                path=by_key.get("file_safe_name"),
                 file_name=by_key.get("file_name"),
                 type=frame.type,
                 confidence=frame.confidence,
@@ -3505,12 +3540,13 @@ async def _file_slots_for_frame(store: MemoryStore, frame_id: int) -> dict[str, 
 def _contained_file_path(file_safe_name: str):
     """Resolve a `file_safe_name` slot to a path inside the data dir.
 
-    `file_safe_name` is a DB string, and the model can write slots: the
-    `upsert_slot` tool and the extraction pipeline both accept an arbitrary
-    `slot_key` with no reserved-key denylist. Joining it by hand therefore gave
-    arbitrary file read (via the two GET handlers) and arbitrary file delete
-    (via DELETE). `Path("/app/data") / "/app/.env"` needs no `..` at all, because
-    an absolute right-hand operand discards the left.
+    `file_safe_name` is a DB string on a frame. The `file_*` namespace is now
+    reserved at both model write paths (`RESERVED_SLOT_PREFIXES`, pinned by
+    `test_file_slot_reserved_keys.py`), so the model cannot forge it; this
+    containment check remains as defence in depth for any value that reaches
+    the table another way. Joining it by hand would let
+    `Path("/app/data") / "/app/.env"` escape without any `..`, because an
+    absolute right-hand operand discards the left.
 
     This delegates to the same `resolve_sandbox_path` the file tools already use
     (tool_executor reads this very slot through it), so the API surface and the
@@ -3521,6 +3557,324 @@ def _contained_file_path(file_safe_name: str):
     from assistant.backend.pipeline.filesystem import resolve_sandbox_path
 
     return resolve_sandbox_path(file_safe_name)
+
+
+class FileFolderRequest(BaseModel):
+    path: str
+    parents: bool = False
+
+
+class FileMoveRequest(BaseModel):
+    from_path: str
+    to_path: str
+
+
+class FileBrowserFolder(BaseModel):
+    name: str
+    path: str
+    modified: float | None = None
+    file_count: int | None = None
+
+
+class FileBrowserFile(BaseModel):
+    name: str
+    path: str
+    file_ext: str | None = None
+    file_size: int | None = None
+    modified: float | None = None
+    frame_id: int | None = None
+    file_name: str | None = None
+    source_type: str | None = None
+
+
+class FileBrowseResponse(BaseModel):
+    path: str
+    parent: str | None = None
+    folders: list[FileBrowserFolder]
+    files: list[FileBrowserFile]
+
+
+class FileRawResponse(BaseModel):
+    path: str
+    name: str
+    file_ext: str
+    file_size: int
+    content: str
+    content_format: str = "text"
+    frame_id: int | None = None
+    file_name: str | None = None
+
+
+def _sandbox_http_error(exc: Exception) -> HTTPException | None:
+    """Map a filesystem-layer refusal to the HTTP status the API promises."""
+    from assistant.backend.pipeline.filesystem import (
+        DirectoryNotEmptyError,
+        PathTraversalError,
+        SymlinkEscapeError,
+    )
+
+    if isinstance(exc, (PathTraversalError, SymlinkEscapeError, ValueError, NotADirectoryError)):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, PermissionError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, FileNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, (FileExistsError, DirectoryNotEmptyError)):
+        return HTTPException(status_code=409, detail=str(exc))
+    return None
+
+
+@app.get("/files/browse", response_model=FileBrowseResponse)
+async def browse_files(
+    user_id: int,
+    path: str = "",
+    include_hidden: bool = False,
+    include_counts: bool = False,
+    store: MemoryStore = _Depends(get_store),
+):
+    """List one sandbox folder: subfolders and files, enriched with frame metadata.
+
+    The disk is the source of truth. Files without a memory frame are listed
+    with ``frame_id: null``; a frame whose file is gone is not shown. No file
+    content is read or stored by browsing. ``include_counts`` adds each
+    subfolder's recursive file count (for delete confirmation) on demand.
+    """
+    from assistant.backend.pipeline.files import file_frames_for_paths
+    from assistant.backend.pipeline.filesystem import list_directory
+
+    try:
+        listing = list_directory(
+            path,
+            include_hidden=include_hidden,
+            include_counts=include_counts,
+        )
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+    frames = await file_frames_for_paths(
+        store,
+        [entry["path"] for entry in listing["files"]],
+        owner_user_id=user_id,
+    )
+    files_out: list[FileBrowserFile] = []
+    for entry in listing["files"]:
+        frame = frames.get(entry["path"])
+        file_name = entry["name"]
+        file_ext = entry.get("file_ext")
+        frame_id = None
+        source_type = None
+        if frame is not None:
+            frame_id = frame.id
+            source_type = frame.source_type
+            slots = {
+                slot.key: slot.value
+                for slot in await store.get_slots_for_frame(frame.id)
+            }
+            file_name = slots.get("file_name") or file_name
+            file_ext = slots.get("file_ext") or file_ext
+        files_out.append(
+            FileBrowserFile(
+                name=entry["name"],
+                path=entry["path"],
+                file_ext=file_ext,
+                file_size=entry["size"],
+                modified=entry.get("modified"),
+                frame_id=frame_id,
+                file_name=file_name,
+                source_type=source_type,
+            )
+        )
+    return FileBrowseResponse(
+        path=listing["path"],
+        parent=listing["parent"],
+        folders=[FileBrowserFolder(**entry) for entry in listing["folders"]],
+        files=files_out,
+    )
+
+
+@app.post("/files/folders")
+async def create_folder(body: FileFolderRequest, user_id: int):
+    """Create one folder inside the sandbox (parents=false requires its parent)."""
+    from assistant.backend.pipeline.filesystem import make_directory
+
+    try:
+        created = make_directory(body.path, parents=body.parents)
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+    return {"status": "ok", "path": created}
+
+
+@app.post("/files/move")
+async def move_path(
+    body: FileMoveRequest,
+    user_id: int,
+    store: MemoryStore = _Depends(get_store),
+):
+    """Move or rename a sandbox file/folder; tracked file frames follow the path."""
+    from assistant.backend.pipeline.files import FileRenameError, move_file_frames
+    from assistant.backend.pipeline.filesystem import get_sandbox_root, move_sandbox_path
+
+    try:
+        old_path, new_path = move_sandbox_path(body.from_path, body.to_path)
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+    root = get_sandbox_root()
+    old_rel = old_path.relative_to(root).as_posix()
+    new_rel = new_path.relative_to(root).as_posix()
+    moved_files = (
+        1
+        if new_path.is_file()
+        else sum(1 for child in new_path.rglob("*") if child.is_file())
+    )
+    try:
+        moved_frames = await move_file_frames(
+            store, old_rel, new_rel, owner_user_id=user_id
+        )
+    except FileRenameError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "status": "ok",
+        "from_path": old_rel,
+        "to_path": new_rel,
+        "moved_files": moved_files,
+        "moved_frames": moved_frames,
+    }
+
+
+@app.delete("/files/path")
+async def delete_path(
+    path: str,
+    user_id: int,
+    recursive: bool = False,
+    store: MemoryStore = _Depends(get_store),
+):
+    """Delete a sandbox file or folder; a non-empty folder needs recursive=true."""
+    from assistant.backend.pipeline.files import prune_file_frames_under_path
+    from assistant.backend.pipeline.filesystem import (
+        delete_sandbox_path,
+        normalize_sandbox_relative,
+    )
+
+    try:
+        normalized = normalize_sandbox_relative(path, allow_root=False)
+        result = delete_sandbox_path(normalized, recursive=recursive)
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+    pruned_frames = await prune_file_frames_under_path(
+        store, normalized, owner_user_id=user_id
+    )
+    return {
+        "status": "ok",
+        "path": normalized,
+        **result,
+        "pruned_frames": pruned_frames,
+    }
+
+
+@app.get("/files/raw/download")
+async def download_raw_file(path: str, user_id: int, inline: bool = False):
+    """Serve a sandbox file's original bytes by relative path (tracked or not)."""
+    from assistant.backend.pipeline.filesystem import (
+        normalize_sandbox_relative,
+        resolve_sandbox_path,
+        validate_path_safety,
+    )
+
+    try:
+        normalized = normalize_sandbox_relative(path, allow_root=False)
+        file_path = resolve_sandbox_path(normalized)
+        validate_path_safety(file_path)
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+    if not file_path.exists() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    if inline:
+        import mimetypes
+
+        media_type = (
+            mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+        )
+        return FileResponse(file_path, media_type=media_type)
+    return FileResponse(
+        file_path, filename=file_path.name, media_type="application/octet-stream"
+    )
+
+
+@app.get("/files/raw", response_model=FileRawResponse)
+async def read_raw_file(
+    path: str,
+    user_id: int,
+    store: MemoryStore = _Depends(get_store),
+):
+    """Read a sandbox file by relative path (tracked or not) for the viewer.
+
+    Reads the current bytes from disk on every call; no content is stored in
+    memory. Untracked files return ``frame_id: null``.
+    """
+    from assistant.backend.pipeline.files import file_frame_for_path
+    from assistant.backend.pipeline.filesystem import (
+        normalize_sandbox_relative,
+        resolve_sandbox_path,
+        validate_path_safety,
+    )
+
+    try:
+        normalized = normalize_sandbox_relative(path, allow_root=False)
+        file_path = resolve_sandbox_path(normalized)
+        validate_path_safety(file_path)
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+    if not file_path.exists() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    ext = file_path.suffix.lstrip(".").lower()
+    content_format = "text"
+    if ext == "docx":
+        try:
+            from assistant.backend.pipeline.files import docx_to_html
+
+            content = docx_to_html(file_path.read_bytes())
+            content_format = "html"
+        except OSError:
+            content = ""
+    else:
+        content = file_path.read_text(encoding="utf-8", errors="replace")
+    frame = await file_frame_for_path(
+        store, normalized, owner_user_id=user_id
+    )
+    file_name = file_path.name
+    if frame is not None:
+        slots = {
+            slot.key: slot.value for slot in await store.get_slots_for_frame(frame.id)
+        }
+        file_name = slots.get("file_name") or file_name
+    return FileRawResponse(
+        path=normalized,
+        name=file_path.name,
+        file_ext=ext,
+        file_size=file_path.stat().st_size,
+        content=content,
+        content_format=content_format,
+        frame_id=frame.id if frame is not None else None,
+        file_name=file_name,
+    )
 
 
 # Get file content by frame ID (download as text)
@@ -3593,6 +3947,7 @@ async def _file_response(store: MemoryStore, frame_id: int) -> "FileContentRespo
     return FileContentResponse(
         frame_id=frame.id,
         frame_name=frame.name,
+        path=file_safe_name,
         content=content,
         content_format=content_format,
         file_name=file_name,
@@ -3672,8 +4027,9 @@ async def delete_file(
     await store.prune_file_frame(frame_id)
 
     # Remove the physical file, but only if it is inside the data dir. The
-    # `file_safe_name` slot is model-writable, so an unvalidated join here would
-    # let a crafted slot unlink arbitrary files on the host.
+    # `file_safe_name` is a reserved `file_*` slot (not model-writable), and the
+    # contained-path check is defence in depth: an unvalidated join would let a
+    # malformed slot unlink arbitrary files on the host.
     if file_safe_name:
         from assistant.backend.pipeline.filesystem import PathTraversalError
 
@@ -3702,7 +4058,7 @@ async def rename_file_endpoint(
 ):
     """Rename a file and its memory frame (the Files-page rename action).
 
-    Renames the disk file and the ``file_<name>`` frame together via
+    Renames the disk file and its path-qualified file frame together via
     ``files.rename_file`` — the same implementation the agent's ``rename_file``
     tool uses — so memory names the file correctly afterwards. The extension is
     kept fixed.
@@ -3787,9 +4143,11 @@ async def update_file_content(
 
     display_name = slots_dict.get("file_name") or frame.name
     try:
+        from assistant.backend.pipeline.file_names import file_frame_name
+
         await apply_file_to_memory(
             store,
-            frame_name=frame.name,
+            frame_name=file_frame_name(file_safe_name),
             safe_filename=file_safe_name,
             ext=ext,
             content_bytes=data,

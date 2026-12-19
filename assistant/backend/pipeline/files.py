@@ -15,6 +15,11 @@ import logging
 import re
 from dataclasses import dataclass
 
+from assistant.backend.pipeline.file_names import (
+    file_frame_name,
+    file_row_frame_name,
+    file_row_frame_prefix,
+)
 from assistant.backend.pipeline.file_profile import build_profile
 
 logger = logging.getLogger(__name__)
@@ -889,10 +894,36 @@ def render_file_bytes(ext: str, content: str) -> tuple[bytes | None, str | None]
 # ---------------------------------------------------------------------------
 
 
+async def file_frame_for_path(
+    store, relative_path: str, *, owner_user_id: int | None = None
+):
+    """The file frame whose ``file_safe_name`` is ``relative_path``, if any.
+
+    Resolution is by the path-bearing slot, never by a basename-derived frame
+    name: two folders can hold the same filename. Soft-deleted frames are not
+    returned; the caller's store is already scoped to one account's brain.
+    """
+    if not relative_path or store is None:
+        return None
+    query = (
+        "SELECT f.id FROM frames f JOIN slots s ON s.frame_id = f.id "
+        "WHERE f.deleted_at IS NULL AND s.key = 'file_safe_name' AND s.value = ?"
+    )
+    params: list = [relative_path]
+    if owner_user_id is not None:
+        query += " AND f.owner_user_id = ?"
+        params.append(owner_user_id)
+    async with store._connect() as db:
+        rows = await db.execute_fetchall(query + " ORDER BY f.id LIMIT 1", params)
+    if not rows:
+        return None
+    return await store.get_frame(int(rows[0][0]))
+
+
 async def apply_file_to_memory(
     store,
     *,
-    frame_name: str,
+    frame_name: str | None = None,
     safe_filename: str,
     ext: str,
     content_bytes: bytes,
@@ -920,7 +951,11 @@ async def apply_file_to_memory(
     """
     from assistant.backend.config import settings
 
-    display_name = display_name or safe_filename
+    # The frame name is path-qualified (``file_characters%2Fthe_champion.md``);
+    # ``file_name`` is always the basename a user reads. Both defaults are here
+    # so a caller that omits them cannot recreate the nested-file name drift.
+    frame_name = frame_name or file_frame_name(safe_filename)
+    display_name = (display_name or safe_filename).replace("\\", "/").rsplit("/", 1)[-1]
     extraction_result = await extract_file_content(
         safe_filename, ext, content_bytes
     )
@@ -1019,10 +1054,9 @@ async def apply_file_to_memory(
                 "(CSV_MAX_ROW_FRAMES=%d)",
                 safe_filename, row_count, row_frame_cap, row_frame_cap,
             )
-        base = safe_filename.rsplit(".", 1)[0].rsplit("/", 1)[-1]
         for i, row in enumerate(extraction_result.row_data[:row_frame_cap], 1):
             row_frame = await store.create_frame(
-                f"file_{base}.csv_row_{i}", "record",
+                file_row_frame_name(safe_filename, i), "record",
                 source_type="csv_row", owner_user_id=user_id,
             )
             row_frame_ids.append(row_frame.id)
@@ -1068,20 +1102,137 @@ class FileRenameError(Exception):
     """A rename was refused (clash, extension change, traversal, missing file)."""
 
 
+async def file_frames_for_paths(
+    store, relative_paths: list[str], *, owner_user_id: int | None = None
+) -> dict:
+    """Path-slot -> Frame for the requested relative paths (one query for lookups)."""
+    wanted = {p for p in relative_paths if p}
+    if store is None or not wanted:
+        return {}
+    query = (
+        "SELECT f.id, s.value FROM frames f "
+        "JOIN slots s ON s.frame_id = f.id AND s.key = 'file_safe_name' "
+        "WHERE f.deleted_at IS NULL"
+    )
+    params: list = []
+    if owner_user_id is not None:
+        query += " AND f.owner_user_id = ?"
+        params.append(owner_user_id)
+    async with store._connect() as db:
+        rows = await db.execute_fetchall(query + " ORDER BY f.id", params)
+    found: dict = {}
+    for frame_id, path in rows:
+        if path not in wanted or path in found:
+            continue
+        frame = await store.get_frame(int(frame_id))
+        if frame is not None:
+            found[path] = frame
+    return found
+
+
+async def file_frames_under_path(
+    store, relative_path: str, *, owner_user_id: int | None = None
+) -> list[tuple]:
+    """``(frame, path)`` for frames at ``relative_path`` or below it."""
+    if store is None or not relative_path:
+        return []
+    query = (
+        "SELECT f.id, s.value FROM frames f "
+        "JOIN slots s ON s.frame_id = f.id AND s.key = 'file_safe_name' "
+        "WHERE f.deleted_at IS NULL"
+    )
+    params: list = []
+    if owner_user_id is not None:
+        query += " AND f.owner_user_id = ?"
+        params.append(owner_user_id)
+    async with store._connect() as db:
+        rows = await db.execute_fetchall(query + " ORDER BY f.id", params)
+    prefix = relative_path + "/"
+    out: list[tuple] = []
+    for frame_id, path in rows:
+        path = str(path)
+        if path != relative_path and not path.startswith(prefix):
+            continue
+        frame = await store.get_frame(int(frame_id))
+        if frame is not None:
+            out.append((frame, path))
+    return out
+
+
+async def _repoint_file_frame(store, frame, new_rel: str) -> None:
+    """Move a frame's name and path slots to ``new_rel``; CSV rows follow."""
+    new_name = file_frame_name(new_rel)
+    if frame.name != new_name:
+        clash = await store.get_frame_by_name(new_name)
+        if clash is not None and clash.id != frame.id:
+            raise FileRenameError(f"a file frame named '{new_name}' already exists")
+        await store.update_frame(frame.id, name=new_name)
+    source_type = frame.source_type or "file_create"
+    await store.set_derived_slot(
+        frame.id, "file_name", new_rel.rsplit("/", 1)[-1], source_type=source_type
+    )
+    await store.set_derived_slot(
+        frame.id, "file_safe_name", new_rel, source_type=source_type
+    )
+    new_prefix = file_row_frame_prefix(new_rel)
+    for assoc in await store.get_all_associations_for_frame(frame.id):
+        if assoc.relation_type != "part_of":
+            continue
+        child = await store.get_frame(assoc.to_frame_id)
+        if not child or ".csv_row_" not in child.name:
+            continue
+        suffix = child.name.rsplit(".csv_row_", 1)[-1]
+        if not suffix.isdigit():
+            continue
+        desired = f"{new_prefix}{suffix}"
+        if child.name != desired:
+            await store.update_frame(child.id, name=desired)
+
+
+async def move_file_frames(
+    store, old_rel: str, new_rel: str, *, owner_user_id: int | None = None
+) -> int:
+    """Repoint every file frame at/below ``old_rel`` after a disk move."""
+    moved = 0
+    for frame, old_path in await file_frames_under_path(
+        store, old_rel, owner_user_id=owner_user_id
+    ):
+        destination = (
+            new_rel if old_path == old_rel else new_rel + old_path[len(old_rel):]
+        )
+        await _repoint_file_frame(store, frame, destination)
+        moved += 1
+    return moved
+
+
+async def prune_file_frames_under_path(
+    store, relative_path: str, *, owner_user_id: int | None = None
+) -> int:
+    """Prune every file frame at/below a deleted path; returns frame count."""
+    if store is None:
+        return 0
+    pruned = 0
+    for frame, _old_path in await file_frames_under_path(
+        store, relative_path, owner_user_id=owner_user_id
+    ):
+        await store.prune_file_frame(frame.id)
+        pruned += 1
+    return pruned
+
+
 async def rename_file(store, *, path: str, new_name: str) -> dict:
     """Move a sandbox file and its memory frame together. THE one rename path.
 
-    The disk file and the ``file_<name>`` frame move as one, so the old name
-    stops resolving and the new one works immediately. The extension is kept
-    fixed — renaming a ``.txt`` to a ``.docx`` would leave text bytes under a
-    document name.
+    The disk file and its path-qualified file frame (``file_<encoded path>``)
+    move as one, so the old name stops resolving and the new one works
+    immediately. The extension is kept fixed — renaming a ``.txt`` to a
+    ``.docx`` would leave text bytes under a document name.
 
-    Memory is updated so it *names the file correctly*: ``file_name`` becomes the
-    new display name (the basename the user sees) and ``file_safe_name`` the new
-    sandbox path. The two are distinct for a nested file (``notes/x.txt``), and a
-    rename previously wrote the path into both — so a nested file's display name
-    became ``notes/x.txt``. The CSV row children (``file_<base>.csv_row_N``) embed
-    the parent's base, so they are renamed too.
+    Frames are found by the ``file_safe_name`` path slot, never by a basename:
+    two folders may hold the same filename. ``file_name`` becomes the new display
+    basename (``the_champion.md``) and ``file_safe_name`` the new sandbox path
+    (``characters/the_champion.md``); the frame name follows the path. The CSV
+    row children embed the parent's encoded stem and are renamed too.
 
     Raises ``FileRenameError`` on any refusal; the caller maps it to a tool error
     or an HTTP status.
@@ -1092,6 +1243,7 @@ async def rename_file(store, *, path: str, new_name: str) -> dict:
         PathTraversalError,
         get_sandbox_root,
         rename_sandbox_file,
+        resolve_sandbox_path,
     )
 
     if not path or not new_name:
@@ -1104,15 +1256,29 @@ async def rename_file(store, *, path: str, new_name: str) -> dict:
             "file's format"
         )
 
+    root = get_sandbox_root()
+    try:
+        old_abs = resolve_sandbox_path(path)
+        old_rel = str(old_abs.relative_to(root))
+        guessed_rel = (
+            new_name
+            if "/" in new_name
+            else str(Path(old_rel).parent / new_name)
+        )
+        guessed_rel = str(resolve_sandbox_path(guessed_rel).relative_to(root))
+    except (PathTraversalError, ValueError) as e:
+        raise FileRenameError(str(e)) from e
+
     new_base = Path(new_name).name
-    new_frame_name = f"file_{new_base}"
 
     # Check the memory-name clash *before* touching disk, so a refusal cannot
     # leave a renamed file whose frame name collides with another file.
     old_frame = None
     if store is not None:
-        old_frame = await store.get_frame_by_name(f"file_{Path(path).name}")
-        clash = await store.get_frame_by_name(new_frame_name)
+        old_frame = await file_frame_for_path(store, old_rel)
+        clash = await file_frame_for_path(store, guessed_rel)
+        if clash is None:
+            clash = await store.get_frame_by_name(file_frame_name(guessed_rel))
         if clash is not None and (old_frame is None or clash.id != old_frame.id):
             raise FileRenameError(f"a file named '{new_base}' already exists")
 
@@ -1121,34 +1287,13 @@ async def rename_file(store, *, path: str, new_name: str) -> dict:
     except (PathTraversalError, FileNotFoundError, FileExistsError) as e:
         raise FileRenameError(str(e)) from e
 
-    new_rel = str(new_path.relative_to(get_sandbox_root()))
+    new_rel = str(new_path.relative_to(root))
 
     frame_moved = False
     if store is not None and old_frame is not None:
-        old_base = Path(path).stem
-        await store.update_frame(old_frame.id, name=new_frame_name)
-        # Derived state, not a belief: a file's name is a fact about where it is,
-        # and a rename is a mutation, not a contradicting claim. These overwrite
-        # rather than going through the conflict ladder, which would keep the old
-        # name (both sides are file metadata at the same rung).
-        await store.set_derived_slot(
-            old_frame.id, "file_name", new_base, source_type="file_create"
-        )
-        await store.set_derived_slot(
-            old_frame.id, "file_safe_name", new_rel, source_type="file_create"
-        )
-
-        # CSV row children embed the parent's base in their name; rename them so a
-        # rename does not leave `file_<old>.csv_row_N` behind.
-        new_stem = Path(new_rel).stem
-        for assoc in await store.get_all_associations_for_frame(old_frame.id):
-            if assoc.relation_type != "part_of":
-                continue
-            child = await store.get_frame(assoc.to_frame_id)
-            prefix = f"file_{old_base}.csv_row_"
-            if child and child.name.startswith(prefix):
-                suffix = child.name[len(prefix):]
-                await store.update_frame(child.id, name=f"file_{new_stem}.csv_row_{suffix}")
+        # One repoint helper updates frame name, basename slot, path slot and CSV
+        # row children; the path route and folder moves use the same helper.
+        await _repoint_file_frame(store, old_frame, new_rel)
         frame_moved = True
 
     return {

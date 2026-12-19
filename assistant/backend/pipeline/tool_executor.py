@@ -28,6 +28,7 @@ from assistant.backend.pipeline.context_budget import (
     content_char_limit,
 )
 from assistant.backend.pipeline.extractor import RESERVED_SLOT_PREFIXES
+from assistant.backend.pipeline.file_names import file_frame_name
 from assistant.backend.retry import is_transient_error_message
 
 if TYPE_CHECKING:
@@ -1585,11 +1586,12 @@ async def execute_write_file(args: dict, user_id: str, session_id: str) -> ToolR
             user_id_int = _owner_user_id(user_id)
             # The sandbox-relative path (not just the basename): a nested file
             # 'notes/x.txt' must resolve by its stored name. read_file maps frame
-            # name -> this value.
+            # name -> this value; the frame name is path-qualified from the same
+            # relative path so two folders' same-named files stay separate.
             safe_name = str(written_path.relative_to(get_sandbox_root()))
             summary = await apply_file_to_memory(
                 _current_store(),
-                frame_name=f"file_{written_path.name}",
+                frame_name=file_frame_name(safe_name),
                 safe_filename=safe_name,
                 ext=ext,
                 content_bytes=data,
@@ -1678,10 +1680,11 @@ async def execute_append_file(args: dict, user_id: str, session_id: str) -> Tool
             user_id_int = _owner_user_id(user_id)
             # The same step upload and write_file use, so an appended-to file's
             # frame stays true to its content (row frames, entity slots, size).
+            safe_name = str(resolved.relative_to(get_sandbox_root()))
             await apply_file_to_memory(
                 _current_store(),
-                frame_name=f"file_{resolved.name}",
-                safe_filename=str(resolved.relative_to(get_sandbox_root())),
+                frame_name=file_frame_name(safe_name),
+                safe_filename=safe_name,
                 ext=ext,
                 content_bytes=new_content.encode("utf-8"),
                 user_id=user_id_int,
@@ -2186,10 +2189,11 @@ async def execute_edit_file(args: dict, user_id: str, session_id: str) -> ToolRe
             user_id_int = _owner_user_id(user_id)
             try:
                 resolved = resolve_sandbox_path(path)
+                safe_name = str(resolved.relative_to(get_sandbox_root()))
                 await apply_file_to_memory(
                     _current_store(),
-                    frame_name=f"file_{resolved.name}",
-                    safe_filename=str(resolved.relative_to(get_sandbox_root())),
+                    frame_name=file_frame_name(safe_name),
+                    safe_filename=safe_name,
                     ext=ext,
                     content_bytes=new_content.encode("utf-8"),
                     user_id=user_id_int,
@@ -2221,25 +2225,28 @@ async def execute_edit_file(args: dict, user_id: str, session_id: str) -> ToolRe
 async def execute_delete_file(args: dict, user_id: str, session_id: str) -> ToolResult:
     """Delete a file from the sandbox."""
     try:
-        from pathlib import Path
-
+        from assistant.backend.pipeline.files import file_frame_for_path
         from assistant.backend.pipeline.filesystem import (
             PathTraversalError,
             delete_sandbox_file,
+            get_sandbox_root,
+            resolve_sandbox_path,
         )
 
         path = args.get("path", "")
         if not path:
             return ToolResult(success=False, error="path is required")
 
+        resolved = resolve_sandbox_path(path)
+        safe_name = str(resolved.relative_to(get_sandbox_root()))
         delete_sandbox_file(path)
 
         # Memory cleanup: deleting a file prunes its frame and any CSV row
         # frames permanently — soft-delete (forget_frame) leaves them visible
-        # in the brain graph, dangling after the physical file is gone.
+        # in the brain graph, dangling after the physical file is gone. Look the
+        # frame up by its path slot, never its basename.
         if _current_store() is not None:
-            frame_name = f"file_{Path(path).name}"
-            frame = await _current_store().get_frame_by_name(frame_name)
+            frame = await file_frame_for_path(_current_store(), safe_name)
             if frame:
                 await _current_store().prune_file_frame(frame.id)
 
