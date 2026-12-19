@@ -194,6 +194,11 @@ class BackendClient:
         r.raise_for_status()
         return r.json()
 
+    def index_files(self, user_id: int) -> dict:
+        r = self.client.post("/files/index", params={"user_id": user_id})
+        r.raise_for_status()
+        return r.json()
+
     def db_backup(self) -> dict:
         r = self.client.post("/db/backup")
         r.raise_for_status()
@@ -1002,6 +1007,38 @@ def cmd_logout(args: argparse.Namespace, client: BackendClient) -> None:
     console.print(f"[green]Signed out of {client.base_url}.[/green]")
 
 
+def cmd_files_index(args: argparse.Namespace, client: BackendClient) -> None:
+    """Run one bounded file-index pass and print what it found."""
+    user_id = args.user
+    if user_id is None:
+        users = client.list_users()
+        if not users:
+            console.print(
+                "[red]No users exist. Create one with: assistant users add <name>[/red]"
+            )
+            sys.exit(1)
+        user_id = users[0]["id"]
+    report = client.index_files(user_id)
+    console.print(
+        f"Indexed {report.get('indexed_count', 0)} file(s); "
+        f"unchanged {report.get('unchanged_count', 0)}; "
+        f"skipped {report.get('skipped_count', 0)}; "
+        f"stale {report.get('stale_count', 0)}"
+    )
+    for path in report.get("indexed", [])[:20]:
+        console.print(f"  [green]+[/green] {path}")
+    for item in report.get("skipped", [])[:20]:
+        console.print(f"  [yellow]-[/yellow] {item.get('path')} ({item.get('reason')})")
+    for item in report.get("stale", [])[:20]:
+        console.print(
+            f"  [red]![/red] {item.get('path')} (frame {item.get('frame_id')})"
+        )
+    if report.get("budget_exhausted"):
+        console.print(
+            "[yellow]Pass budget reached; run again to continue from the cursor.[/yellow]"
+        )
+
+
 def cmd_status(args: argparse.Namespace, client: BackendClient) -> None:
     """Check backend status."""
     try:
@@ -1224,6 +1261,16 @@ def main() -> None:
     )
     p_email_test.add_argument("--to", help="Recipient (default: EMAIL_TO)")
     p_email_test.set_defaults(func=cmd_email_test)
+
+    p_files = subparsers.add_parser("files", help="Sandbox file operations")
+    files_sub = p_files.add_subparsers(dest="files_command", required=True)
+    p_files_index = files_sub.add_parser(
+        "index", help="Index host-dropped sandbox files into memory (bounded pass)"
+    )
+    p_files_index.add_argument(
+        "-u", "--user", type=int, help="User ID (default: first user)"
+    )
+    p_files_index.set_defaults(func=cmd_files_index)
 
     p_login = subparsers.add_parser(
         "login", help="Sign in (needed when AUTH_ENABLED=true)"

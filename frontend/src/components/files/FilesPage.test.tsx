@@ -16,6 +16,7 @@ vi.mock('@solidjs/router', () => ({
 }))
 vi.mock('../../services/api', () => ({
   createFolder: vi.fn(),
+  indexFiles: vi.fn(),
   getSettings: vi.fn().mockResolvedValue({ maps_enabled: false }),
 }))
 vi.mock('./FileGrid', () => ({
@@ -162,6 +163,28 @@ describe('FilesPage', () => {
     fireEvent.input(input, { target: { value: 'a/b' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     await waitFor(() => expect(api.createFolder).not.toHaveBeenCalled())
+  })
+
+  it('runs a bounded index pass from the Index now button and reports counts', async () => {
+    vi.mocked(api.indexFiles).mockResolvedValue({
+      status: 'ok',
+      files_seen: 2,
+      indexed: ['characters/raw.txt'],
+      indexed_count: 1,
+      skipped: [{ path: 'blob.mp4', reason: 'binary' }],
+      skipped_count: 1,
+      stale: [{ path: 'gone.md', frame_id: 9 }],
+      stale_count: 1,
+      unchanged_count: 0,
+      budget_exhausted: true,
+      cursor: 'characters/raw.txt',
+    })
+    render(() => <FilesPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Index now' }))
+
+    await waitFor(() => expect(api.indexFiles).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText(/Indexed 1 file/)).toBeInTheDocument())
+    expect(screen.getByText(/1 skipped; 1 stale; more remain/)).toBeInTheDocument()
   })
 
   it('offers the page menu, so every page is reachable from here', () => {

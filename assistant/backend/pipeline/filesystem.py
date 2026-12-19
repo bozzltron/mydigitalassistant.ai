@@ -358,6 +358,21 @@ def rename_sandbox_file(relative_path: str, new_name: str) -> tuple[Path, Path]:
 
 
 
+def _is_skipped_entry(child: Path, *, include_hidden: bool = False) -> bool:
+    """The one visibility rule shared by the browser and the file indexer.
+
+    Dotfiles/hidden folders are omitted by default, symlinks are never followed,
+    and the legacy root's reserved ``users/`` tree is never exposed.
+    """
+    if not include_hidden and child.name.startswith("."):
+        return True
+    if child.is_symlink():
+        return True
+    if _is_reserved_path(child):
+        return True
+    return False
+
+
 def list_directory(
     relative_path: str = "",
     *,
@@ -383,11 +398,7 @@ def list_directory(
     folders: list[dict] = []
     files: list[dict] = []
     for child in target.iterdir():
-        if not include_hidden and child.name.startswith("."):
-            continue
-        if child.is_symlink():
-            continue
-        if _is_reserved_path(child):
+        if _is_skipped_entry(child, include_hidden=include_hidden):
             continue
         try:
             stat = child.stat()
@@ -423,6 +434,59 @@ def list_directory(
         normalized.rsplit("/", 1)[0] if "/" in normalized else ""
     )
     return {"path": normalized, "parent": parent, "folders": folders, "files": files}
+
+
+def walk_sandbox_files(
+    relative_path: str = "", *, include_hidden: bool = False
+) -> list[dict]:
+    """Recursively list files under a sandbox folder with the browser's filters.
+
+    Metadata only (``stat``), never file contents. The returned dicts carry
+    ``name``, ``path``, ``size``, ``modified``, ``mtime_ns`` and ``file_ext``,
+    sorted by relative path for a deterministic resumable cursor.
+    """
+    normalized = normalize_sandbox_relative(relative_path, allow_root=True)
+    root = get_sandbox_root()
+    start = root if normalized == "" else resolve_sandbox_path(normalized)
+    validate_path_safety(start)
+    if not start.exists():
+        raise FileNotFoundError(f"Folder not found: {normalized or '/'}")
+    if not start.is_dir():
+        raise NotADirectoryError(f"Not a folder: {normalized}")
+
+    files: list[dict] = []
+    stack = [start]
+    while stack:
+        directory = stack.pop()
+        try:
+            children = sorted(directory.iterdir(), key=lambda p: p.name.casefold())
+        except OSError:
+            continue
+        for child in children:
+            if _is_skipped_entry(child, include_hidden=include_hidden):
+                continue
+            try:
+                if child.is_dir():
+                    stack.append(child)
+                    continue
+                if not child.is_file():
+                    continue
+                stat = child.stat()
+                rel = child.relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+            files.append(
+                {
+                    "name": child.name,
+                    "path": rel,
+                    "size": stat.st_size,
+                    "modified": stat.st_mtime,
+                    "mtime_ns": stat.st_mtime_ns,
+                    "file_ext": child.suffix.lstrip(".").lower(),
+                }
+            )
+    files.sort(key=lambda entry: entry["path"])
+    return files
 
 
 def make_directory(relative_path: str, *, parents: bool = False) -> str:

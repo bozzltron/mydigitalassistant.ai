@@ -75,6 +75,18 @@ class Settings(BaseSettings):
     # frames + ~5.5k slots — ~60% of the brain — exempt from GC decay at 0.5).
     csv_max_row_frames: int = 100
 
+    # File index reconciliation: host-dropped/injected sandbox files become
+    # file frames through the one writer (metadata/profile only, no content).
+    # How often the per-account scheduler timer runs a bounded pass (0 disables;
+    # the explicit Index now action always works).
+    file_index_interval_hours: int = 6
+    # Maximum new/changed files one index pass processes before pausing at the
+    # stored cursor for the next scheduler cycle.
+    file_index_max_files_per_pass: int = 25
+    # Maximum bytes one index pass reads before pausing at the stored cursor;
+    # a single file above this limit is reported as too_large for the pass.
+    file_index_max_bytes_per_pass: int = 25 * 1024 * 1024
+
     # File uploads: cap entity_* slots stored on the file frame. The CSV/JSON
     # extractors emit one entry per unique cell/value, so a large file would
     # otherwise dump hundreds-to-thousands of entity slots onto the parent frame

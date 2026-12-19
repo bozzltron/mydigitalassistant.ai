@@ -765,6 +765,13 @@
   flex-shrink: 0;
 }
 
+.files-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
 .files-breadcrumb {
   display: flex;
   align-items: center;

@@ -88,6 +88,7 @@ and `assistant/AGENTS.md`; this file only answers "what paths exist".
 | `POST` | `/email/test` | Send one test message to the household address (or an allowlisted one). |
 | `POST` | `/feedback` | Submit feedback (reaction or correction) for an assistant message. |
 | `POST` | `/files/folders` | Create one folder inside the sandbox (parents=false requires its parent). |
+| `POST` | `/files/index` | Run one bounded indexing pass for files already on the sandbox disk. |
 | `POST` | `/files/move` | Move or rename a sandbox file/folder; tracked file frames follow the path. |
 | `POST` | `/files/upload` | Upload and process a file into a sandbox folder. |
 | `POST` | `/memory/conflicts/{conflict_id}/resolve` | Manually resolve a conflict by setting the slot to a specific value. |

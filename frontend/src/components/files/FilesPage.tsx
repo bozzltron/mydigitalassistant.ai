@@ -6,7 +6,7 @@ import { FileViewer } from './FileViewer';
 import PageHeader from '../ui/PageHeader';
 import { Modal } from '../ui/Modal';
 import { Toast } from '../ui/Toast';
-import { createFolder } from '../../services/api';
+import { createFolder, indexFiles } from '../../services/api';
 import type { BrowserFile } from '../../types';
 
 interface SelectedFile {
@@ -20,6 +20,7 @@ export default function FilesPage() {
   const [newFolderOpen, setNewFolderOpen] = createSignal(false);
   const [folderDraft, setFolderDraft] = createSignal('');
   const [isCreatingFolder, setIsCreatingFolder] = createSignal(false);
+  const [isIndexing, setIsIndexing] = createSignal(false);
   const [toast, setToast] = createSignal<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error') => {
@@ -88,6 +89,34 @@ export default function FilesPage() {
     });
   });
 
+  const runIndex = async () => {
+    if (isIndexing()) return;
+    setIsIndexing(true);
+    try {
+      const report = await indexFiles();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('files-changed'));
+      }
+      const parts = [
+        `Indexed ${report.indexed_count} file${report.indexed_count === 1 ? '' : 's'}`,
+      ];
+      if (report.skipped_count) {
+        parts.push(`${report.skipped_count} skipped`);
+      }
+      if (report.stale_count) {
+        parts.push(`${report.stale_count} stale`);
+      }
+      if (report.budget_exhausted) {
+        parts.push('more remain — run again to continue');
+      }
+      showToast(parts.join('; '), 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to index files', 'error');
+    } finally {
+      setIsIndexing(false);
+    }
+  };
+
   const saveFolder = async () => {
     const name = folderDraft().trim();
     if (!name || isCreatingFolder()) return;
@@ -142,16 +171,26 @@ export default function FilesPage() {
             )}
           </For>
         </nav>
-        <button
-          type="button"
-          class="btn-secondary new-folder-button"
-          onClick={() => {
-            setFolderDraft('');
-            setNewFolderOpen(true);
-          }}
-        >
-          New folder
-        </button>
+        <div class="files-toolbar-actions">
+          <button
+            type="button"
+            class="btn-secondary index-now-button"
+            onClick={() => void runIndex()}
+            disabled={isIndexing()}
+          >
+            {isIndexing() ? 'Indexing…' : 'Index now'}
+          </button>
+          <button
+            type="button"
+            class="btn-secondary new-folder-button"
+            onClick={() => {
+              setFolderDraft('');
+              setNewFolderOpen(true);
+            }}
+          >
+            New folder
+          </button>
+        </div>
       </div>
 
       <div class="files-content">

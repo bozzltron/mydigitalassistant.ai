@@ -243,6 +243,7 @@ def scheduler_brains(
                     store=brain.store,
                     orchestrator=brain.orchestrator,
                     activate=brain.activate,
+                    user_id=account.id,
                 )
             )
         return brains

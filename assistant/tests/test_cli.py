@@ -10,6 +10,7 @@ from assistant.cli.app import (
     cmd_db_backup,
     cmd_db_list,
     cmd_db_restore,
+    cmd_files_index,
     cmd_memory_conflicts,
     cmd_memory_list,
     cmd_memory_resolve,
@@ -281,3 +282,20 @@ def test_cmd_chat_recalls_memory_indicator():
     with patch("assistant.cli.app.Prompt.ask", side_effect=["what do I like?", "exit"]):
         cmd_chat(args, client)
     client.chat.assert_called_once()
+
+
+def test_cmd_files_index_prints_report():
+    client = MagicMock(spec=BackendClient)
+    client.index_files.return_value = {
+        "indexed_count": 1,
+        "unchanged_count": 2,
+        "skipped_count": 1,
+        "stale_count": 1,
+        "indexed": ["notes.md"],
+        "skipped": [{"path": "blob.mp4", "reason": "binary"}],
+        "stale": [{"path": "gone.md", "frame_id": 4}],
+        "budget_exhausted": True,
+    }
+    args = make_args(user=3)
+    cmd_files_index(args, client)
+    client.index_files.assert_called_once_with(3)

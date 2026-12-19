@@ -1564,6 +1564,29 @@ class TestHierarchicalFileBrowserApi:
         assert by_path["characters/downloaded.pdf"]["frame_id"] == download.id
 
     @pytest.mark.asyncio
+    async def test_index_now_endpoint_reconciles_disk_file(self, client, store):
+        from assistant.backend.pipeline import filesystem
+
+        (filesystem.SANDBOX_ROOT / "indexed.md").write_text("# Indexed")
+        response = client.post("/files/index")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["indexed"] == ["indexed.md"]
+        assert body["indexed_count"] == 1
+
+        listing = client.get("/files/browse").json()
+        entry = next(item for item in listing["files"] if item["name"] == "indexed.md")
+        assert entry["frame_id"] is not None
+        assert entry["source_type"] == "file_index"
+        slots = {
+            slot.key: slot.value
+            for slot in await store.get_slots_for_frame(entry["frame_id"])
+        }
+        assert slots["file_safe_name"] == "indexed.md"
+        assert "file_content" not in slots
+        assert "file_content_preview" not in slots
+
+    @pytest.mark.asyncio
     async def test_folder_create_and_upload_validation(self, client):
         assert client.post("/files/folders", json={"path": ""}).status_code == 400
         assert client.post("/files/folders", json={"path": "a/b"}).status_code == 404

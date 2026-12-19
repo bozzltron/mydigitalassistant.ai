@@ -229,6 +229,21 @@ export interface BrowseResult {
   files: BrowserFile[]
 }
 
+/** Result of one bounded `POST /files/index` pass. */
+export interface FileIndexReport {
+  status: string
+  files_seen: number
+  indexed: string[]
+  indexed_count: number
+  skipped: { path: string; reason: string }[]
+  skipped_count: number
+  stale: { path: string; frame_id: number }[]
+  stale_count: number
+  unchanged_count: number
+  budget_exhausted: boolean
+  cursor: string | null
+}
+
 /** A file read by relative path (`GET /files/raw`), tracked or not. */
 export interface RawFileResponse {
   path: string

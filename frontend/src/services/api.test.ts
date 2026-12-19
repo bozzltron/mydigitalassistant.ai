@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { api, postChatStream, getFrames, getAssociations, listFiles, postFileUpload, deleteFile, getUserSessions, createNewConversation, updateConversationTitle, getSessionMessages, getAssistantName, getSettings, postFeedback, postCorrection, transcribeAudio, getOGPreview, createTurnId, browseFiles, createFolder, movePath, deletePath, rawFileDownloadUrl, readRawFile } from '../services/api'
+import { api, postChatStream, getFrames, getAssociations, listFiles, postFileUpload, deleteFile, getUserSessions, createNewConversation, updateConversationTitle, getSessionMessages, getAssistantName, getSettings, postFeedback, postCorrection, transcribeAudio, getOGPreview, createTurnId, browseFiles, createFolder, movePath, deletePath, rawFileDownloadUrl, readRawFile, indexFiles } from '../services/api'
 import { setActingUser } from './actingUser'
 
 const mockFetch = vi.fn()
@@ -703,6 +703,21 @@ describe('api service', () => {
       expect(rawFileDownloadUrl('characters/hero.md', true)).toBe(
         '/files/raw/download?user_id=7&path=characters%2Fhero.md&inline=true',
       )
+    })
+
+    it('runs a bounded index pass', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve(JSON.stringify({
+          status: 'ok', files_seen: 1, indexed: ['a.md'], indexed_count: 1,
+          skipped: [], skipped_count: 0, stale: [], stale_count: 0,
+          unchanged_count: 0, budget_exhausted: false, cursor: null,
+        })),
+      })
+      const report = await indexFiles()
+      expect(mockFetch.mock.calls[0][0]).toBe('/files/index?user_id=7')
+      expect(mockFetch.mock.calls[0][1].method).toBe('POST')
+      expect(report.indexed).toEqual(['a.md'])
     })
 
     it('uploads into a folder when one is given', async () => {

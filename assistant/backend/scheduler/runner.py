@@ -458,6 +458,38 @@ async def _run_embedding_topup(store: MemoryStore, orchestrator: Orchestrator) -
         logger.warning("Stale frame embedding top-up failed: %s", exc)
 
 
+async def _run_file_index(store: MemoryStore, user_id: int | None) -> dict | None:
+    """Reconcile new/changed sandbox files into file frames (one bounded pass).
+
+    Runs inside the per-account scheduler activation, so the active sandbox root
+    and brain are already bound. A pass that exhausts its file/byte budget leaves
+    the timer unset so the next loop cycle resumes from the stored cursor.
+    """
+    from assistant.backend.pipeline.file_index import index_sandbox_files
+
+    try:
+        report = await index_sandbox_files(store, user_id=user_id)
+    except Exception as exc:
+        logger.warning("File index pass failed: %s", exc)
+        return None
+    if (
+        report.get("indexed_count")
+        or report.get("skipped_count")
+        or report.get("stale_count")
+        or report.get("budget_exhausted")
+    ):
+        logger.info(
+            "File index pass: %d indexed, %d skipped, %d stale%s",
+            report.get("indexed_count", 0),
+            report.get("skipped_count", 0),
+            report.get("stale_count", 0),
+            " (pass budget reached; resuming next cycle)"
+            if report.get("budget_exhausted")
+            else "",
+        )
+    return report
+
+
 async def _run_consolidation(
     store: MemoryStore,
     orchestrator: Orchestrator,
@@ -553,6 +585,23 @@ def _timer_due(
     last = state[key]
     return last is None or (now - last).total_seconds() >= interval_s
 
+
+async def _file_index_tick(
+    state: dict[str, datetime | None],
+    store: MemoryStore,
+    user_id: int | None,
+    now: datetime,
+    interval_s: float,
+) -> None:
+    """Run one bounded file-index pass when due; keep resuming a backlog."""
+    if not _timer_due(state, "file_index", now, interval_s):
+        return
+    report = await _run_file_index(store, user_id)
+    if report is not None and report.get("budget_exhausted"):
+        state["file_index"] = None  # due again next poll to drain the backlog
+    else:
+        state["file_index"] = datetime.now(UTC)
+
 @dataclass
 class ScheduledBrain:
     """One account's brain, as the scheduler needs it.
@@ -566,6 +615,7 @@ class ScheduledBrain:
     store: MemoryStore
     orchestrator: Orchestrator
     activate: Callable[[], None] = field(default=lambda: None)
+    user_id: int | None = None
 
 
 async def _scheduler_loop(
@@ -587,6 +637,7 @@ async def _scheduler_loop(
     consolidation_interval_s = max(0, settings.consolidation_interval_hours) * 3600
     summarization_interval_s = settings.summarization_interval_hours * 3600
     backup_interval_s = max(0, settings.backup_interval_hours) * 3600
+    file_index_interval_s = max(0, settings.file_index_interval_hours) * 3600
 
     # Per-brain timer state, keyed by the provider's label (the account name).
     timers: dict[str, dict[str, datetime | None]] = {}
@@ -608,6 +659,7 @@ async def _scheduler_loop(
                         "embedding": None,
                         "consolidation": None,
                         "summarization": None,
+                        "file_index": None,
                     },
                 )
                 store, orchestrator = brain.store, brain.orchestrator
@@ -641,6 +693,9 @@ async def _scheduler_loop(
                 ):
                     await _run_summarization(store, orchestrator)
                     state["summarization"] = datetime.now(UTC)
+                await _file_index_tick(
+                    state, store, brain.user_id, now, file_index_interval_s
+                )
 
                 due = await store.get_due_scheduled_tasks()
                 if due:

@@ -288,11 +288,14 @@ async def lifespan(app: FastAPI):
         async def _legacy_brains():
             from assistant.backend.scheduler.runner import ScheduledBrain
 
+            users = await legacy_store.list_users()
+            owner_id = users[0].id if users else None
             brain = ScheduledBrain(
                 label="household",
                 store=legacy_store,
                 orchestrator=legacy_orchestrator,
                 activate=lambda: None,
+                user_id=owner_id,
             )
             return [brain]
 
@@ -3692,6 +3695,30 @@ async def browse_files(
         folders=[FileBrowserFolder(**entry) for entry in listing["folders"]],
         files=files_out,
     )
+
+
+@app.post("/files/index")
+async def index_files(
+    user_id: int,
+    store: MemoryStore = _Depends(get_store),
+):
+    """Run one bounded indexing pass for files already on the sandbox disk.
+
+    Reconciles new/changed files into file frames with ``source_type=file_index``
+    through the shared writer (metadata and profile only, never content slots).
+    Skips hidden files, symlinks, reserved ``users/`` and unsupported binaries;
+    reports indexed/skipped/stale paths. Bounded per pass and resumable via a
+    cursor, so calling again continues remaining work.
+    """
+    from assistant.backend.pipeline.file_index import index_sandbox_files
+
+    try:
+        return await index_sandbox_files(store, user_id=user_id)
+    except Exception as exc:
+        mapped = _sandbox_http_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/files/folders")

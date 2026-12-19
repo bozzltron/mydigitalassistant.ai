@@ -27,6 +27,9 @@ missing from it is deliberate, not an oversight. This table is the complete one.
 | `TOOLS_ENABLED` | `tools_enabled` | `True` | Native tool-calling on the chat model (Phase 6 M5). The web_search tool additionally depends on SearXNG availability. |
 | `SANDBOX_MAX_GLOB_RESULTS` | `sandbox_max_glob_results` | `1000` | File sandbox settings max glob results |
 | `CSV_MAX_ROW_FRAMES` | `csv_max_row_frames` | `100` | CSV uploads: cap per-row memory frames. Files with more rows than this keep only row_count/columns metadata on the file frame; row data stays on disk and is read via read_file. |
+| `FILE_INDEX_INTERVAL_HOURS` | `file_index_interval_hours` | `6` | File index reconciliation: host-dropped/injected sandbox files become file frames through the one writer (metadata/profile only, no content). |
+| `FILE_INDEX_MAX_FILES_PER_PASS` | `file_index_max_files_per_pass` | `25` | Maximum new/changed files one index pass processes before pausing at the stored cursor for the next scheduler cycle. |
+| `FILE_INDEX_MAX_BYTES_PER_PASS` | `file_index_max_bytes_per_pass` | `26214400` | Maximum bytes one index pass reads before pausing at the stored cursor; a single file above this limit is reported as too_large for the pass. |
 | `FILE_MAX_ENTITY_SLOTS` | `file_max_entity_slots` | `50` | File uploads: cap entity_* slots stored on the file frame. The CSV/JSON extractors emit one entry per unique cell/value, so a large file would otherwise dump hundreds-to-thousands … |
 | `CHAT_NUM_CTX` | `chat_num_ctx` | `32768` | Context windows per call class (Phase 6 plan §4.4). Without these, Ollama defaults to 32K context on large-RAM hosts and allocates a proportionally huge KV cache on every request. |
 | `UTILITY_NUM_CTX` | `utility_num_ctx` | `4096` | Utility context. Kept small because the utility model only routes and extracts; see math_num_ctx for why this pair must agree. |

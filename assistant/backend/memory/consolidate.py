@@ -111,7 +111,7 @@ def _types_compatible(a: str, b: str) -> bool:
 # extractor had cross-written them — `user_identity.full_name = "mozworth"` and
 # `mozworth.full_name = "Michael Bosworth"` — and Pass 2 read that as identity.
 _RESERVED_FRAME_NAMES = frozenset(
-    {"user_identity", "identity_name", "scheduler_heartbeat"}
+    {"user_identity", "identity_name", "scheduler_heartbeat", "file_index_state"}
 )
 _RESERVED_FRAME_PREFIXES = (
     "conversation_summary_",

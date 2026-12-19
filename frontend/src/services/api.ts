@@ -18,6 +18,7 @@ import type {
   FileUploadResult,
   BrowseResult,
   RawFileResponse,
+  FileIndexReport,
   User,
   SessionSummary,
   SessionMessage,
@@ -503,6 +504,14 @@ export async function deletePath(
     recursive: recursive ? 'true' : 'false',
   })
   return api(`/files/path?${params.toString()}`, { method: 'DELETE' })
+}
+
+/** Run one bounded indexing pass for files already on the sandbox disk. */
+export async function indexFiles(): Promise<FileIndexReport> {
+  debug('Indexing sandbox files')
+  return api<FileIndexReport>(`/files/index?user_id=${actingUser()}`, {
+    method: 'POST',
+  })
 }
 
 /** URL for a path-based raw download (tracked or untracked). */

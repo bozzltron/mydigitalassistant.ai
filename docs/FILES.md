@@ -4,17 +4,20 @@ How uploaded files, tool-created files, and their memory frames work — and the
 sharp edges discovered while building it. Read this before touching file
 handling code.
 
-## Three paths, one memory shape
+## Four paths, one memory shape
 
-A file enters memory three ways, and they must produce the **same** data state:
+A file enters memory four ways, and they must produce the **same** data state:
 
 1. **Upload** — `/files/upload`, or a chat attachment (`upload_file_to_memory`).
 2. **Agent-authored** — the `write_file` tool.
 3. **Downloaded** — the `download_file` tool fetches a document from a URL
    (allowlisted types, SSRF and robots checks, size cap, sandbox quota) and calls
    the same memory step.
+4. **Indexed** — the file-index pass (`pipeline/file_index.py`) reconciles files
+   already on the sandbox disk (host-dropped or mounted) into file frames with
+   `source_type="file_index"`.
 
-All three funnel through `apply_file_to_memory` (`pipeline/files.py`), which owns
+All four funnel through `apply_file_to_memory` (`pipeline/files.py`), which owns
 the frame, the `file_*` slots, the `entity_*` slots, and CSV row frames. Before
 this shared step existed upload and the tool diverged: upload extracted entities
 and row frames, the tool wrote neither, so identical bytes produced two different
@@ -407,6 +410,45 @@ operation.
 - `GET /files/list` and search now include the relative `path` alongside the
   existing frame fields.
 
+## Indexing files on disk (H5)
+
+Files dropped or mounted into the sandbox start with no frame (`frame_id: null` in
+the browser). `pipeline/file_index.py` reconciles them into memory without
+caching their contents:
+
+- **Rules shared with the browser.** `filesystem.walk_sandbox_files()` uses the
+  same visibility predicate as `list_directory`: dotfiles/hidden folders are
+  skipped, symlinks are never followed, and the legacy first-account root's
+  reserved `users/` subtree is never scanned.
+- **One writer, metadata only.** New and changed files go through
+  `apply_file_to_memory` with `source_type="file_index"` (in
+  `FILE_FRAME_SOURCE_TYPES`), so they get a path-qualified frame, basename
+  `file_name`, `file_safe_name`, `file_ext`, `file_profile`, capped `entity_*`
+  slots and CSV row children — the same shape as upload. No `file_content` or
+  preview slot is written; reads still come from disk via `read_file`.
+- **Cheap change detection.** A derived `file_mtime` slot (nanoseconds) plus the
+  existing `file_size` marker lets a later pass skip unchanged files without
+  reading or extracting them. A changed file updates the same frame and its
+  metadata; a missing file's frame is reported as **stale** and is never pruned
+  automatically.
+- **Unsupported binaries are skipped.** Binary documents (`pdf`, `docx`, `xlsx`,
+  `xls`, `pptx`, `odt`, `ods`, `odp`, `rtf`) go to their extractors; other files
+  pass a 4 KB UTF-8/control-byte sniff first, so images, video, archives and
+  other binary payloads are reported as `binary` and never handed to text
+  extraction. Files larger than a pass's byte budget are reported as
+  `too_large` (reading them by path is still unaffected).
+- **Bounded and resumable.** Settings `FILE_INDEX_MAX_FILES_PER_PASS` (25) and
+  `FILE_INDEX_MAX_BYTES_PER_PASS` (25 MB) bound one pass. A cursor in the
+  `file_index_state` system frame resumes a budget-exhausted sweep on the next
+  scheduler cycle; a complete pass resets it for a fresh sweep. The scheduler
+  runs the pass per account every `FILE_INDEX_INTERVAL_HOURS` (default 6; 0
+  disables the timer).
+- **Explicit Index now.** `POST /files/index?user_id=…`, CLI
+  `assistant files index [-u USER]`, and the Files page **Index now** button run
+  the same bounded pass and report indexed/skipped/stale counts (the button
+  refreshes the grid via `files-changed`). Opening the browser never triggers
+  indexing by itself.
+
 ## Sandbox rules
 
 - All ops route through `pipeline/filesystem.py`: `SANDBOX_ROOT = /app/data`,
@@ -477,12 +519,13 @@ relative to the sandbox root (`read_file("notes.md")`, `glob("mail/**/*.eml")`).
      --exclude='*.assistant-brain' --exclude='backups' ." \
     | tar xf - -C ~/Documents/Agent/Production
   ```
-- **Host-dropped files have no frame.** `glob` finds them, `read_file` resolves
-  them by path, and `list_files` lists them for a normal user call alongside file
-  frames, with `frame_id: null` and the relative `path` (the active account's
-  sandbox root scopes the disk scan). They still carry no memory until something
-  writes them through `apply_file_to_memory` (or a later indexing pass), so
-  memory/retrieval does not know them yet.
+- **Host-dropped files start without a frame.** `glob` finds them, `read_file`
+  resolves them by path, and `list_files` lists them for a normal user call
+  alongside file frames, with `frame_id: null` and the relative `path` (the
+  active account's sandbox root scopes the disk scan). Until the file-index pass
+  runs (scheduler timer or Index now), they carry no memory; indexing turns them
+  into ordinary `file_index` frames (see "Indexing files on disk") without
+  copying content into a slot.
 - **A host edit does not refresh memory.** `read_file` reads the current bytes, so
   an answer is current, but the cached `file_profile` / `file_size` (built at
   upload/write time) can lag until the file is written through the app again.
@@ -548,6 +591,13 @@ files with `frame_id: null` plus `download` frames.
 `frontend/src/utils/fileLinks.test.ts` + `components/chat/fileMentions.test.tsx`:
 path-aware mention links, duplicate basenames across folders, and unambiguous
 nested basenames.
+
+`assistant/tests/test_file_index.py`: indexing host-dropped files through the
+shared writer without content slots, hidden/symlink/reserved-`users/` exclusion,
+unchanged second-pass no-op, changed-file refresh, bounded cursor/resume,
+stale-frame reporting without pruning, oversized/binary skips, account-root
+scoping, and the scheduler helper. `test_files.py` also covers
+`POST /files/index` and the browser enrichment.
 
 `assistant/tests/test_append_search_file.py`: `append_file` creates then grows
 without reading, inserts a separator before a newline-less last line, and refuses
