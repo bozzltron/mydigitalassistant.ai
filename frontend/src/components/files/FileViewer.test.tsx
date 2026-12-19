@@ -85,6 +85,11 @@ describe('FileViewer', () => {
     expect(document.querySelector('.file-content-text')).toBeNull()
     // It is text, so it stays editable.
     expect(screen.queryByText('Edit')).not.toBeNull()
+    // And there is a one-click browser-tab launch that uses the sandboxed route.
+    const open = screen.getByText('Open in browser').closest('a')
+    expect(open?.getAttribute('href')).toBe('/html-preview?file=3')
+    expect(open?.getAttribute('target')).toBe('_blank')
+    expect(open?.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
   it('offers to open a PDF in a new tab instead of "no preview"', async () => {
@@ -313,5 +318,25 @@ describe('FileViewer path-aware file browser', () => {
       ),
     )
     expect(onPathChange).toHaveBeenCalledWith('characters/renamed.txt')
+  })
+})
+
+
+describe('FileViewer HTML browser tab', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('opens an untracked HTML file in the sandboxed browser-tab route', async () => {
+    vi.mocked(api.readRawFile).mockResolvedValue({
+      path: 'characters/report.html', name: 'report.html', file_ext: 'html',
+      file_size: 20, content: '<p>hi</p>', file_name: 'report.html', frame_id: null,
+    } as never)
+    render(() => <FileViewer filePath="characters/report.html" />)
+
+    await screen.findByText('report.html')
+    const open = screen.getByText('Open in browser').closest('a')
+    expect(open?.getAttribute('href')).toBe(
+      '/html-preview?path=characters%2Freport.html',
+    )
+    expect(open?.getAttribute('target')).toBe('_blank')
   })
 })

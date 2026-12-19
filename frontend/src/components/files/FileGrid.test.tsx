@@ -102,6 +102,34 @@ describe('FileGrid', () => {
     open.mockRestore()
   })
 
+  it('offers Open tab for tracked and untracked HTML files only', async () => {
+    vi.mocked(api.browseFiles).mockResolvedValue({
+      ...browse,
+      files: [
+        {
+          ...browse.files[0], name: 'report.html', path: 'characters/report.html',
+          file_name: 'report.html', file_ext: 'html', frame_id: 5,
+        },
+        {
+          ...browse.files[0], name: 'raw.htm', path: 'raw.htm',
+          file_name: 'raw.htm', file_ext: 'htm', frame_id: null,
+        },
+        browse.files[0],
+      ],
+    })
+    render(() => <FileGrid />)
+    await screen.findByText('report.html')
+
+    const links = screen.getAllByText('Open tab').map((el) => el.closest('a'))
+    expect(links).toHaveLength(2)
+    expect(links[0]?.getAttribute('href')).toBe(
+      '/html-preview?file=5&path=characters%2Freport.html',
+    )
+    expect(links[0]?.getAttribute('target')).toBe('_blank')
+    expect(links[0]?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(links[1]?.getAttribute('href')).toBe('/html-preview?path=raw.htm')
+  })
+
   it('selects a tracked file for the viewer and highlights it', async () => {
     const onFileSelect = vi.fn()
     render(() => <FileGrid onFileSelect={onFileSelect} selectedFileId="2" />)

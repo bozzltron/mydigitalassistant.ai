@@ -9,6 +9,7 @@ import { Toast } from '../ui/Toast';
 import { Modal } from '../ui/Modal';
 import { FileIcon, fileKind } from '../ui/Icons';
 import type { BrowserFile, BrowserFolder } from '../../types';
+import { htmlPreviewUrl, isHtmlFile } from '../../utils/filePreview';
 
 type PendingDelete =
   | { kind: 'file'; file: BrowserFile }
@@ -131,6 +132,9 @@ export const FileGrid = (props: {
   // The browser renders PDFs natively; a click opens one in a new tab rather
   // than selecting it into the (text-only) viewer.
   const isPdf = (file: BrowserFile) => (file.file_ext || '').toLowerCase() === 'pdf';
+
+  const isHtml = (file: BrowserFile) =>
+    isHtmlFile(file.file_ext, file.file_name || file.name);
 
   const fileDownloadUrl = (file: BrowserFile) =>
     file.frame_id != null
@@ -256,6 +260,18 @@ export const FileGrid = (props: {
                   <span class="file-date">{formatDate(file.modified)}</span>
                 </div>
                 <div class="file-cell file-actions-cell">
+                  <Show when={isHtml(file)}>
+                    <a
+                      class="btn-secondary file-open-browser"
+                      href={htmlPreviewUrl(file.frame_id, file.path)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open in browser tab"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Open tab
+                    </a>
+                  </Show>
                   <a
                     class="btn-secondary file-download"
                     href={fileDownloadUrl(file)}

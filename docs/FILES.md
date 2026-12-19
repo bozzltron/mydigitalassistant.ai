@@ -371,6 +371,16 @@ only place a value appears, and it is a count, not the file.
   blast radius here is the whole brain — with `AUTH_ENABLED=false` there is no
   auth in front of the API, and with it on the API is still reachable by the
   signed-in member.
+- **Open in browser (HTML only).** HTML/HTM rows and the viewer header expose a
+  link to `/html-preview?file=<frame_id>&path=<relative path>` (tracked) or
+  `/html-preview?path=<relative path>` (untracked) with
+  `target="_blank" rel="noopener noreferrer"`. The preview tab (`HtmlPreviewPage`)
+  re-reads the current bytes from disk and renders them in the same opaque-origin
+  sandboxed iframe/CSP described above; it never uses the API's raw inline route
+  as a top-level same-origin document. `/html-preview` is a page route outside the
+  `/files/` API prefix so Caddy/Vite/the backend SPA fallback all serve the app.
+- The in-place editor textarea fills the viewer panel's available vertical space
+  (`flex: 1; min-height: 0`) while the Save/Cancel row stays anchored below.
 - Deleting goes through a confirmation modal — the row button opens it; a file
   confirm calls `DELETE /files/{frame_id}` (tracked) or `DELETE /files/path`
   (untracked), and a folder confirm calls `DELETE /files/path?recursive=true`.

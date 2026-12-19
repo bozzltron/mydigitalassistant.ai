@@ -162,7 +162,7 @@
 
 .files-table-header {
   display: grid;
-  grid-template-columns: 2fr 1fr 1.5fr 170px;
+  grid-template-columns: 2fr 1fr 1.5fr 260px;
   padding: 0.75rem 1rem;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -180,7 +180,7 @@
 
 .file-item {
   display: grid;
-  grid-template-columns: 2fr 1fr 1.5fr 170px;
+  grid-template-columns: 2fr 1fr 1.5fr 260px;
   align-items: center;
   padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--border);
@@ -253,11 +253,12 @@
   display: flex;
   gap: 0.5rem;
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
 
-/* The download control is an <a> (so the browser saves the response), styled as
-   a button. */
-.file-download {
+/* Download/open controls are <a> elements styled as buttons. */
+.file-download,
+.file-open-browser {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
@@ -327,6 +328,7 @@
 
 .file-viewer {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -341,6 +343,7 @@
 
 .file-content {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -369,6 +372,8 @@
 .file-viewer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.5rem;
   flex-shrink: 0;
 }
@@ -393,7 +398,8 @@
 /* In-place editor: a monospace textarea and its Save/Cancel row. */
 .file-edit-textarea {
   width: 100%;
-  min-height: 320px;
+  flex: 1 1 auto;
+  min-height: 0;
   font-family: var(--mono);
   font-size: 0.85rem;
   line-height: 1.6;
@@ -619,11 +625,11 @@
   /* The viewer panel is a percentage, so it scales down on its own; only the
      table columns need a narrower definition here. */
   .files-table-header {
-    grid-template-columns: 2fr 0.8fr 1fr 150px;
+    grid-template-columns: 2fr 0.8fr 1fr 230px;
   }
   
   .file-item {
-    grid-template-columns: 2fr 0.8fr 1fr 150px;
+    grid-template-columns: 2fr 0.8fr 1fr 230px;
   }
 }
 
@@ -825,4 +831,52 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+
+/* Full-page HTML preview tab: the sandboxed iframe fills the viewport below a
+   slim title bar. The iframe is opaque-origin and CSP-locked by sandboxedHtml. */
+.html-preview-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.html-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.html-preview-header h1 {
+  margin: 0;
+  font-size: 1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.html-preview-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+
+.html-preview-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--text-dim);
 }

@@ -10,6 +10,7 @@ import {
 import DOMPurify from 'dompurify';
 import { renderMarkdown } from '../../utils/markdown';
 import { sandboxedHtml } from '../../utils/htmlPreview';
+import { htmlPreviewUrl, isHtmlFile } from '../../utils/filePreview';
 import { Toast } from '../ui/Toast';
 import { Modal } from '../ui/Modal';
 import { FileIcon, fileKind } from '../ui/Icons';
@@ -292,6 +293,20 @@ export const FileViewer = (props: {
               </Show>
               <Show when={isMarkdown() || isText() || isHtml() || isDocx() || isPdf()}>
                 <button class="btn-secondary" onClick={printDocument}>Print</button>
+              </Show>
+              <Show when={isHtmlFile(ext(), displayName())}>
+                <a
+                  class="btn-secondary file-open-browser"
+                  href={htmlPreviewUrl(
+                    props.fileId ?? null,
+                    fileData()?.path || props.filePath || null,
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open in browser tab"
+                >
+                  Open in browser
+                </a>
               </Show>
               <button class="btn-secondary" onClick={copyName}>Copy name</button>
               <button class="btn-secondary" onClick={openRename}>Rename</button>
