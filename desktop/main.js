@@ -13,7 +13,8 @@ const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = 
 const { autoUpdater } = require('electron-updater')
 
 const { createStack } = require('./lib/stack')
-const { checkOllama } = require('./lib/ollama')
+const { checkDocker, findDockerExecutable } = require('./lib/setup')
+const { checkOllama, pullModel, REQUIRED_MODELS } = require('./lib/ollama')
 const { provisionStack } = require('./lib/provision')
 const { createUpdater, summarise, shouldAnnounceOnLaunch } = require('./lib/updates')
 
@@ -27,16 +28,14 @@ const BRAIN_VOLUME = 'mydigitalassistantai_assistant-data'
 
 const ASSETS = path.join(__dirname, 'assets')
 
-// Set by prepareBackend() before anything touches Docker.
 let stack = null
 let composeFile = ENV_COMPOSE || ''
 let composeCwd = ENV_COMPOSE ? path.dirname(ENV_COMPOSE) : ''
-let stackNote = ''
-let ollamaState = { ok: null, error: '' }
+let dockerCommand = 'docker'
 
 async function volumeExists(name) {
   try {
-    await run('docker', ['volume', 'inspect', name])
+    await run(dockerCommand, ['volume', 'inspect', name], { timeout: 10_000 })
     return true
   } catch {
     return false
@@ -48,14 +47,26 @@ async function volumeExists(name) {
  *
  * Order: an explicit COMPOSE_FILE, then a checkout (someone developing), then
  * the stack bundled with the app, copied into the user's data directory.
+ *
+ * Called from boot() after the Docker check, so `volumeExists` only asks a
+ * working daemon. That matters: asking while Docker is unavailable would treat
+ * every failure as "no brain volume" and write an empty-key `.env` beside an
+ * existing brain.
+ *
+ * Returns `{ needsKey, envPath }`; the caller shows the setup page and refuses
+ * to run compose when a key is needed.
  */
 async function prepareBackend() {
-  if (ENV_COMPOSE) return
+  if (ENV_COMPOSE) {
+    composeFile = ENV_COMPOSE
+    composeCwd = path.dirname(ENV_COMPOSE)
+    return { needsKey: false, envPath: '' }
+  }
   const repoCompose = path.resolve(__dirname, '..', 'docker-compose.prod.yml')
   if (!app.isPackaged && fs.existsSync(repoCompose)) {
     composeFile = repoCompose
     composeCwd = path.dirname(repoCompose)
-    return
+    return { needsKey: false, envPath: '' }
   }
 
   const sourceDir = app.isPackaged
@@ -70,28 +81,101 @@ async function prepareBackend() {
   })
   composeFile = result.composeFile
   composeCwd = result.cwd
-  if (result.needsKey) {
-    stackNote = [
-      'A brain already exists in the ' + BRAIN_VOLUME + ' volume, but no DB_KEY was found.',
+  if (result.created) log(`provisioned the bundled stack at ${targetDir}`)
+  const envPath = path.join(targetDir, '.env')
+  if (!result.needsKey) return { needsKey: false, envPath }
+  return {
+    needsKey: true,
+    envPath,
+    message: [
+      `A brain already exists in the ${BRAIN_VOLUME} volume, but no DB_KEY was found.`,
       '',
       'Starting without it would fail to open that brain — or, worse, create a second one beside it.',
       '',
-      `Open ${path.join(targetDir, '.env')} and set DB_KEY to the key that brain was created with, then press Check again.`,
-    ].join('\n')
+      `Open ${envPath} and set DB_KEY to the key that brain was created with, then press Check again.`,
+    ].join('\n'),
   }
-  if (result.created) log(`provisioned the bundled stack at ${targetDir}`)
 }
 
 let mainWindow = null
 let updater = null
 let tray = null
 let booting = false
-let lastStatus = 'unknown'
-let currentTail = '' 
+let view = 'none' // none | setup | app
+let setupState = initialSetupState()
+
+function initialSetupState() {
+  return {
+    phase: 'checking', // checking | blocked | ready | error
+    docker: { state: 'checking', message: 'Checking for Docker…', error: '', memoryWarning: '' },
+    backend: { state: 'waiting', message: 'Waiting for Docker…', output: '' },
+    ollama: {
+      state: 'waiting',
+      message: 'Waiting for the backend…',
+      error: '',
+      models: 0,
+      missing: [],
+      required: [...REQUIRED_MODELS],
+    },
+    needsKey: { active: false, path: '', message: '' },
+    pulling: null,
+    pullError: '',
+    fatal: '',
+  }
+}
 
 function log(message) {
   // Deliberately local only: no telemetry, and no log shipping.
   console.log(`[desktop] ${message}`)
+}
+
+function snapshotSetup() {
+  return JSON.parse(JSON.stringify(setupState))
+}
+
+function broadcastSetup() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  try {
+    mainWindow.webContents.send('setup:update', snapshotSetup())
+  } catch {
+    // The page may be mid-navigation; it asks for getState on load anyway.
+  }
+}
+
+function ollamaSnapshot(result) {
+  const required = [...REQUIRED_MODELS]
+  if (result.ok) {
+    return {
+      state: 'ready',
+      message: `Ollama is ready (${result.models} models available).`,
+      error: '',
+      models: result.models,
+      missing: [],
+      required,
+    }
+  }
+  const missing = Array.isArray(result.missing) ? result.missing : required
+  if (result.running === false) {
+    return {
+      state: 'not-reachable',
+      message: 'Ollama is not installed, or it is not running on this machine.',
+      error: result.error || '',
+      models: 0,
+      missing,
+      required,
+    }
+  }
+  return {
+    state: result.models === 0 ? 'no-models' : 'missing-models',
+    message:
+      result.models === 0
+        ? 'Ollama is running but has no models pulled.'
+        : `Ollama is running but is missing ${missing.length} required model${missing.length === 1 ? '' : 's'}.`,
+    error: result.error || '',
+    models: result.models || 0,
+    missing,
+    required,
+  }
 }
 
 function createWindow() {
@@ -114,6 +198,7 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => mainWindow.show())
   mainWindow.on('closed', () => {
     mainWindow = null
+    view = 'none'
   })
 
   // Links the app marks as external open in the real browser; anything local
@@ -125,108 +210,141 @@ function createWindow() {
   })
 }
 
-async function setSplashText(text) {
-  if (!mainWindow) return
-  const escaped = JSON.stringify(text)
-  try {
-    await mainWindow.webContents.executeJavaScript(
-      `document.getElementById('status').textContent = ${escaped}`
-    )
-  } catch {
-    // The splash may already have been replaced by the app; nothing to update.
-  }
+async function showSetup(force = false) {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (!force && view === 'setup') return
+  view = 'setup'
+  await mainWindow.loadFile(path.join(ASSETS, 'setup.html'))
 }
 
-async function showSplash(text) {
-  if (!mainWindow) return
-  await mainWindow.loadFile(path.join(ASSETS, 'splash.html'))
-  await setSplashText(text)
-}
-
-async function showSplashTail(text) {
-  if (!mainWindow) return
-  try {
-    await mainWindow.webContents.executeJavaScript(
-      `(() => { const el = document.getElementById('tail'); if (el) el.textContent = ${JSON.stringify(
-        text
-      )}; })()`
-    )
-  } catch {
-    // Splash already replaced by the app.
-  }
-}
-
-async function showFailure(message) {
-  if (!mainWindow) return
-  currentTail = stack.output
-  await mainWindow.loadFile(path.join(ASSETS, 'error.html'))
-  try {
-    await mainWindow.webContents.executeJavaScript(
-      `(() => {
-        document.getElementById('detail').textContent = ${JSON.stringify(message)};
-        const tail = document.getElementById('tail');
-        if (tail) tail.textContent = ${JSON.stringify(currentTail)};
-        const showTail = document.getElementById('tail-wrap');
-        if (showTail) showTail.hidden = ${JSON.stringify(!currentTail)};
-      })()`
-    )
-  } catch {
-    // The page failed to load too; the window is still better than nothing.
-  }
+async function openApp() {
+  if (!mainWindow || mainWindow.isDestroyed()) return false
+  view = 'app'
+  await mainWindow.loadURL(APP_URL)
+  return true
 }
 
 async function boot() {
-  if (booting || !stack) return
+  if (booting) return snapshotSetup()
+  // A model download is a deliberate long operation; don't let a re-check clear
+  // its progress. The page disables the button while pulling too.
+  if (setupState.pulling) return snapshotSetup()
   booting = true
+  setupState = initialSetupState()
+  setupState.pullError = ''
+  broadcastSetup()
+  updateTray()
   try {
-    await showSplash('Starting the assistant…')
+    await showSetup()
 
-    if (stackNote) {
-      await showFailure(stackNote)
-      return
+    // 1. Docker. Distinguish missing / stopped / permission / compose-missing.
+    // Re-resolve the CLI every time: a Finder-launched app has a minimal PATH,
+    // and the user may just have installed Docker and pressed Check again.
+    dockerCommand = findDockerExecutable() || 'docker'
+    const docker = await checkDocker({ docker: dockerCommand })
+    setupState.docker = {
+      ...docker,
+      message: docker.message,
+      memoryWarning: docker.memoryWarning || '',
+    }
+    broadcastSetup()
+    updateTray()
+    if (!docker.ok) {
+      setupState.phase = 'blocked'
+      setupState.backend = {
+        state: 'waiting',
+        message: 'Docker must be ready first.',
+        output: '',
+      }
+      setupState.ollama = {
+        ...setupState.ollama,
+        state: 'waiting',
+        message: 'Docker must be ready first.',
+      }
+      broadcastSetup()
+      updateTray()
+      return snapshotSetup()
     }
 
+    // 2. Provision the bundled stack (only now is `volume inspect` meaningful).
+    const prep = await prepareBackend()
+    if (prep.needsKey) {
+      setupState.needsKey = { active: true, path: prep.envPath, message: prep.message }
+      setupState.phase = 'blocked'
+      setupState.backend = {
+        state: 'needs-key',
+        message: 'A DB_KEY is needed for the existing brain.',
+        output: '',
+      }
+      setupState.ollama = {
+        ...setupState.ollama,
+        state: 'waiting',
+        message: 'Backend must be ready first.',
+      }
+      broadcastSetup()
+      updateTray()
+      return snapshotSetup()
+    }
+    setupState.needsKey = { active: false, path: '', message: '' }
+
+    // 3. Start or observe the backend container.
+    stack = createStack({
+      container: CONTAINER,
+      composeFile,
+      cwd: composeCwd,
+      dockerBin: dockerCommand,
+    })
+    setupState.backend = { state: 'starting', message: 'Starting the backend container…', output: '' }
+    broadcastSetup()
     const result = await stack.ensure({
       onStatus: ({ message }) => {
-        void setSplashText(message)
-        void showSplashTail(stack.output)
+        setupState.backend = { state: 'starting', message, output: stack.output }
+        broadcastSetup()
       },
     })
-
-    if (result.status !== 'healthy') {
-      lastStatus = result.status
-      updateTray()
-      log(`backend not healthy: ${result.status}`)
-      await showFailure(
-        [
-          result.error || stack.describe(result.status),
-          '',
-          `Container: ${CONTAINER}`,
-          `Compose file: ${composeFile || '(not resolved yet)'}`,
-          '',
-          'Fix it, then File → Reload.',
-        ].join('\n')
-      )
-      return
+    setupState.backend = {
+      state: result.status,
+      message: result.error || stack.describe(result.status),
+      output: stack.output,
     }
-
-    lastStatus = 'healthy'
+    broadcastSetup()
     updateTray()
-    if (result.started) log(`backend started in ${result.seconds.toFixed(1)}s`)
-    await mainWindow.loadURL(APP_URL)
-
-    // The container can be healthy while Ollama is down: the app would load and
-    // every message would fail. Say so once, with the fix.
-    ollamaState = await checkOllama()
-    if (!ollamaState.ok) {
-      log(`ollama unavailable: ${ollamaState.error}`)
-      void dialog.showMessageBox({
-        type: 'warning',
-        title: 'Ollama is not available',
-        message: 'The window is up, but chat needs Ollama running on this machine.',
-        detail: `${ollamaState.error}\n\nStart Ollama (127.0.0.1:11434), then File → Reload.`,
-      })
+    if (result.status !== 'healthy') {
+      setupState.phase = 'blocked'
+      setupState.ollama = {
+        ...setupState.ollama,
+        state: 'waiting',
+        message: 'Backend must be ready first.',
+      }
+      broadcastSetup()
+      updateTray()
+      return snapshotSetup()
     }
+
+    // 4. Ollama on the host: running, and carrying the required models.
+    setupState.ollama = {
+      ...setupState.ollama,
+      state: 'checking',
+      message: 'Checking Ollama…',
+      error: '',
+    }
+    broadcastSetup()
+    const ollama = await checkOllama()
+    setupState.ollama = ollamaSnapshot(ollama)
+    broadcastSetup()
+    updateTray()
+    if (!ollama.ok) {
+      setupState.phase = 'blocked'
+      broadcastSetup()
+      updateTray()
+      return snapshotSetup()
+    }
+
+    // 5. Ready: open the assistant.
+    setupState.phase = 'ready'
+    broadcastSetup()
+    updateTray()
+    await openApp()
 
     if (FEED_URL) {
       const state = await updater.check()
@@ -234,10 +352,14 @@ async function boot() {
     }
   } catch (err) {
     log(`boot failed: ${err?.message || err}`)
-    await showFailure(String(err?.message || err))
+    setupState.phase = 'error'
+    setupState.fatal = String(err?.message || err)
+    broadcastSetup()
+    updateTray()
   } finally {
     booting = false
   }
+  return snapshotSetup()
 }
 
 async function promptUpdate(state) {
@@ -288,7 +410,13 @@ async function stopBackend() {
   if (!stack) return
   const result = await stack.stop()
   if (result.stopped) {
-    lastStatus = 'missing'
+    setupState.phase = 'blocked'
+    setupState.backend = {
+      state: 'missing',
+      message: 'The backend was stopped. Press Check again to start it.',
+      output: stack.output,
+    }
+    broadcastSetup()
     updateTray()
   }
   await dialog.showMessageBox({
@@ -297,6 +425,21 @@ async function stopBackend() {
   })
 }
 
+function traySummary() {
+  if (setupState.phase === 'ready') return 'Backend is running.'
+  if (setupState.phase === 'checking') return 'Starting the assistant…'
+  if (setupState.needsKey?.active) return 'Setup: DB_KEY needed'
+  if (setupState.docker && setupState.docker.state !== 'docker-ready') {
+    return setupState.docker.message || 'Docker is not ready.'
+  }
+  if (setupState.backend && !['healthy', 'unknown'].includes(setupState.backend.state)) {
+    return setupState.backend.message || 'Backend is not ready.'
+  }
+  if (setupState.ollama && setupState.ollama.state !== 'ready') {
+    return setupState.ollama.error || setupState.ollama.message || 'Ollama is not ready.'
+  }
+  return 'Setup needed.'
+}
 
 /**
  * The stack outlives the window (the browser shares it), so its state needs a
@@ -305,28 +448,38 @@ async function stopBackend() {
  */
 function updateTray() {
   if (!tray) return
-  const state = lastStatus
-  tray.setToolTip(`MyDigitalAssistant — ${stack.describe(state)}`)
+  const summary = traySummary()
+  tray.setToolTip(`MyDigitalAssistant — ${summary}`)
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: stack.describe(state), enabled: false },
+      { label: summary, enabled: false },
       { type: 'separator' },
       { label: 'Show window', click: () => showWindow() },
+      {
+        label: 'Setup…',
+        click: () => void openSetup(),
+      },
       {
         label: 'Backend details…',
         click: () =>
           void dialog.showMessageBox({
             type: 'info',
             title: 'Backend',
-            message: stack.describe(state),
+            message: summary,
             detail: [
-              `State: ${state}`,
+              `Phase: ${setupState.phase}`,
+              `Docker: ${setupState.docker?.state || 'unknown'}${setupState.docker?.message ? ` — ${setupState.docker.message}` : ''}`,
               `Container: ${CONTAINER}`,
               `Compose: ${composeFile || '(not resolved yet)'}`,
+              setupState.needsKey?.active ? `DB_KEY: ${setupState.needsKey.message}` : '',
+              setupState.ollama && setupState.ollama.state !== 'ready'
+                ? `Ollama: ${setupState.ollama.error || setupState.ollama.message}`
+                : '',
               '',
-              ollamaState.ok === false ? `Ollama: ${ollamaState.error}` : '',
-              stack.output || '(no Docker output yet)',
-            ].join('\n'),
+              stack?.output || '(no Docker output yet)',
+            ]
+              .filter((line) => line !== null)
+              .join('\n'),
           }),
       },
       { type: 'separator' },
@@ -349,15 +502,30 @@ function createTray() {
 }
 
 /**
- * Open the app's settings panel. The panel lives in the chat page's top bar, so
- * the surface is `/?settings=1`; a full load is deliberate — it works even when
- * the window is showing the backend-error page.
+ * Open the app's settings panel. The readiness screen is where a user who is
+ * not set up yet should land instead.
  */
 function openSettings() {
   showWindow()
   if (!mainWindow) return
+  if (setupState.phase !== 'ready') {
+    void openSetup()
+    return
+  }
   const base = APP_URL.endsWith('/') ? APP_URL : `${APP_URL}/`
+  view = 'app'
   void mainWindow.loadURL(`${base}?settings=1`)
+}
+
+async function openSetup() {
+  if (!mainWindow) {
+    createWindow()
+    await boot()
+    if (!mainWindow) return
+  }
+  showWindow()
+  await showSetup(true)
+  broadcastSetup()
 }
 
 function showWindow() {
@@ -372,9 +540,39 @@ function showWindow() {
 }
 
 function registerIpc() {
-  ipcMain.handle('backend:retry', async () => {
+  ipcMain.handle('setup:get', () => snapshotSetup())
+  ipcMain.handle('setup:run', async () => {
     await boot()
-    return lastStatus
+    return snapshotSetup()
+  })
+  ipcMain.handle('setup:open-app', () => openApp())
+  ipcMain.handle('ollama:pull', async (_event, model) => {
+    if (typeof model !== 'string' || !REQUIRED_MODELS.includes(model)) {
+      return { ok: false, error: 'That model is not in the required model list.' }
+    }
+    if (setupState.pulling) {
+      return { ok: false, error: 'A model download is already in progress.' }
+    }
+    setupState.pullError = ''
+    setupState.pulling = { model, status: 'Starting…', percent: null, error: '' }
+    broadcastSetup()
+    try {
+      await pullModel({
+        model,
+        onProgress: (progress) => {
+          setupState.pulling = { model, ...progress, error: '' }
+          broadcastSetup()
+        },
+      })
+      setupState.pulling = null
+      await boot()
+      return { ok: true }
+    } catch (err) {
+      setupState.pulling = null
+      setupState.pullError = String(err?.message || err)
+      broadcastSetup()
+      return { ok: false, error: setupState.pullError }
+    }
   })
   ipcMain.handle('shell:open-external', async (_event, url) => {
     // Only http(s): the local pages must not be able to launch anything else.
@@ -400,6 +598,10 @@ function buildMenu() {
     label: 'Settings…',
     accelerator: 'CmdOrCtrl+,',
     click: () => openSettings(),
+  }
+  const setupItem = {
+    label: 'Setup…',
+    click: () => void openSetup(),
   }
 
   const template = [
@@ -451,6 +653,7 @@ function buildMenu() {
     {
       label: 'Help',
       submenu: [
+        setupItem,
         { label: 'Settings…', click: () => openSettings() },
         { label: 'Open the credits page', click: () => void shell.openExternal(`${APP_URL}credits`) },
         updateItem,
@@ -483,8 +686,6 @@ if (!app.requestSingleInstanceLock()) {
     })
     buildMenu()
     registerIpc()
-    await prepareBackend()
-    stack = createStack({ container: CONTAINER, composeFile, cwd: composeCwd })
     createWindow()
     createTray()
     await boot()
@@ -500,8 +701,10 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-    void boot()
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+      void boot()
+    }
   })
 
   // Leaving the stack running on quit is deliberate: the browser path shares

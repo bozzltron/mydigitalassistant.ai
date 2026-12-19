@@ -85,6 +85,7 @@ function createStack({
   container,
   composeFile,
   cwd,
+  dockerBin = 'docker',
   docker = new Docker(),
   run = runFile,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -132,10 +133,14 @@ function createStack({
     }
 
     const startedAt = Date.now()
-    onStatus({ phase: 'starting', message: describe(before) })
+    // This is the first run's slow step: pulling the 1.81 GB image. It is a
+    // download, not a health failure, so its duration must not consume the
+    // health timeout below — a slow pull used to report `timeout` after the
+    // pull had succeeded.
+    onStatus({ phase: 'starting', message: 'Starting the backend container…' })
 
     try {
-      const { stdout, stderr } = await run('docker', ['compose', '-f', composeFile, 'up', '-d'], {
+      const { stdout, stderr } = await run(dockerBin, ['compose', '-f', composeFile, 'up', '-d'], {
         cwd,
       })
       remember(`${stdout || ''}${stderr || ''}`)
@@ -149,7 +154,8 @@ function createStack({
       }
     }
 
-    while (Date.now() - startedAt < timeout) {
+    const pollStartedAt = Date.now()
+    while (Date.now() - pollStartedAt < timeout) {
       const now = await status()
       if (now === 'healthy') {
         return { status: now, started: true, seconds: (Date.now() - startedAt) / 1000 }
@@ -168,7 +174,7 @@ function createStack({
 
   async function stop() {
     try {
-      const { stdout, stderr } = await run('docker', ['compose', '-f', composeFile, 'stop'], {
+      const { stdout, stderr } = await run(dockerBin, ['compose', '-f', composeFile, 'stop'], {
         cwd,
       })
       remember(`${stdout || ''}${stderr || ''}`)

@@ -55,7 +55,7 @@ test('an existing .env is never overwritten', async () => {
   assert.match(env, /SEARXNG_SECRET=keep-me/)
 })
 
-test('an existing brain with no key refuses to start instead of creating a second one', async () => {
+test('an existing brain with no key refuses to start, and leaves a .env to edit', async () => {
   const { source, target } = await fixture()
   const result = await provisionStack({
     sourceDir: source,
@@ -65,8 +65,33 @@ test('an existing brain with no key refuses to start instead of creating a secon
   })
 
   assert.equal(result.needsKey, true)
+  // The message tells the user to open this path and set DB_KEY, so it must
+  // exist; starting is still refused by the caller until the key is in it.
+  assert.equal(result.created, true)
+  const env = await fs.readFile(path.join(target, '.env'), 'utf8')
+  assert.equal(readValue(env, 'DB_KEY'), '')
+})
+
+test('an existing .env with an empty key and a brain still needs the key', async () => {
+  const { source, target } = await fixture()
+  await fs.mkdir(target, { recursive: true })
+  await fs.writeFile(path.join(target, '.env'), 'DB_KEY=\nSEARXNG_SECRET=keep-me\n')
+
+  const result = await provisionStack({ sourceDir: source, targetDir: target, volumeExists: async () => true })
+  assert.equal(result.needsKey, true)
   assert.equal(result.created, false)
-  await assert.rejects(fs.access(path.join(target, '.env')), 'no .env is written')
+  const env = await fs.readFile(path.join(target, '.env'), 'utf8')
+  assert.match(env, /SEARXNG_SECRET=keep-me/)
+})
+
+test('a key added to an existing .env is honoured on the retry', async () => {
+  const { source, target } = await fixture()
+  await fs.mkdir(target, { recursive: true })
+  await fs.writeFile(path.join(target, '.env'), 'DB_KEY=added-by-owner\nSEARXNG_SECRET=keep-me\n')
+
+  const result = await provisionStack({ sourceDir: source, targetDir: target, volumeExists: async () => true })
+  assert.equal(result.needsKey, false)
+  assert.equal(result.created, false)
 })
 
 test('an existing brain with a supplied key provisions normally', async () => {

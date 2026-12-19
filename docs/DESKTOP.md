@@ -114,27 +114,35 @@ update check; the assistant itself is unchanged behind it.
 
 - **Window** on `https://localhost:8444/` (prod). `APP_URL` overrides it.
 - **Docker**: reads the engine through its API (`dockerode`), not by parsing CLI
-  text, and runs `docker compose up -d` when the container is not healthy. The
-  states live in one table (`healthy`, `starting`, `unhealthy`, `missing`,
-  `docker-unavailable`, `failed`, `timeout`) that the splash, the error page and
-  the tray all read. A bounded (`40`-line) tail of Docker's own output travels
-  with the failure, so a broken pull explains itself without a terminal. The
-  error page offers the three installers and a **Check again** button; the app
-  never installs Docker itself. Quitting leaves the stack running, because the
-  browser path shares it; `File → Stop Backend…` and the tray are the deliberate
-  stop.
+  text, and runs `docker compose up -d` when the container is not healthy. Readiness
+  is checked by `lib/setup.js` first: the `docker` CLI, the Compose plugin and the
+  daemon are separate states (`docker-missing`, `compose-missing`, `docker-stopped`,
+  `docker-permission`, `docker-ready`), and a `docker info` memory probe warns below
+  the README's 8 GB recommendation. The Docker CLI is resolved from PATH plus
+  well-known install locations on every check, so a Finder-launched app with a minimal
+  PATH still finds Docker Desktop's CLI and can start working after a fresh install. The backend states live in one table
+  (`healthy`, `starting`, `unhealthy`, `missing`, `docker-unavailable`, `failed`,
+  `timeout`) that the setup page and the tray both read. A bounded (`40`-line) tail
+  of Docker's own output travels with the failure, so a broken pull explains itself
+  without a terminal. The setup page links Docker Desktop and Docker Engine and
+  offers **Check again**; the app never installs Docker itself. The
+  first image pull is outside the health timeout — its duration is a download, not
+  a failed start. Quitting leaves the stack running, because the browser path shares
+  it; `File → Stop Backend…` and the tray are the deliberate stop.
 - **Updates**: `electron-updater` against `UPDATE_FEED_URL`. Unset — the default —
   means the app makes no update request at all, and the menu says so. Set, it
   checks once at launch and from the menu, then: available → prompt → download
   with progress → "Restart and install". If the install cannot run (unsigned
   macOS), the download is revealed in Finder instead of failing silently.
 - **Menu**: Reload, Open in Browser, Stop Backend, the standard edit roles (the
-  webview needs them for copy/paste), and Check for Updates.
-- **Tray**: the backend's state and a details dialog (state, container, compose
-  path, Docker's output), Check for updates, Stop backend, Show window. The stack
-  outlives the window, so its status needs a surface that is not a window.
-- **Preload**: one narrow bridge (`retry`, `openExternal`, `target`) used only by
-  the two local pages. The SPA loaded over HTTPS gets nothing from it.
+  webview needs them for copy/paste), Settings, Setup… and Check for Updates.
+- **Tray**: the readiness summary and a details dialog (phase, Docker, container,
+  compose path, Ollama, Docker's output), Setup…, Check for updates, Stop backend,
+  Show window. The stack outlives the window, so its status needs a surface that is
+  not a window.
+- **Preload**: one narrow bridge (`getState`, `run`, `openApp`, `pullModel`,
+  `openExternal`, `target`, `onUpdate`) used only by the local setup page. The SPA
+  loaded over HTTPS gets nothing from it.
 
 Measured artifacts from `npm run dist:mac` on this host:
 
@@ -144,9 +152,10 @@ Measured artifacts from `npm run dist:mac` on this host:
 | `.dmg` | 108 MB |
 | `.zip` (what the updater downloads) | 105 MB |
 
-Tests: 17 `node --test` cases over the two modules with logic — Docker health
-and start/timeout/failure, and the update state machine including "no feed means
-no request". They run in `scripts/agent-gates.sh --desktop` and in `--full`.
+Tests: `node --test` cases over the modules with logic — Docker readiness, health,
+start/timeout/failure, required model names and pull progress, provisioning and the
+update state machine including "no feed means no request". They run in
+`scripts/agent-gates.sh --desktop` and in `--full`.
 
 ### Standalone install (shipped 2026-12-10)
 
@@ -162,10 +171,12 @@ The `.dmg` no longer needs a checkout:
 - the bundled `Caddyfile` uses `tls internal`, so there are no certificate files
   to generate on the machine;
 - `.env` is written once, with a generated `SEARXNG_SECRET`, and **never
-  overwritten** — it holds `DB_KEY`;
-- if a brain volume already exists and no `DB_KEY` is available, the app
-  **refuses to start** and names the file to edit, rather than creating a second,
-  empty brain beside the real one;
+  overwritten** — it holds `DB_KEY`; the volume check only runs after Docker is
+  ready, so an unavailable daemon cannot be mistaken for "no brain";
+- if a brain volume already exists and no `DB_KEY` is available, provisioning
+  writes `.env` with `DB_KEY=` blank, the app **refuses to start** and names the
+  file to edit, and **Check again** re-reads that file, rather than creating a
+  second empty brain beside it;
 - `.github/workflows/desktop-release.yml` builds mac/win/linux on a `desktop-v*`
   tag, fails if electron-builder produced no `latest*.yml`, and attaches the
   artifacts to the release with `gh`;
@@ -173,8 +184,14 @@ The `.dmg` no longer needs a checkout:
 ### Ollama
 
 The container can be healthy while Ollama is down, so the shell probes
-`127.0.0.1:11434/api/tags` after the window loads and says what to start. A
-reachable Ollama with zero models is reported as its own case.
+`127.0.0.1:11434/api/tags` before opening the assistant. The probe checks the
+required model **names** (`qwen4:35b-a3b-q4_K_M`, `qwen3.5:4b`,
+`qwen3-embedding:0.6b`, `tev1:0.8b`), not just whether any model exists: zero
+models, unrelated models and a missing required model are separate states. The
+setup page links Ollama's download, lists each missing model with a **Pull** button
+that calls Ollama's own `/api/pull` with streaming progress (no shell command), and
+states the ~41 GB disk cost. The page is reachable again from **Help → Setup…** and
+the tray; `File → Reload` re-runs the checks.
 
 ### Shipping it
 
@@ -189,7 +206,8 @@ reachable Ollama with zero models is reported as its own case.
    attaches the artifacts to a GitHub Release.
 
 First-run cost, measured: the image is **1.81 GB**, so a fresh install waits for
-that pull once. Pin a version by setting `ASSISTANT_IMAGE` in
+that pull once; the setup page stays on it and the time is not counted against the
+container health timeout. Pin a version by setting `ASSISTANT_IMAGE` in
 `userData/backend/.env` instead of following `:latest`.
 
 Not done in P6b:

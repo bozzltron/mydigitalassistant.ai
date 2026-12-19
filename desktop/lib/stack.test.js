@@ -184,3 +184,61 @@ test('docker being unavailable is reported, not guessed at', async () => {
   assert.equal(result.status, 'docker-unavailable')
   assert.match(result.error, /Docker is not running/)
 })
+
+test('a slow first compose up is not counted against the health timeout', async () => {
+  let inspects = 0
+  const stack = createStack({
+    container: 'x',
+    composeFile: 'compose.yml',
+    cwd: '.',
+    timeoutMs: 15,
+    intervalMs: 1,
+    docker: {
+      getContainer: () => ({
+        inspect: async () => {
+          inspects += 1
+          if (inspects === 1) throw notFound()
+          return { State: { Health: { Status: 'healthy' } } }
+        },
+      }),
+    },
+    run: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      return { stdout: 'pulled image\n' }
+    },
+  })
+  const result = await stack.ensure()
+  assert.equal(result.status, 'healthy', 'the pull time must not consume the health timeout')
+})
+
+
+test('compose is invoked through the resolved docker binary', async () => {
+  const calls = []
+  let up = false
+  const stack = createStack({
+    container: 'x',
+    composeFile: 'compose.yml',
+    cwd: '.',
+    dockerBin: '/custom/docker',
+    docker: {
+      getContainer: () => ({
+        inspect: async () => {
+          if (!up) {
+            up = true
+            throw notFound()
+          }
+          return { State: { Health: { Status: 'healthy' } } }
+        },
+      }),
+    },
+    run: async (cmd, args) => {
+      calls.push(`${cmd} ${args.join(' ')}`)
+      return { stdout: '' }
+    },
+  })
+  const result = await stack.ensure()
+  assert.equal(result.status, 'healthy')
+  assert.ok(calls.some((c) => c.startsWith('/custom/docker compose -f compose.yml up -d')))
+  await stack.stop()
+  assert.ok(calls.some((c) => c.startsWith('/custom/docker compose -f compose.yml stop')))
+})

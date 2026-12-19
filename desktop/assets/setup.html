@@ -1,0 +1,381 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>MyDigitalAssistant setup</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { min-height: 100%; margin: 0; }
+      body {
+        display: flex; justify-content: center; padding: 2.5rem 2rem;
+        background: #0f1113; color: #e6e6e6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      }
+      main { max-width: 46rem; width: 100%; }
+      .mark { font-size: 0.95rem; font-weight: 600; color: #14b8a6; letter-spacing: 0.01em; }
+      h1 { font-size: 1.25rem; margin: 0.35rem 0 0.5rem; }
+      .lead { color: #9aa0a6; line-height: 1.5; margin: 0 0 1.5rem; }
+      .step {
+        border: 1px solid #24292d; border-radius: 10px; padding: 1rem 1.15rem;
+        margin: 0 0 0.8rem; background: #14181a;
+      }
+      .step-head { display: flex; align-items: center; gap: 0.65rem; }
+      .step-head h2 { font-size: 0.98rem; margin: 0; flex: 1; }
+      .badge {
+        font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.5rem;
+        border-radius: 999px; background: #24292d; color: #9aa0a6; white-space: nowrap;
+      }
+      .badge.ok { background: #123b36; color: #2dd4bf; }
+      .badge.bad { background: #3b1d1d; color: #f47070; }
+      .badge.wait { background: #33301a; color: #e6c76a; }
+      .step p { color: #b6bcc0; line-height: 1.45; margin: 0.55rem 0 0; font-size: 0.88rem; }
+      #key-message { white-space: pre-line; }
+      .step p.muted { color: #7f878d; font-size: 0.82rem; }
+      .step p.warn { color: #e6c76a; }
+      .step p.error { color: #f47070; }
+      .links { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 0.6rem; }
+      .links a { color: #14b8a6; text-decoration: none; font-size: 0.84rem; }
+      .links a:hover { text-decoration: underline; }
+      code { background: #171a1c; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.82em; color: #cfd3d6; }
+      pre {
+        white-space: pre-wrap; word-break: break-word; background: #171a1c;
+        border: 1px solid #2a2f33; border-radius: 8px; padding: 0.75rem;
+        font-size: 0.75rem; line-height: 1.45; color: #cfd3d6;
+        max-height: 12rem; overflow: auto; margin: 0.6rem 0 0;
+      }
+      ul.models { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+      ul.models li {
+        display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0;
+        border-top: 1px solid #202528; font-size: 0.84rem;
+      }
+      ul.models li:first-child { border-top: 0; }
+      ul.models li code { flex: 1; }
+      .progress { margin-top: 0.65rem; }
+      .progress-track { height: 6px; background: #24292d; border-radius: 999px; overflow: hidden; margin-top: 0.35rem; }
+      .progress-bar { height: 100%; width: 0; background: #14b8a6; transition: width 0.15s ease; }
+      .row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 1rem 0 0.75rem; }
+      button {
+        font: inherit; font-size: 0.88rem; padding: 0.45rem 0.9rem; cursor: pointer;
+        color: #0f1113; background: #14b8a6; border: 0; border-radius: 6px; font-weight: 600;
+      }
+      button:hover:not(:disabled) { background: #2dd4bf; }
+      button:disabled { opacity: 0.55; cursor: default; }
+      button.secondary { background: #24292d; color: #e6e6e6; font-weight: 500; padding: 0.25rem 0.65rem; font-size: 0.78rem; }
+      button.secondary:hover:not(:disabled) { background: #2f363a; }
+      #open-app { background: #14b8a6; }
+      .hint { font-size: 0.8rem; color: #6f767c; line-height: 1.45; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark">MyDigitalAssistant</div>
+      <h1 id="heading">Setting up the assistant</h1>
+      <p class="lead" id="lead">
+        This app runs locally. It needs Docker for the backend and Ollama for the models.
+      </p>
+
+      <section class="step" id="step-docker">
+        <div class="step-head">
+          <h2>1. Docker</h2>
+          <span class="badge" id="docker-badge">Checking…</span>
+        </div>
+        <p id="docker-message">Checking for Docker…</p>
+        <p class="warn" id="docker-warning" hidden></p>
+        <div class="links" id="docker-links">
+          <a href="#" data-url="https://www.docker.com/products/docker-desktop/">Docker Desktop</a>
+          <a href="#" data-url="https://docs.docker.com/engine/install/">Docker Engine (Linux)</a>
+        </div>
+        <p class="muted" id="docker-hint">
+          The app never installs Docker itself. Install or start it, then press Check again.
+        </p>
+      </section>
+
+      <section class="step" id="step-key" hidden>
+        <div class="step-head">
+          <h2>Existing brain</h2>
+          <span class="badge wait">DB_KEY needed</span>
+        </div>
+        <p id="key-message"></p>
+        <p class="muted">The file is <code id="key-path"></code>. Edit it, save, then press Check again.</p>
+      </section>
+
+      <section class="step" id="step-backend">
+        <div class="step-head">
+          <h2>2. Backend</h2>
+          <span class="badge" id="backend-badge">Waiting</span>
+        </div>
+        <p id="backend-message">Waiting for Docker…</p>
+        <pre id="backend-tail" hidden></pre>
+      </section>
+
+      <section class="step" id="step-ollama">
+        <div class="step-head">
+          <h2>3. Ollama</h2>
+          <span class="badge" id="ollama-badge">Waiting</span>
+        </div>
+        <p id="ollama-message">Waiting for the backend…</p>
+        <p class="muted" id="ollama-error" hidden></p>
+        <div class="links" id="ollama-links">
+          <a href="#" data-url="https://ollama.com/download">Download Ollama</a>
+        </div>
+        <p class="muted" id="ollama-instructions" hidden>
+          Install Ollama for your OS and start it (it listens on 127.0.0.1:11434), then press Check again.
+        </p>
+        <ul class="models" id="models-list"></ul>
+        <p class="muted" id="models-note" hidden>
+          The required models total about 41 GB on disk. Pull only when you are ready.
+        </p>
+        <div class="progress" id="pull-progress" hidden>
+          <p id="pull-status"></p>
+          <div class="progress-track"><div class="progress-bar" id="pull-bar"></div></div>
+        </div>
+        <p class="error" id="pull-error" hidden></p>
+      </section>
+
+      <p class="error" id="fatal" hidden></p>
+
+      <div class="row">
+        <button id="retry" type="button">Check again</button>
+        <button id="open-app" type="button" hidden>Open the assistant</button>
+        <span class="hint">Nothing leaves this machine unless you choose to download a tool or a model.</span>
+      </div>
+      <p class="hint" id="target-line"></p>
+    </main>
+
+    <script>
+      const api = window.desktop
+      let state = null
+      let localBusy = false
+
+      const $ = (id) => document.getElementById(id)
+
+      function badge(element, text, kind) {
+        element.textContent = text
+        element.className = 'badge' + (kind ? ` ${kind}` : '')
+      }
+
+      function dockerView(docker) {
+        switch (docker?.state) {
+          case 'docker-ready':
+            return { text: 'Ready', kind: 'ok' }
+          case 'docker-missing':
+            return { text: 'Not installed', kind: 'bad' }
+          case 'docker-stopped':
+            return { text: 'Not running', kind: 'bad' }
+          case 'docker-permission':
+            return { text: 'Permission', kind: 'bad' }
+          case 'compose-missing':
+            return { text: 'Compose missing', kind: 'bad' }
+          case 'docker-error':
+            return { text: 'Error', kind: 'bad' }
+          default:
+            return { text: 'Checking…', kind: 'wait' }
+        }
+      }
+
+      function backendView(backend) {
+        switch (backend?.state) {
+          case 'healthy':
+            return { text: 'Running', kind: 'ok' }
+          case 'starting':
+            return { text: 'Starting…', kind: 'wait' }
+          case 'waiting':
+            return { text: 'Waiting', kind: 'wait' }
+          case 'needs-key':
+            return { text: 'Waiting for DB_KEY', kind: 'wait' }
+          case 'missing':
+            return { text: 'Not created yet', kind: 'wait' }
+          case 'unhealthy':
+          case 'failed':
+          case 'timeout':
+          case 'unknown':
+          case 'docker-unavailable':
+            return { text: 'Not ready', kind: 'bad' }
+          default:
+            return { text: 'Waiting', kind: 'wait' }
+        }
+      }
+
+      function ollamaView(ollama) {
+        switch (ollama?.state) {
+          case 'ready':
+            return { text: 'Ready', kind: 'ok' }
+          case 'checking':
+            return { text: 'Checking…', kind: 'wait' }
+          case 'waiting':
+            return { text: 'Waiting', kind: 'wait' }
+          case 'not-reachable':
+            return { text: 'Not running', kind: 'bad' }
+          case 'no-models':
+            return { text: 'No models', kind: 'bad' }
+          case 'missing-models':
+            return { text: 'Missing models', kind: 'bad' }
+          case 'error':
+            return { text: 'Error', kind: 'bad' }
+          default:
+            return { text: 'Waiting', kind: 'wait' }
+        }
+      }
+
+      function dockerHint(docker) {
+        switch (docker?.state) {
+          case 'docker-missing':
+            return 'Install Docker Desktop, then press Check again.'
+          case 'docker-stopped':
+            return 'Start Docker Desktop (or the Docker daemon), then press Check again.'
+          case 'docker-permission':
+            return 'Linux: add your user to the docker group (sudo usermod -aG docker $USER), then sign out and back in.'
+          case 'compose-missing':
+            return 'Docker Desktop includes Compose. On Linux, install the docker-compose-plugin package.'
+          case 'docker-error':
+            return 'Check Docker Desktop or the docker CLI, then press Check again.'
+          case 'docker-ready':
+            return docker.version || ''
+          default:
+            return 'Checking for Docker…'
+        }
+      }
+
+      function renderModels(ollama, pulling) {
+        const list = $('models-list')
+        list.replaceChildren()
+        const missing = Array.isArray(ollama?.missing) ? ollama.missing : []
+        for (const model of missing) {
+          const li = document.createElement('li')
+          const code = document.createElement('code')
+          code.textContent = `ollama pull ${model}`
+          li.appendChild(code)
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'secondary'
+          button.dataset.model = model
+          button.textContent = pulling && pulling.model === model ? 'Pulling…' : 'Pull'
+          button.disabled = Boolean(pulling) || localBusy || ollamaUnavailable(ollama)
+          li.appendChild(button)
+          list.appendChild(li)
+        }
+        return missing.length
+      }
+
+      function ollamaUnavailable(ollama) {
+        return ollama?.state === 'not-reachable' || ollama?.state === 'checking'
+      }
+
+      function render(next) {
+        state = next
+        const phase = state.phase || 'checking'
+        $('heading').textContent =
+          phase === 'ready'
+            ? 'You’re ready to go'
+            : phase === 'error'
+              ? 'Setup hit an error'
+              : 'Set up MyDigitalAssistant'
+        $('lead').textContent =
+          phase === 'ready'
+            ? 'Docker and Ollama are ready. Open the assistant to get started.'
+            : 'This app runs locally. It needs Docker for the backend and Ollama for the models.'
+
+        // Docker
+        const dv = dockerView(state.docker)
+        badge($('docker-badge'), dv.text, dv.kind)
+        $('docker-message').textContent = state.docker?.message || 'Checking for Docker…'
+        $('docker-warning').hidden = !state.docker?.memoryWarning
+        $('docker-warning').textContent = state.docker?.memoryWarning || ''
+        $('docker-links').hidden = state.docker?.state === 'docker-ready'
+        $('docker-hint').textContent = dockerHint(state.docker)
+
+        // DB_KEY
+        $('step-key').hidden = !state.needsKey?.active
+        $('key-message').textContent = state.needsKey?.message || ''
+        $('key-path').textContent = state.needsKey?.path || ''
+
+        // Backend
+        const bv = backendView(state.backend)
+        badge($('backend-badge'), bv.text, bv.kind)
+        $('backend-message').textContent = state.backend?.message || 'Waiting for Docker…'
+        const tail = state.backend?.output || ''
+        $('backend-tail').hidden = !tail
+        $('backend-tail').textContent = tail
+
+        // Ollama
+        const ov = ollamaView(state.ollama)
+        badge($('ollama-badge'), ov.text, ov.kind)
+        $('ollama-message').textContent = state.ollama?.message || 'Waiting for the backend…'
+        const err = state.ollama?.error || ''
+        $('ollama-error').hidden = !err || state.ollama?.state === 'ready' || state.ollama?.state === 'checking'
+        $('ollama-error').textContent = err
+        $('ollama-links').hidden = state.ollama?.state === 'ready' || state.ollama?.state === 'checking'
+        $('ollama-instructions').hidden = state.ollama?.state !== 'not-reachable'
+        const missingCount = renderModels(state.ollama, state.pulling)
+        const showModels =
+          state.ollama?.state === 'no-models' || state.ollama?.state === 'missing-models'
+        $('models-list').hidden = !showModels
+        $('models-note').hidden = !(showModels && missingCount > 0)
+
+        const pulling = state.pulling
+        $('pull-progress').hidden = !pulling
+        if (pulling) {
+          const pct = typeof pulling.percent === 'number' ? ` ${pulling.percent}%` : ''
+          $('pull-status').textContent = `Pulling ${pulling.model}: ${pulling.status || ''}${pct}`
+          $('pull-bar').style.width = `${typeof pulling.percent === 'number' ? pulling.percent : 0}%`
+        }
+        $('pull-error').hidden = !state.pullError
+        $('pull-error').textContent = state.pullError || ''
+
+        $('fatal').hidden = phase !== 'error' || !state.fatal
+        $('fatal').textContent = state.fatal || ''
+
+        const busy = phase === 'checking' || Boolean(pulling) || localBusy
+        const retry = $('retry')
+        retry.disabled = busy
+        retry.textContent = phase === 'checking' ? 'Checking…' : 'Check again'
+        $('open-app').hidden = phase !== 'ready'
+        $('open-app').disabled = busy
+      }
+
+      async function run() {
+        if (localBusy) return
+        localBusy = true
+        if (state) render({ ...state, phase: 'checking' })
+        try {
+          const result = await api.run()
+          if (result) render(result)
+        } finally {
+          localBusy = false
+          if (state) render(state)
+        }
+      }
+
+      $('retry').addEventListener('click', () => void run())
+      $('open-app').addEventListener('click', () => void api.openApp())
+      $('models-list').addEventListener('click', async (event) => {
+        const button = event.target.closest('button[data-model]')
+        if (!button) return
+        const model = button.dataset.model
+        button.disabled = true
+        const result = await api.pullModel(model)
+        if (!result?.ok) {
+          // The update event carries the error; fall back to a refresh if not.
+          const next = await api.getState()
+          if (next) render(next)
+        }
+      })
+      for (const link of document.querySelectorAll('a[data-url]')) {
+        link.addEventListener('click', (event) => {
+          event.preventDefault()
+          void api.openExternal(link.dataset.url)
+        })
+      }
+      if (api.onUpdate) api.onUpdate((next) => render(next))
+      api.getState().then((next) => { if (next) render(next) })
+      api.target().then((target) => {
+        if (!target) return
+        const line = [
+          target.compose ? `Compose file: ${target.compose}` : '',
+          target.container ? `Container: ${target.container}` : '',
+        ].filter(Boolean).join(' · ')
+        $('target-line').textContent = line
+      })
+    </script>
+  </body>
+</html>

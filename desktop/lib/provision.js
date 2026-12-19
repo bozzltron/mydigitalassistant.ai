@@ -83,20 +83,27 @@ async function provisionStack({
     existing = null
   }
 
-  if (existing !== null) {
-    return { composeFile, cwd, created: false, needsKey: false }
-  }
-
+  // A supplied DB_KEY only applies when creating the file. Once `.env` exists it
+  // is the user's file and its DB_KEY is the one the stack will use.
+  const effectiveKey = existing !== null ? readValue(existing, 'DB_KEY') : dbKey
   const brainPresent = await volumeExists(brainVolume)
-  if (brainPresent && !dbKey) {
-    // Refuse: starting without the key would either fail to open the brain or
-    // create a second one beside it. The caller explains and offers a retry.
-    return { composeFile, cwd, created: false, needsKey: true }
+  const needsKey = Boolean(brainPresent && !effectiveKey)
+
+  if (existing === null) {
+    // Write the file even when `needsKey` is true: the message tells the user to
+    // edit this path, so it must exist. Starting is still refused until the key
+    // is in it — the caller checks `needsKey` before running compose.
+    const secret = generateSecret()
+    await fs.writeFile(
+      envPath,
+      envText({ searxngSecret: secret, dbKey: effectiveKey, tz }),
+      { mode: 0o600 }
+    )
   }
 
-  const secret = readValue(existing, 'SEARXNG_SECRET') || generateSecret()
-  await fs.writeFile(envPath, envText({ searxngSecret: secret, dbKey, tz }), { mode: 0o600 })
-  return { composeFile, cwd, created: true, needsKey: false }
+  // A key already present in an existing `.env` is honoured on the retry; an
+  // existing file with an empty DB_KEY and a brain volume is still refused.
+  return { composeFile, cwd, created: existing === null, needsKey }
 }
 
 module.exports = { provisionStack, generateSecret, envText, readValue, STACK_FILES, BRAIN_VOLUME }

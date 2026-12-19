@@ -103,7 +103,9 @@ docker compose exec assistant python -m assistant.scripts.verify_security
   ```
 
   Emptying a role's model disables its feature cleanly rather than failing — see
-  `docs/MODEL_SELECTION.md` for the minimum fleet and what each tier buys.
+  `docs/MODEL_SELECTION.md` for the minimum fleet and what each tier buys. The desktop
+  app's setup page checks Docker and these model names on first run, links the
+  installers, and offers a Pull button for missing required models.
 
 - Recommended host environment so large models stay resident between turns —
   reloading a 27B model costs tens of seconds. **The host daemon also caps how many
@@ -146,11 +148,16 @@ Download the latest installer from the
 The build is **unsigned** — no Developer ID — so the first launch is
 right-click → Open on macOS, and a SmartScreen warning on Windows. On first run
 the app copies its bundled Compose stack into its application-data directory,
-starts it, waits for the container's healthcheck, then opens the UI at
-`https://localhost:8444`.
+shows a setup checklist, starts the stack, waits for the container's healthcheck,
+checks Ollama and the required models, then opens the UI at `https://localhost:8444`.
 
-- It never installs Docker; if Docker is missing it links the three installers and
-  offers **Check again**.
+- The setup checklist checks Docker (not installed, not running, socket permission,
+  or Compose plugin missing are separate states), the backend container, and
+  Ollama. It never installs Docker or Ollama: each missing item links the
+  installers and offers **Check again**; missing required models are listed with a
+  **Pull** button (they total about 41 GB) and Docker memory under 8 GB is shown as
+  a warning. The first backend pull can take a few minutes and is not counted
+  against the health timeout. Help → Setup… and the tray reopen the checklist.
 - Backend images come from `ghcr.io/bozzltron/mydigitalassistant.ai`.
 - `UPDATE_FEED_URL` is unset by default, so no update request is made. Point it at
   a directory hosting `latest-mac.yml` / `latest.yml` / `latest-linux.yml` to turn
