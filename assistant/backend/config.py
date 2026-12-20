@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # Thinking-mode plumbing (Phase 6 M4 wires the escalation policy).
     # chat_think_default is the fast-path default; escalations override per call.
     chat_think_default: bool = False
+    # Thinking on every tool round was measured ~8x slower on a trivial call
+    # (H7 probe). Tool-round thinking is off unless explicitly opted in here or
+    # the user/plan selected Max intelligence; the no-tools chat path is unchanged.
+    think_on_tools: bool = False
     # Cap applies to thinking AND answer combined (Ollama has no separate
     # think budget). 1024 truncated long answers mid-sentence once the model
     # spent its budget reasoning; 4096 leaves room for both.

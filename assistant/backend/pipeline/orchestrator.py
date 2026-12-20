@@ -2752,9 +2752,17 @@ class Orchestrator:
             out.tool_schema_chars = len(json.dumps(tools))
             logger.info("DEBUG: Available tools for streaming: %s", tool_names)
 
-            # Determine model, think and num_predict (max-intelligence aware)
+            # Determine model, think and num_predict (max-intelligence aware).
+            # Tool rounds do not inherit ordinary plan.think: high thinking on
+            # every round was measured ~8x slower for a simple tool call (H7);
+            # enable it only with the explicit setting or Max intelligence.
             gen_model, think = await self._select_generation(request, plan)
-            num_predict = settings.think_num_predict_cap if think else None
+            tool_think = think and (
+                settings.think_on_tools
+                or request.max_intelligence
+                or bool(plan.max_intelligence)
+            )
+            num_predict = settings.think_num_predict_cap if tool_think else None
 
             if gen_model:
                 await self._report(progress, "reasoning", "applying maximum intelligence")
@@ -2802,7 +2810,7 @@ class Orchestrator:
                     messages_dict,
                     tools,
                     model=gen_model,
-                    think=think,
+                    think=tool_think,
                     num_predict=num_predict,
                     user_id=str(request.user_id),
                     session_id=session_id,

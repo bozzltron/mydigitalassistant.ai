@@ -174,6 +174,7 @@ def _setup_orchestrator(chat_model: str, supports_thinking: bool, plan_think: bo
     mock_settings.tools_enabled = True
     mock_settings.max_system_prompt_chars = 12000
     mock_settings.chat_think_default = True  # Default to True for thinking models
+    mock_settings.think_on_tools = False  # H7: tool rounds opt in separately
     mock_settings.think_num_predict_cap = 4096
     mock_settings.max_search_results_in_prompt = 3
     mock_settings.brave_search_min_relevance = 0.20
@@ -254,8 +255,21 @@ class TestOrchestratorThinkLogic:
                 _stop_patches(patches)
 
     @pytest.mark.asyncio
-    async def test_think_enabled_for_thinking_chat_model(self):
+    async def test_plan_thinking_does_not_pay_for_tool_rounds(self):
+        """H7: ordinary thinking escalation stays off on tool-loop rounds."""
         orchestrator, patches, _ = _setup_orchestrator("qwen3:27b", True, True)
+        captured: dict = {}
+        with _patch_stream_tool_loop(captured):
+            try:
+                await orchestrator.chat(_request())
+                assert captured.get("think") is False
+            finally:
+                _stop_patches(patches)
+
+    @pytest.mark.asyncio
+    async def test_think_on_tools_opt_in_enables_tool_thinking(self):
+        orchestrator, patches, mocks = _setup_orchestrator("qwen3:27b", True, True)
+        mocks["settings"].think_on_tools = True
         captured: dict = {}
         with _patch_stream_tool_loop(captured):
             try:
@@ -265,15 +279,33 @@ class TestOrchestratorThinkLogic:
                 _stop_patches(patches)
 
     @pytest.mark.asyncio
-    async def test_think_defaults_to_false_when_not_in_plan(self):
+    async def test_chat_think_default_does_not_turn_on_tool_round_thinking(self):
         orchestrator, patches, _ = _setup_orchestrator("qwen3:27b", True, False)
         captured: dict = {}
         with _patch_stream_tool_loop(captured):
             try:
                 await orchestrator.chat(_request())
-                assert captured.get("think") is True
+                assert captured.get("think") is False
             finally:
                 _stop_patches(patches)
+
+
+@pytest.mark.asyncio
+async def test_memory_summary_passes_explicit_think_false():
+    """H7: qwen4 defaults to high thinking when think is omitted."""
+    from assistant.backend.main import _summarize_memories
+
+    class FakeLLM:
+        chat_model = "qwen4:35b-a3b-q4_K_M"
+        kwargs: dict = {}
+
+        async def chat(self, messages, **kwargs):
+            self.kwargs = kwargs
+            return MagicMock(content="summary", thinking="")
+
+    fake = FakeLLM()
+    assert await _summarize_memories("memories", "query", fake) == "summary"
+    assert fake.kwargs["think"] is False
 
 
 class TestOrchestratorMaxIntelligence:

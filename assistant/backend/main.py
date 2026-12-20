@@ -1994,6 +1994,9 @@ async def _summarize_memories(
         model=model_to_use,
         temperature=0.3,
         num_predict=256,
+        # qwen4 defaults to high thinking when think is omitted; under a
+        # 256-token cap that can truncate or empty the summary (H7 audit).
+        think=False,
     )
 
     text = response.content.strip() if response.content.strip() else response.thinking.strip()

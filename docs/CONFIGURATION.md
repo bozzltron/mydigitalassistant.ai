@@ -23,6 +23,7 @@ missing from it is deliberate, not an oversight. This table is the complete one.
 | `MATH_NUM_CTX` | `math_num_ctx` | `4096` | MUST equal utility_num_ctx: Ollama reloads a runner when the requested context changes, so a different value would evict the warm utility model. |
 | `MATH_KEEP_ALIVE` | `math_keep_alive` | `10m` | Short on purpose: math is an occasional role and must not stay resident. |
 | `CHAT_THINK_DEFAULT` | `chat_think_default` | `False` | Thinking-mode plumbing (Phase 6 M4 wires the escalation policy). chat_think_default is the fast-path default; escalations override per call. |
+| `THINK_ON_TOOLS` | `think_on_tools` | `False` | Thinking on every tool round was measured ~8x slower on a trivial call (H7 probe). Tool-round thinking is off unless explicitly opted in here or the user/plan selected Max … |
 | `THINK_NUM_PREDICT_CAP` | `think_num_predict_cap` | `4096` | Cap applies to thinking AND answer combined (Ollama has no separate think budget). 1024 truncated long answers mid-sentence once the model spent its budget reasoning; |
 | `TOOLS_ENABLED` | `tools_enabled` | `True` | Native tool-calling on the chat model (Phase 6 M5). The web_search tool additionally depends on SearXNG availability. |
 | `SANDBOX_MAX_GLOB_RESULTS` | `sandbox_max_glob_results` | `1000` | File sandbox settings max glob results |
