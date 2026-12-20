@@ -55,7 +55,7 @@ export const UploadZone = (props: { path?: string } = {}) => {
       const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
       if (!isSupportedUploadExt(ext)) {
         showToast(
-          `Can't read .${ext || file.name} — try PDF, Word, Excel, PowerPoint, RTF, OpenDocument, or text`,
+          `Can't read .${ext || file.name} — try PDF, Word, Excel, PowerPoint, OpenDocument, text, or PNG/JPEG/WebP images`,
           'error',
         )
         continue

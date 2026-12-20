@@ -51,7 +51,11 @@ from assistant.backend.pipeline.extractor import (
     extract_correction,
     validate_correction,
 )
-from assistant.backend.pipeline.files import SUPPORTED_UPLOAD_EXTS
+from assistant.backend.pipeline.files import (
+    IMAGE_UPLOAD_EXTS,
+    SUPPORTED_UPLOAD_EXTS,
+    validate_image_bytes,
+)
 from assistant.backend.pipeline.llm_client import ChatMessage, OllamaClient
 from assistant.backend.pipeline.orchestrator import ChatRequest, ChatResponse, Orchestrator
 from assistant.backend.pipeline.orchestrator import OrchestratorDeps as _OrchestratorDeps
@@ -1243,18 +1247,23 @@ async def _process_attached_files(
             slots = {s.key: s.value for s in await store.get_slots_for_frame(frame.id)}
             resolved_name = slots.get("file_name") or filename
             resolved_ext = (slots.get("file_ext") or ext).lower()
+            is_image = resolved_ext in IMAGE_UPLOAD_EXTS
+            safe_name = slots.get("file_safe_name") or ""
             uploaded_files.append({
                 "frame_id": frame.id,
                 "frame_name": frame.name,
                 "file_name": resolved_name,
                 "file_ext": resolved_ext,
+                "path": safe_name,
+                "is_image": is_image,
             })
             file_contents.append({
                 "name": resolved_name,
                 "ext": resolved_ext,
-                "preview": (fc.get("preview") or "")[:500],
+                "preview": "" if is_image else (fc.get("preview") or "")[:500],
                 "key_entities": fc.get("key_entities", []),
                 "open_questions": fc.get("open_questions", []),
+                "is_image": is_image,
             })
             continue
 
@@ -1280,6 +1289,8 @@ async def _process_attached_files(
             "frame_name": upload_result["frame_name"],
             "file_name": upload_result["file_name"],
             "file_ext": upload_result["file_ext"],
+            "path": upload_result.get("path", ""),
+            "is_image": False,
         })
         file_contents.append({
             "name": filename,
@@ -1287,9 +1298,46 @@ async def _process_attached_files(
             "preview": (fc.get("preview") or "")[:500],
             "key_entities": fc.get("key_entities", []),
             "open_questions": fc.get("open_questions", []),
+            "is_image": False,
         })
 
     return uploaded_files, file_contents
+
+
+# One user turn sends at most this many local images to the vision model. Files
+# stay usable from the browser regardless; this bounds a single model request.
+_MAX_CHAT_IMAGES = 4
+
+
+def _load_attached_images(uploaded_files: list[dict]) -> list[str]:
+    """Read attached image frames from disk as base64 for Ollama's ``images``.
+
+    The bytes are transient model input, never stored in memory or episodes.
+    Missing/corrupt image files are skipped rather than failing the whole turn;
+    extra images beyond ``_MAX_CHAT_IMAGES`` are dropped with a warning.
+    """
+    import base64
+
+    from assistant.backend.pipeline.filesystem import resolve_sandbox_path
+
+    images: list[str] = []
+    for item in uploaded_files:
+        if not item.get("is_image"):
+            continue
+        if len(images) >= _MAX_CHAT_IMAGES:
+            logger.warning("Skipping extra attached image (max %d per turn)", _MAX_CHAT_IMAGES)
+            break
+        path = item.get("path") or ""
+        ext = (item.get("file_ext") or "").lower()
+        try:
+            resolved = resolve_sandbox_path(path)
+            data = resolved.read_bytes()
+            validate_image_bytes(ext, data)
+        except Exception as exc:
+            logger.warning("Could not load attached image %s: %s", path, exc)
+            continue
+        images.append(base64.b64encode(data).decode("ascii"))
+    return images
 
 
 def _build_enhanced_message(
@@ -1310,6 +1358,9 @@ def _build_enhanced_message(
     summaries: list[str] = []
     for i, fc in enumerate(file_contents):
         frame_info = ""
+        if fc.get("is_image"):
+            summaries.append(f"Image attached: {fc['name']} ({fc['ext']})")
+            continue
         if i < len(uploaded_files):
             frame_info = f' [read with: read_file(frame_name="{uploaded_files[i]["frame_name"]}")]'
         line = f"File: {fc['name']} ({fc['ext']}) - {fc['preview']}{frame_info}"
@@ -1359,6 +1410,7 @@ async def chat(
     uploaded_files, file_contents = await _process_attached_files(
         request.attached_files or [], store, request.user_id
     )
+    attached_images = _load_attached_images(uploaded_files)
 
     # Build the enhanced message with file context
     enhanced_message = _build_enhanced_message(
@@ -1382,6 +1434,7 @@ async def chat(
                 session_id=request.session_id,
                 turn_id=request.turn_id,
                 attached_files=orch_attached_files,
+                images=attached_images,
                 search_consent=request.search_consent,
                 max_intelligence=request.max_intelligence,
             ),
@@ -1438,6 +1491,7 @@ async def chat_stream(
     uploaded_files, file_contents = await _process_attached_files(
         request.attached_files or [], store, request.user_id
     )
+    attached_images = _load_attached_images(uploaded_files)
 
     # Build enhanced message
     enhanced_message = _build_enhanced_message(
@@ -1468,6 +1522,7 @@ async def chat_stream(
                     session_id=request.session_id,
                     turn_id=request.turn_id,
                     attached_files=orch_attached_files,
+                    images=attached_images,
                     search_consent=request.search_consent,
                     max_intelligence=request.max_intelligence,
                 ),
@@ -3276,6 +3331,9 @@ async def upload_file_to_memory(
         write_sandbox_bytes,
     )
 
+    if ext in IMAGE_UPLOAD_EXTS:
+        validate_image_bytes(ext, content)
+
     # Preserve the uploaded file's own name on disk — no timestamp rewrite.
     # Sanitize only filesystem-unsafe characters; same-name re-uploads overwrite
     # the same single copy and merge at the frame level. Write through the one
@@ -3319,14 +3377,15 @@ async def upload_file(
     """Upload and process a file into a sandbox folder.
 
     ``path`` is the destination folder (empty = sandbox root); it must already
-    exist. Supported formats come from SUPPORTED_UPLOAD_EXTS (the single source
-    of truth), mirrored by the frontend. Legacy .doc/.ppt are rejected — re-save
-    as .docx/.pdf. Returns file metadata, extracted content and relative path.
+    exist. Supported formats come from SUPPORTED_UPLOAD_EXTS plus local vision
+    images (IMAGE_UPLOAD_EXTS: png/jpg/jpeg/webp), mirrored by the frontend.
+    Legacy .doc/.ppt are rejected — re-save as .docx/.pdf. Returns file metadata,
+    extracted content and relative path.
     """
     # Validate file type
     filename = file.filename or "unknown"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    allowed_types = SUPPORTED_UPLOAD_EXTS
+    allowed_types = SUPPORTED_UPLOAD_EXTS | IMAGE_UPLOAD_EXTS
 
     if ext not in allowed_types:
         # Derive the message from the list so it cannot drift from the rule.
@@ -3355,6 +3414,8 @@ async def upload_file(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except FileExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # --- File API Endpoints ---

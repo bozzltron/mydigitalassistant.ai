@@ -422,3 +422,27 @@ async def test_chat_max_model_sends_max_keep_alive():
     await client.chat([ChatMessage(role="user", content="hi")])
     assert captured["keep_alive"] == ["10m", "30m"]
     await client.close()
+
+
+# --- images on ChatMessage (qwen4 vision input) ---
+
+
+async def test_chat_serializes_images_only_when_present():
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "model": "chat-model",
+            "done": True,
+            "message": {"role": "assistant", "content": "I see it."},
+        })
+
+    client = _client_with_transport(handler)
+    await client.chat(
+        [ChatMessage(role="user", content="describe", images=["AAAA"])]
+    )
+    await client.chat([ChatMessage(role="user", content="plain")])
+    assert captured[0]["messages"][0]["images"] == ["AAAA"]
+    assert "images" not in captured[1]["messages"][0]
+    await client.close()

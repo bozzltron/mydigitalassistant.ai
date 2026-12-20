@@ -28,12 +28,17 @@ MAX_PROFILE_VALUES = 6
 CATEGORICAL_MAX_DISTINCT = 20
 
 
+_IMAGE_EXTS = frozenset({"png", "jpg", "jpeg", "webp"})
+
+
 def build_profile(ext: str, content_bytes: bytes) -> dict:
     """A bounded, deterministic profile of ``content_bytes`` as ``ext``.
 
     Never raises: a profile is a convenience, and a file that cannot be parsed
     still gets a shape (its size and line count) rather than failing the write.
     """
+    if ext in _IMAGE_EXTS:
+        return {"kind": "image", "format": ext, "bytes": len(content_bytes)}
     text = content_bytes.decode("utf-8", errors="replace")
     if ext in ("csv", "tsv"):
         return _profile_delimited(text, "\t" if ext == "tsv" else ",", ext)

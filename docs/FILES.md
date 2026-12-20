@@ -35,6 +35,14 @@ source of truth is `SUPPORTED_UPLOAD_EXTS` (`pipeline/files.py`), mirrored by th
 frontend (`frontend/src/utils/uploadFormats.ts`) and pinned by a test that parses
 the backend file.
 
+**Upload-only images (4):** `png`, `jpg`, `jpeg`, `webp` (`IMAGE_UPLOAD_EXTS`,
+mirrored by the frontend). They are accepted by `/files/upload` for qwen4
+vision, not by `write_file`; `extract_file_content` stores no text/entities for
+them and `file_profile` records only `{kind: "image", format, bytes}`. Chat
+attachments pass the current disk bytes transiently to the local model's
+`images` field (at most four images per turn); no image bytes enter memory or
+episodes. See `docs/VISION.md`.
+
 **Dropped from upload, still readable:** `rtf`, `eml`, `tsv`, `xml`. These
 are no longer *accepted* for new uploads, but their extractors stay in
 `extract_file_content` because files already on disk must remain readable.

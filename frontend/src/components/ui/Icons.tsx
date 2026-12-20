@@ -44,6 +44,7 @@ export type FileKind = 'text' | 'image' | 'code' | 'sheet' | 'doc' | 'calendar' 
 const SHEET = new Set(['csv', 'tsv', 'xls', 'xlsx'])
 const DOC = new Set(['pdf', 'doc', 'docx', 'odt', 'ods', 'odp', 'rtf', 'eml', 'html', 'xml'])
 const CALENDAR = new Set(['ics'])
+const IMAGE = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 
 /**
  * Classify a file by MIME type (FileGrid) or extension (FileViewer). Accepts
@@ -52,7 +53,7 @@ const CALENDAR = new Set(['ics'])
 export function fileKind(typeOrExt: string | null | undefined): FileKind {
   const t = (typeOrExt || '').toLowerCase().trim()
   if (!t) return 'generic'
-  if (t.startsWith('image/')) return 'image'
+  if (t.startsWith('image/') || IMAGE.has(t)) return 'image'
   if (t.startsWith('text/calendar') || CALENDAR.has(t)) return 'calendar'
   if (t.includes('spreadsheet') || t === 'application/vnd.ms-excel' || SHEET.has(t)) return 'sheet'
   if (t === 'application/json' || t === 'json') return 'code'

@@ -124,7 +124,7 @@ export default function InputBar(props: InputBarProps) {
         <button 
           type="button"
           class="file-attach-btn btn-icon"
-          title="Attach file"
+          title="Attach file or image"
           onClick={handleFileSelect}
         >
           <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">

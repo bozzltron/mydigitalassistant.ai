@@ -1607,6 +1607,27 @@ class TestHierarchicalFileBrowserApi:
         assert traversal.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_image_upload_accepts_valid_png_and_rejects_corrupt_bytes(self, client):
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+        ok = client.post("/files/upload", files={"file": ("photo.png", png)})
+        assert ok.status_code == 200, ok.text
+        body = ok.json()
+        assert body["path"] == "photo.png"
+        assert body["content_preview"] == ""
+        assert body["file_ext"] == "png"
+
+        bad = client.post(
+            "/files/upload", files={"file": ("bad.png", b"not an image")}
+        )
+        assert bad.status_code == 400
+        assert "Invalid .png image data" in bad.json()["detail"]
+
+        unsupported = client.post(
+            "/files/upload", files={"file": ("anim.gif", b"GIF89a")}
+        )
+        assert unsupported.status_code == 400
+
+    @pytest.mark.asyncio
     async def test_raw_read_and_download_work_for_tracked_and_untracked_files(self, client):
         from assistant.backend.pipeline import filesystem
 

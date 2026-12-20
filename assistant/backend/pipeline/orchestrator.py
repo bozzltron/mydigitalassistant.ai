@@ -280,6 +280,8 @@ class ChatRequest(BaseModel):
     turn_id: str | None = None
     # Optional attached files from file upload UI
     attached_files: list[dict] = []
+    # Transient base64 images for this user turn (qwen4 vision); never persisted.
+    images: list[str] = []
     # User consent for sensitive search queries (Brave)
     search_consent: bool = False
     # Explicit user "Max" toggle (UI) — escalate generation to MAX_MODEL.
@@ -2635,6 +2637,7 @@ class Orchestrator:
             ChatMessage(
                 role="user",
                 content=request.user_turn_override or request.message,
+                images=request.images or None,
             )
         )
 

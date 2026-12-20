@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   ACCEPT_ATTR,
+  ALL_UPLOAD_EXTS,
+  IMAGE_UPLOAD_EXTS,
   SUPPORTED_UPLOAD_EXTS,
+  isImageUploadExt,
   isSupportedUploadExt,
 } from './uploadFormats'
 
@@ -22,25 +25,31 @@ const repoFile = (rel: string) => resolve(process.cwd(), rel)
  * would drift the same way, so the backend file is parsed directly — if either
  * side changes without the other, this fails.
  */
-function backendUploadExts(): string[] {
+function backendExts(name: string): string[] {
   const source = readFileSync(
     repoFile('../assistant/backend/pipeline/files.py'),
     'utf8',
   )
-  const block = source.match(/SUPPORTED_UPLOAD_EXTS\s*=\s*frozenset\(\s*\{([^}]*)\}/)
+  const block = source.match(
+    new RegExp(`${name}\\s*=\\s*frozenset\\(\\s*\\{([^}]*)\\}`),
+  )
   if (!block) {
-    throw new Error('could not find SUPPORTED_UPLOAD_EXTS in the backend source')
+    throw new Error(`could not find ${name} in the backend source`)
   }
   return [...block[1].matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]).sort()
 }
 
 describe('upload formats mirror the backend', () => {
   it('offers exactly the extensions the backend accepts', () => {
-    expect([...SUPPORTED_UPLOAD_EXTS].sort()).toEqual(backendUploadExts())
+    const docs = backendExts('SUPPORTED_UPLOAD_EXTS')
+    const images = backendExts('IMAGE_UPLOAD_EXTS')
+    expect([...SUPPORTED_UPLOAD_EXTS].sort()).toEqual(docs)
+    expect([...IMAGE_UPLOAD_EXTS].sort()).toEqual(images)
+    expect([...ALL_UPLOAD_EXTS].sort()).toEqual([...docs, ...images].sort())
   })
 
   it('builds the accept attribute from the same list', () => {
-    expect(ACCEPT_ATTR).toBe(SUPPORTED_UPLOAD_EXTS.map((e) => `.${e}`).join(','))
+    expect(ACCEPT_ATTR).toBe(ALL_UPLOAD_EXTS.map((e) => `.${e}`).join(','))
   })
 
   it('includes the formats the assistant supports', () => {
@@ -70,6 +79,16 @@ describe('upload formats mirror the backend', () => {
   it('is case-insensitive', () => {
     expect(isSupportedUploadExt('PDF')).toBe(true)
     expect(isSupportedUploadExt('DocX')).toBe(true)
+    expect(isSupportedUploadExt('PNG')).toBe(true)
+  })
+
+  it('accepts local images for vision but not as text/document uploads', () => {
+    for (const ext of ['png', 'jpg', 'jpeg', 'webp']) {
+      expect(isSupportedUploadExt(ext)).toBe(true)
+      expect(isImageUploadExt(ext)).toBe(true)
+    }
+    expect(isImageUploadExt('pdf')).toBe(false)
+    expect(isImageUploadExt('txt')).toBe(false)
   })
 })
 

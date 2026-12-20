@@ -251,6 +251,49 @@ describe('ChatPage chat wiring', () => {
     expect(attached).toEqual([])
   })
 
+  it('uploads an image attachment and sends its frame reference for qwen4 vision', async () => {
+    vi.mocked(api.postFileUpload).mockResolvedValue({
+      status: 'ok',
+      frame_id: 77,
+      frame_name: 'file_photo.png',
+      file_name: 'photo.png',
+      file_ext: 'png',
+      content_preview: '',
+      key_entities: [],
+      open_questions: [],
+    } as never)
+    vi.mocked(api.postChatStream).mockResolvedValue({
+      response: 'ok',
+      task_type: 'functional',
+      session_id: 'session-cp-img',
+    })
+
+    render(() => <ChatPage conversation={null} />)
+    const fileInput = screen.getByTestId('file-input') as HTMLInputElement
+    const file = new File(['\x89PNG'], 'photo.png', { type: 'image/png' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+    fireEvent.input(screen.getByPlaceholderText('Type a message...'), {
+      target: { value: 'what is in this image?' },
+    })
+    fireEvent.keyDown(screen.getByPlaceholderText('Type a message...'), {
+      key: 'Enter',
+      shiftKey: false,
+    })
+
+    await vi.waitFor(() => expect(api.postChatStream).toHaveBeenCalled())
+    expect(api.postFileUpload).toHaveBeenCalledWith(file)
+    const [, , attached] = vi.mocked(api.postChatStream).mock.calls[0]
+    expect(attached).toEqual([
+      expect.objectContaining({
+        name: 'photo.png',
+        ext: 'png',
+        text: '',
+        frame_id: 77,
+        frame_name: 'file_photo.png',
+      }),
+    ])
+  })
+
   it('stops an in-flight turn and shows the stopped message', async () => {
     let onEvent: ((e: api.StreamEvent) => void) | undefined
     let resolveStream: ((v: api.ChatResponse) => void) | undefined

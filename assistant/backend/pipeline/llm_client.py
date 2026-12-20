@@ -61,6 +61,9 @@ class ChatMessage(BaseModel):
     # Echoed assistant turn when the model requested tool calls; passed
     # through verbatim in payloads, never parsed back.
     tool_calls: list[dict] | None = None
+    # Transient base64 images on the current user turn for vision models
+    # (Ollama's message `images` field). Never persisted in episodes/memory.
+    images: list[str] | None = None
 
     def __getitem__(self, key: str):
         """Allow dict-style access for test compatibility."""
@@ -145,6 +148,14 @@ numpy is 2.x, so names removed in numpy 2 (np.irr, np.float_, np.NaN, ...) do no
 either.
 Return ONLY the tool call to execute_python with the code.
 The system will return the result; you then formulate the final answer."""
+
+
+def _message_payload(message: ChatMessage) -> dict:
+    """Serialize a chat message, omitting absent images so text turns stay unchanged."""
+    data = message.model_dump()
+    if not data.get("images"):
+        data.pop("images", None)
+    return data
 
 
 class OllamaClient:
@@ -565,7 +576,7 @@ except: pass
         client = await self._get_client()
         payload: dict = {
             "model": model,
-            "messages": [m.model_dump() for m in messages],
+            "messages": [_message_payload(m) for m in messages],
             "stream": stream,
             "keep_alive": self._keep_alive_for(model),
             "options": {"temperature": temperature},
@@ -644,7 +655,7 @@ except: pass
         client = await self._get_client()
         payload: dict = {
             "model": model,
-            "messages": [m.model_dump() for m in messages],
+            "messages": [_message_payload(m) for m in messages],
             "stream": True,
             "keep_alive": self._keep_alive_for(model),
             "options": {"temperature": temperature},

@@ -50,6 +50,27 @@ SUPPORTED_UPLOAD_EXTS = frozenset(
     }
 )
 
+# Local image formats accepted as uploads for qwen4 vision. These are NOT
+# writable by `write_file` and are never decoded into text: the bytes stay on
+# disk, memory stores only metadata/profile, and a chat turn passes the bytes
+# transiently to the vision model's `images` field.
+IMAGE_UPLOAD_EXTS = frozenset({"png", "jpg", "jpeg", "webp"})
+
+
+def validate_image_bytes(ext: str, content: bytes) -> None:
+    """Cheap magic-byte validation for a local image upload (no decoding)."""
+    ext = (ext or "").lower()
+    if ext == "png":
+        ok = len(content) >= 24 and content.startswith(b"\x89PNG\r\n\x1a\n")
+    elif ext in ("jpg", "jpeg"):
+        ok = len(content) >= 3 and content.startswith(b"\xff\xd8\xff")
+    elif ext == "webp":
+        ok = len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    else:
+        ok = False
+    if not ok:
+        raise ValueError(f"Invalid .{ext or '?'} image data")
+
 
 @dataclass
 class FileExtractionResult:
@@ -476,6 +497,21 @@ async def extract_file_content(
     Returns:
         FileExtractionResult with extracted text, entities, and questions
     """
+    if ext in IMAGE_UPLOAD_EXTS:
+        # Images are model input, not extracted text. Keeping the extraction
+        # empty prevents binary bytes becoming entity slots/profile prose.
+        return FileExtractionResult(
+            text="",
+            key_entities=[],
+            open_questions=[],
+            structure_info={
+                "file_type": ext,
+                "file_size": len(content),
+                "content_length": 0,
+            },
+            row_data=None,
+        )
+
     # Route to appropriate extractor
     extractors = {
         "txt": extract_text_from_txt,
