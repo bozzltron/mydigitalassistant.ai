@@ -1,0 +1,393 @@
+{
+  "ollama": "http://host.docker.internal:11434",
+  "settings": {
+    "chat_model": "qwen4:35b-a3b-q4_K_M",
+    "utility_model": "qwen3.5:4b",
+    "embedding_model": "qwen3-embedding:0.6b",
+    "verbatim_history_turns": 6,
+    "chat_num_ctx": 32768,
+    "max_system_prompt_chars": 12000,
+    "summarization_max_chars": 4000,
+    "retrieval_episode_limit": 5,
+    "max_episode_digest_chars": 240
+  },
+  "sessions": {
+    "20": {
+      "session_id": "synthetic-atlas-20",
+      "exchanges": 20,
+      "episodes": 40,
+      "history_messages": 6,
+      "history_chars": 453,
+      "history_roles": [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant"
+      ],
+      "history_has_control": true,
+      "retrieval_past_count": 5,
+      "retrieval_past_has_early": true,
+      "summary_auto_retrieved": [
+        "conversation_summary_synthetic-atlas-20"
+      ],
+      "summary": {
+        "wall_s": 6.752,
+        "text": "The session focused on the Project Atlas planning process, documenting scheduled reviews for multiple task groups (0 through 6) and updating corresponding schedule notes. Key operational details were confirmed, including a total programme budget of $42,000, a launch city of Reykjavik, a demo room location in Cedar, and a final safety review set for Thursday. The repetitive logging indicates a systematic approach to verifying task completion before proceeding with further steps.",
+        "turn_count": "40",
+        "date_start": "2026-12-20 02:22:52",
+        "date_end": "2026-12-20 02:22:52",
+        "slot_keys": [
+          "date_end",
+          "date_start",
+          "key_entities",
+          "session_id",
+          "summary",
+          "turn_count"
+        ],
+        "gold": {
+          "early": true,
+          "middle": true,
+          "late": true,
+          "control": true
+        }
+      },
+      "prompt_status_query": {
+        "chars": 7887,
+        "estimated_tokens": 1972,
+        "history_chars": 453,
+        "memory_formatted_chars": 2626,
+        "retrieved_frames": 1,
+        "recent_episodes": 10,
+        "past_conversations": 5
+      }
+    },
+    "50": {
+      "session_id": "synthetic-atlas-50",
+      "exchanges": 50,
+      "episodes": 100,
+      "history_messages": 6,
+      "history_chars": 453,
+      "history_roles": [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant"
+      ],
+      "history_has_control": true,
+      "retrieval_past_count": 5,
+      "retrieval_past_has_early": true,
+      "summary_auto_retrieved": [
+        "conversation_summary_synthetic-atlas-50"
+      ],
+      "summary": {
+        "wall_s": 3.663,
+        "text": "The session systematically processed multiple project planning logs (30 through 49), consistently recording that each task group remains on the checklist with schedule notes updated. A specific reminder regarding a final Atlas safety review scheduled for Thursday was acknowledged, and the location of the Atlas demo room was confirmed as Cedar. The repetitive nature of the updates suggests an ongoing iterative process to manage project tasks across various groups.",
+        "turn_count": "100",
+        "date_start": "2026-12-20 02:23:00",
+        "date_end": "2026-12-20 02:23:00",
+        "slot_keys": [
+          "date_end",
+          "date_start",
+          "key_entities",
+          "session_id",
+          "summary",
+          "turn_count"
+        ],
+        "gold": {
+          "early": false,
+          "middle": false,
+          "late": true,
+          "control": true
+        }
+      },
+      "prompt_status_query": {
+        "chars": 7866,
+        "estimated_tokens": 1967,
+        "history_chars": 453,
+        "memory_formatted_chars": 2605,
+        "retrieved_frames": 1,
+        "recent_episodes": 10,
+        "past_conversations": 5
+      }
+    },
+    "100": {
+      "session_id": "synthetic-atlas-100",
+      "exchanges": 100,
+      "episodes": 200,
+      "history_messages": 6,
+      "history_chars": 453,
+      "history_roles": [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant"
+      ],
+      "history_has_control": true,
+      "retrieval_past_count": 5,
+      "retrieval_past_has_early": true,
+      "summary_auto_retrieved": [
+        "conversation_summary_synthetic-atlas-100"
+      ],
+      "summary": {
+        "wall_s": 3.897,
+        "text": "The session involves a repetitive pattern where the user requests reviews for specific task groups (0 through 6) within Project Atlas, each time resulting in the confirmation that the tasks remain on the checklist and schedule notes are updated. Interspersed with these review cycles are critical informational updates regarding a safety review scheduled for Thursday and the identification of the Atlas demo room location as Cedar. The conversation concludes after confirming the status of Task Group 1 without further action or discussion.",
+        "turn_count": "200",
+        "date_start": "2026-12-20 02:23:05",
+        "date_end": "2026-12-20 02:23:05",
+        "slot_keys": [
+          "date_end",
+          "date_start",
+          "key_entities",
+          "session_id",
+          "summary",
+          "turn_count"
+        ],
+        "gold": {
+          "early": false,
+          "middle": false,
+          "late": true,
+          "control": true
+        }
+      },
+      "prompt_status_query": {
+        "chars": 7941,
+        "estimated_tokens": 1986,
+        "history_chars": 453,
+        "memory_formatted_chars": 2680,
+        "retrieved_frames": 1,
+        "recent_episodes": 10,
+        "past_conversations": 5
+      }
+    }
+  },
+  "answer_probe": {
+    "session": "synthetic-atlas-100",
+    "retrieval_note": "same retrieval result per query reused across conditions",
+    "rows": [
+      {
+        "condition": "current",
+        "query_id": "early",
+        "question": "What is the Project Atlas programme budget?",
+        "answer": "The Atlas programme budget is $42,000.",
+        "gold_hit": true,
+        "prompt_chars": 7941,
+        "prompt_eval_count": 2149,
+        "eval_count": 14,
+        "wall_s": 11.782,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7445
+      },
+      {
+        "condition": "summary_injection",
+        "query_id": "early",
+        "question": "What is the Project Atlas programme budget?",
+        "answer": "The Project Atlas programme budget is 42,000 dollars.",
+        "gold_hit": true,
+        "prompt_chars": 8512,
+        "prompt_eval_count": 2249,
+        "eval_count": 16,
+        "wall_s": 1.554,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7445
+      },
+      {
+        "condition": "rolling_compaction",
+        "query_id": "early",
+        "question": "What is the Project Atlas programme budget?",
+        "answer": "The Project Atlas programme budget is $42,000.",
+        "gold_hit": true,
+        "prompt_chars": 8619,
+        "prompt_eval_count": 2382,
+        "eval_count": 15,
+        "wall_s": 1.658,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7445
+      },
+      {
+        "condition": "current",
+        "query_id": "middle",
+        "question": "Which city is the Project Atlas launch city?",
+        "answer": "The Atlas launch city is Reykjavik.",
+        "gold_hit": true,
+        "prompt_chars": 7895,
+        "prompt_eval_count": 2135,
+        "eval_count": 11,
+        "wall_s": 3.96,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7398
+      },
+      {
+        "condition": "summary_injection",
+        "query_id": "middle",
+        "question": "Which city is the Project Atlas launch city?",
+        "answer": "The Atlas launch city is Reykjavik.",
+        "gold_hit": true,
+        "prompt_chars": 8466,
+        "prompt_eval_count": 2235,
+        "eval_count": 11,
+        "wall_s": 1.446,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7398
+      },
+      {
+        "condition": "rolling_compaction",
+        "query_id": "middle",
+        "question": "Which city is the Project Atlas launch city?",
+        "answer": "The Project Atlas launch city is Reykjavik.",
+        "gold_hit": true,
+        "prompt_chars": 8573,
+        "prompt_eval_count": 2368,
+        "eval_count": 12,
+        "wall_s": 1.549,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7398
+      },
+      {
+        "condition": "current",
+        "query_id": "late",
+        "question": "What day is the final Project Atlas safety review?",
+        "answer": "Thursday.",
+        "gold_hit": true,
+        "prompt_chars": 7938,
+        "prompt_eval_count": 2141,
+        "eval_count": 3,
+        "wall_s": 3.776,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7435
+      },
+      {
+        "condition": "summary_injection",
+        "query_id": "late",
+        "question": "What day is the final Project Atlas safety review?",
+        "answer": "Thursday.",
+        "gold_hit": true,
+        "prompt_chars": 8509,
+        "prompt_eval_count": 2241,
+        "eval_count": 3,
+        "wall_s": 1.294,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7435
+      },
+      {
+        "condition": "rolling_compaction",
+        "query_id": "late",
+        "question": "What day is the final Project Atlas safety review?",
+        "answer": "The final Atlas safety review is on Thursday.",
+        "gold_hit": true,
+        "prompt_chars": 8616,
+        "prompt_eval_count": 2374,
+        "eval_count": 10,
+        "wall_s": 1.45,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7435
+      },
+      {
+        "condition": "current",
+        "query_id": "control",
+        "question": "Which room is the Project Atlas demo room?",
+        "answer": "The Atlas demo room is Cedar.",
+        "gold_hit": true,
+        "prompt_chars": 7972,
+        "prompt_eval_count": 2155,
+        "eval_count": 8,
+        "wall_s": 3.87,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7477
+      },
+      {
+        "condition": "summary_injection",
+        "query_id": "control",
+        "question": "Which room is the Project Atlas demo room?",
+        "answer": "The Project Atlas demo room is Cedar.",
+        "gold_hit": true,
+        "prompt_chars": 8543,
+        "prompt_eval_count": 2255,
+        "eval_count": 9,
+        "wall_s": 1.387,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7477
+      },
+      {
+        "condition": "rolling_compaction",
+        "query_id": "control",
+        "question": "Which room is the Project Atlas demo room?",
+        "answer": "The Atlas demo room is Cedar.",
+        "gold_hit": true,
+        "prompt_chars": 8650,
+        "prompt_eval_count": 2388,
+        "eval_count": 8,
+        "wall_s": 1.407,
+        "summary_auto_retrieved": [
+          "conversation_summary_synthetic-atlas-100"
+        ],
+        "common_prefix_chars_current_vs_summary": 7477
+      }
+    ]
+  },
+  "cross_session": {
+    "query": "What was the Project Atlas programme budget we agreed earlier?",
+    "past_count": 4,
+    "session_a_budget_retrieved": true,
+    "top_content": [
+      "Noted: the Atlas programme budget is 42,000 dollars.",
+      "The Atlas programme budget is 42,000 dollars.",
+      "October is noted for the Atlas launch planning."
+    ]
+  },
+  "tool_guard": {
+    "compact_roles": [
+      "system",
+      "user"
+    ],
+    "compact_contents": [
+      "SYS",
+      "latest user request"
+    ],
+    "system_preserved": true,
+    "latest_user_preserved": true,
+    "history_char_limit": 32768,
+    "bounded_history_turns": 1,
+    "bounded_history_truncated": true,
+    "bounded_history_len": 32768
+  },
+  "rolling_summary_100": {
+    "chunks": 10,
+    "calls": 10,
+    "summary": "Project Atlas programme budget is $42,000 with a launch city of Reykjavik. Planning logs 0\u201389 were previously recorded; logs 90\u201396 have now been added sequentially. Logs 70\u201376 and 77\u201379 reviewed TGs 0, 1, 2, 3, 4, 5, 6, 0, 1, and 2 respectively. Logs 80\u201386 and 87\u201389 reviewed TGs 3, 4, 5, 6, 0, 1, 2, 3, and 5 respectively. Logs 90\u201396 reviewed TGs 6, 0, 1, 2, 3, 4, and 5 respectively. In every instance from log 0 to 96, the respective TG remained on the checklist and schedule notes were updated. No specific dates or personnel names are mentioned in the provided excerpts, except for a reminder that the final Atlas safety review is on Thursday.",
+    "wall_s": 35.389,
+    "gold": {
+      "early": true,
+      "middle": true,
+      "late": true,
+      "control": false
+    }
+  }
+}
