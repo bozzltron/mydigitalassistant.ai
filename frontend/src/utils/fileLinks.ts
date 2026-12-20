@@ -22,7 +22,7 @@ export interface FileLink {
 const MIN_NAME_LENGTH = 5
 
 /** Never linkify inside a code block, an existing link, or a grounding tooltip. */
-const SKIP_SELECTOR = 'pre, a, .confidence-tooltip'
+const SKIP_SELECTOR = 'pre, a, .confidence-tooltip, .katex'
 
 /** A filename is a whole token: not glued to a word, dash, or underscore. */
 const WORDISH = /[A-Za-z0-9_-]/

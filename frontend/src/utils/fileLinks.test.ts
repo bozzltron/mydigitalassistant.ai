@@ -87,6 +87,14 @@ describe('linkifyFileMentions', () => {
     const html = '<p>report.md</p>'
     expect(linkifyFileMentions(html, [])).toBe(html)
   })
+
+  it('does not linkify inside rendered math', () => {
+    const html = linkifyFileMentions(
+      '<p><span class="katex"><span class="katex-mathml"><math><annotation>report.md</annotation></math></span></span></p>',
+      links,
+    )
+    expect(html).not.toContain('<a href')
+  })
 })
 
 describe('path-aware file mentions', () => {

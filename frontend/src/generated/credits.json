@@ -91,6 +91,12 @@
       "url": "https://www.npmjs.com/package/jsdom"
     },
     {
+      "name": "katex",
+      "version": "^0.19.1",
+      "license": "MIT",
+      "url": "https://www.npmjs.com/package/katex"
+    },
+    {
       "name": "maplibre-gl",
       "version": "^6.14.0",
       "license": "BSD-3-Clause",

@@ -1,7 +1,11 @@
 # Math rendering in chat — evaluated recommendation (H6)
 
-**Status:** research/design complete; **no dependency or prompt change shipped**
-out of this task. Implementation needs approval (see the plan at the end).
+**Status:** research/design completed 2026-12-19; approved recommendation
+implemented 2026-12-19 — KaTeX 0.19.1 is locally bundled, the currency-safe
+`marked` math extension lives in `frontend/src/utils/math.ts`, DOMPurify keeps
+MathML semantics/annotation, grounding/file-link walkers skip `.katex`, and the
+compact TeX notation rule is in `build_system_prompt`. See "Implementation
+record" at the end for what shipped and what still needs a browser-level check.
 
 ## Recommendation at a glance
 
@@ -113,7 +117,38 @@ Suggested end-to-end verification before shipping: `npm run check`, the
 link/image/grounding regression tests, print/theme checks and a built-bundle
 size/net-URL inspection.
 
-## Implementation plan (approval required)
+## Implementation record (shipped 2026-12-19)
+
+- **Dependency:** `katex@0.19.1` added to `frontend/package.json` /
+  `package-lock.json`; its CSS/fonts are imported locally via
+  `katex/dist/katex.min.css` (no CDN or external font request).
+- **Parser:** `utils/math.ts` registers a `marked` inline extension for
+  `$...$` inline and `$$...$$` display math with the currency-safe rule: opener
+  not followed by whitespace/`$`, closer not preceded by whitespace/`$` and not
+  followed by a digit/`$`; escaped `\$` is ignored; code spans/fences, links and
+  escaped dollars are left to marked. `throwOnError: false`, `trust: false`,
+  bounded `maxExpand`/`maxSize`; malformed complete TeX becomes a safe
+  `katex-error` span, incomplete/streaming delimiters stay plain text until
+  closed. `markdown.ts` keeps KaTeX's `<semantics>`/`<annotation>` through
+  DOMPurify (`ADD_TAGS`/`ADD_ATTR`).
+- **Consumers:** `MessageContent`, `FileViewer` and `TaskForm` inherit the one
+  `renderMarkdown`; grounding and file-link walkers skip `.katex` nodes;
+  transcript/export stays raw text. `styles/markdown.css` gives display math
+  horizontal overflow and inherits theme text colour; the stale
+  `.msg-assistant .content .katex-display` selector was replaced.
+- **Prompt contract:** `build_system_prompt` includes the compact `$...$` /
+  `$$...$$` rule with plain-text/Unicode fallback and plain-text currency.
+- **Tests:** `frontend/src/utils/math.test.ts` covers fractions/powers/sum/
+  Greek/matrix rendering, MathML/annotation survival, chained currency
+  (`$8** ($5 + $3)`), code/link/escaped-dollar isolation, image-proxy
+  coexistence, malformed/partial TeX, and XSS payloads; grounding/fileLinks
+  tests pin `.katex` skipping; `test_llm_client.py` pins the prompt rule.
+- **Still to verify in a browser when deployed:** built bundle/font loading,
+  screen-reader output, print styling and streaming reflow of a live answer; the
+  generated probe in `assistant/experiments/math_rendering/` can re-run after
+  deployment to confirm the prompt contract in the real system prompt.
+
+## Implementation plan (original approval plan)
 
 1. **Approve** adding KaTeX (locally bundled, no other dependency) and write a
    small `marked` adapter with the currency-safe delimiter rule; do not rely on

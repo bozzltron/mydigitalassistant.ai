@@ -16,7 +16,7 @@ export interface GroundingSlot {
 const MIN_VALUE_LENGTH = 3
 
 /** Never annotate inside code, links, or an existing annotation. */
-const SKIP_SELECTOR = 'code, pre, a, .confidence-tooltip'
+const SKIP_SELECTOR = 'code, pre, a, .confidence-tooltip, .katex'
 
 /**
  * Slots learned this turn (conversation + search extraction), ready to annotate.

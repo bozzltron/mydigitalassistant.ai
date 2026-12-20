@@ -284,10 +284,22 @@
   margin: var(--space-xs) 0;
 }
 
-/* Math (if using KaTeX) */
-.msg-assistant .content .katex-display {
+/* Math (KaTeX output from utils/math.ts) */
+.msg-markdown .katex {
+  color: inherit;
+  font-size: 1.05em;
+}
+
+.msg-markdown .katex-display {
+  display: block;
   overflow-x: auto;
+  overflow-y: hidden;
   margin: var(--space-md) 0;
+  padding: 0.15rem 0;
+}
+
+.msg-markdown .katex-display > .katex {
+  white-space: nowrap;
 }
 
 /* Mermaid diagrams */

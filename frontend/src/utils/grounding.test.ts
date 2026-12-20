@@ -79,6 +79,15 @@ describe('applyGrounding', () => {
     expect(html).not.toContain('confidence-tooltip')
   })
 
+  it('does not annotate inside rendered math', () => {
+    const html = applyGrounding(
+      '<p><span class="katex"><span class="katex-mathml"><math><annotation>Peru</annotation></math></span>' +
+        '<span class="katex-html" aria-hidden="true">Peru</span></span></p>',
+      slots,
+    )
+    expect(html).not.toContain('confidence-tooltip')
+  })
+
   it('returns the input unchanged when there is nothing to annotate', () => {
     expect(applyGrounding('<p>hello</p>', [])).toBe('<p>hello</p>')
     expect(applyGrounding('', slots)).toBe('')

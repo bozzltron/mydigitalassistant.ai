@@ -19,6 +19,7 @@
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { imageSrc } from './media'
+import { mathExtension } from './math'
 
 /** Escape a value for a double-quoted attribute. DOMPurify sanitizes after this,
  *  but the markup has to be well-formed before it gets there. */
@@ -31,6 +32,7 @@ function escapeAttr(value: string): string {
 }
 
 marked.use({
+  extensions: [mathExtension],
   renderer: {
     link(token) {
       const href = token.href
@@ -50,9 +52,16 @@ marked.use({
   },
 })
 
+// Keep KaTeX's MathML semantics/TeX annotation (default DOMPurify keeps the
+// <math> shell but strips these two tags).
+const MATH_SANITIZE_OPTIONS = {
+  ADD_TAGS: ['semantics', 'annotation'],
+  ADD_ATTR: ['encoding'],
+}
+
 /** Markdown as sanitized HTML, safe to hand to `innerHTML`. */
 export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(parseMarkdown(text))
+  return DOMPurify.sanitize(parseMarkdown(text), MATH_SANITIZE_OPTIONS)
 }
 
 /**

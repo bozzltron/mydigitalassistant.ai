@@ -844,6 +844,14 @@ proceed, and do not ask what it should contain first: make the file, then offer 
 adjust it. Ask a question only if you genuinely cannot proceed without an answer."""
 
 
+_MATH_NOTATION_RULE = """
+**Math notation.** When showing mathematics, use TeX delimiters: $...$ for
+inline math and $$...$$ for display math (fractions, powers, roots, Greek
+letters, sums, matrices). Use plain text/Unicode when TeX is not needed. Keep
+currency amounts as plain text (for example $5) and never wrap currency in math
+delimiters."""
+
+
 _MEMORY_AUTHORITY_RULE = """
 **Memory is the current state; the transcript is history.** A fact in the memory
 state is the value now: the memory layer has already decided between competing
@@ -916,7 +924,7 @@ Match reply length and structure to the question: answer short factual
 questions briefly in plain prose; reserve lists, headers, and tables for
 answers that genuinely need them."""
 
-    parts: list[str] = [persona, _TOOL_CONTRACT]
+    parts: list[str] = [persona, _TOOL_CONTRACT, _MATH_NOTATION_RULE]
     if include_time_rule:
         parts.append(_TIME_VALIDITY_RULE)
     if include_memory_authority_rule:

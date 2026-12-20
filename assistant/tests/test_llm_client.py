@@ -14,6 +14,7 @@ def test_build_system_prompt_functional():
     prompt = build_system_prompt("frame: guitar, slot: strings=6", "functional")
     assert "structured memory system" in prompt
     assert "guitar" in prompt
+    assert "Math notation" in prompt and "$...$" in prompt
     assert "ground" not in prompt.lower() or "introspective" not in prompt.lower()
 
 
