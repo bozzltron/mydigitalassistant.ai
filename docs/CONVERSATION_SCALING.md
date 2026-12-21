@@ -50,6 +50,9 @@ re-summarized once.
 - Generated prose is capped at `summarization_max_chars`; `turn_count` is the
   number of episodes actually covered and `total_turns` the session total at the
   last run.
+- A manual `POST /summarize` with no pending episodes refreshes from the recent
+  tail plus the prior summary, keeping the existing coverage watermark; it is
+  the only path that uses `_recent_episodes_text`.
 
 ## Transparency — the user can see it
 

@@ -223,12 +223,11 @@ async def test_summarizer_stores_embedding_for_summary_frame(store):
     assert chunks >= 1, "summary frame was created without an embedding"
 
 
-def test_recent_episodes_text_keeps_the_tail_not_the_head():
-    """A long session is summarized from its recent turns, not its opening.
+def test_refresh_current_summary_uses_the_recent_tail_not_the_opening():
+    """Manual refresh (no pending episodes) reads the recent tail + prior summary.
 
-    The old `_format_episodes(...)[:max_chars]` on an oldest-first list dropped
-    the tail -- so a long conversation's summary described its first turns and
-    never advanced.
+    Full summarization now covers every unsummarized episode in chunks (H11); this
+    helper is only used by `_refresh_current_summary` when nothing is pending.
     """
     from types import SimpleNamespace
 
@@ -253,9 +252,11 @@ def test_recent_episodes_text_keeps_the_tail_not_the_head():
 class ChunkRecordingLLM(EmbeddingStubLLMClient):
     """Records every summary prompt and echoes fact markers it sees."""
 
-    def __init__(self):
+    def __init__(self, fail_on_call: int | None = None):
         super().__init__()
         self.prompts: list[str] = []
+        self.fail_on_call = fail_on_call
+        self.calls = 0
 
     async def chat(
         self,
@@ -271,6 +272,9 @@ class ChunkRecordingLLM(EmbeddingStubLLMClient):
     ):
         from assistant.backend.pipeline.llm_client import ChatResponse
 
+        self.calls += 1
+        if self.fail_on_call == self.calls:
+            return ChatResponse(content="", model="test", done=True)
         prompt = next(
             (m.content for m in messages if getattr(m, "role", None) == "user"), ""
         )
@@ -402,6 +406,80 @@ async def test_summary_respects_the_configured_output_cap(store, monkeypatch):
     assert result is not None
     assert len(result.summary) <= 80
     assert result.summary.endswith("…")
+
+
+@pytest.mark.asyncio
+async def test_partial_chunk_failure_saves_watermark_and_resumes(store, monkeypatch):
+    """A failed later chunk persists the last good chunk and resumes from it."""
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_chars", 260)
+
+    user = await store.create_user("partialuser")
+    session_id = "partial-session"
+    for i in range(6):
+        marker = "EARLY_FACT " if i == 0 else ("LATE_FACT " if i == 5 else "")
+        await store.create_episode(
+            user.id, session_id, "user",
+            f"{marker}filler turn {i} with enough text to fill the chunk budget",
+        )
+
+    llm = ChunkRecordingLLM(fail_on_call=2)
+    summarizer = Summarizer(store=store, llm_client=llm)
+    first = await summarizer.summarize_session(session_id, user.id)
+    assert first is not None
+    episodes = await store.get_episodes_for_session(session_id, user_id=user.id)
+    assert 0 < first.turn_count < 6
+    assert first.total_turns == 6
+    assert first.summarized_through_episode_id == episodes[first.turn_count - 1].id
+    assert "EARLY_FACT" in first.summary
+    assert "LATE_FACT" not in first.summary
+    slots = await store.get_conversation_summary_slots(session_id, user.id)
+    assert slots["turn_count"] == str(first.turn_count)
+    assert slots["total_turns"] == "6"
+    assert slots["summarized_through_episode_id"] == str(
+        episodes[first.turn_count - 1].id
+    )
+
+    # Resume: only the unsummarized chunk is read, and the prior summary is kept.
+    llm.fail_on_call = None
+    llm.calls = 0
+    llm.prompts.clear()
+    second = await summarizer.summarize_session(session_id, user.id)
+    assert second is not None
+    assert "LATE_FACT" in llm.prompts[-1]
+    assert "EARLY_FACT" not in llm.prompts[-1]
+    assert second.turn_count == 6
+    assert second.total_turns == 6
+    assert second.summarized_through_episode_id == episodes[-1].id
+    assert "EARLY_FACT" in second.summary
+    assert "LATE_FACT" in second.summary
+
+
+@pytest.mark.asyncio
+async def test_summarizer_times_out_a_stalled_utility_call(store, monkeypatch):
+    """SUMMARIZATION_TIMEOUT_SECONDS is enforced on the utility call."""
+    import asyncio
+
+    from assistant.backend.config import settings
+
+    class SlowLLM(EmbeddingStubLLMClient):
+        async def chat(self, *args, **kwargs):
+            await asyncio.sleep(1)
+
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_timeout_seconds", 0.01)
+
+    user = await store.create_user("timeoutuser")
+    session_id = "timeout-session"
+    for i in range(4):
+        await store.create_episode(user.id, session_id, "user", f"m{i}")
+
+    result = await Summarizer(store=store, llm_client=SlowLLM()).summarize_session(
+        session_id, user.id
+    )
+    assert result is None
 
 
 @pytest.mark.asyncio

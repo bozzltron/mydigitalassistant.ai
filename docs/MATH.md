@@ -110,7 +110,7 @@ Measured caveats for the implementation decision:
 | `FileViewer.tsx`, `TaskForm.tsx` | Automatically inherit the shared renderer; display math scrolls horizontally; print/theme colours | `.md` with math previews; print has no clipped wide equations; dark/light contrast |
 | `assistant/backend/pipeline/transcript.py` | Keep plain-text transcript/export as the raw TeX/Unicode source (no renderer) | Transcript contains original math text, not HTML |
 | `static`/styles | Bundle KaTeX CSS/fonts locally; `.msg-markdown .katex-display { overflow-x: auto; }`; theme variables; reduced-motion none needed | No external font/CDN URLs in built output; light/dark/print check; no layout jump |
-| Prompt contract (separate approval) | Add a short math notation rule to the chat prompt (not shipped here) | Re-run the 7-prompt notation probe; compare 6/6 coverage and latency ratio; falsifier: currency `$` wrapped as math or correctness regression |
+| Prompt contract (shipped 2026-12-19) | Compact math notation rule in `build_system_prompt` | `test_llm_client.py` pins the rule; re-run the 7-prompt probe with the real prompt if changing it; falsifier: currency `$` wrapped as math or correctness regression |
 
 Suggested end-to-end verification before shipping: `npm run check`, the
 7-prompt probe with the actual prompt contract, an XSS/DoMPurify suite,

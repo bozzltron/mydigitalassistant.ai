@@ -226,9 +226,6 @@ Not done in P6b:
   should set `SANDBOX_DIR_PROD` in `userData/backend/.env`.
 - **Packaged compose path** — a packaged build has no checkout beside it, so
   `COMPOSE_FILE` must point at one (documented in `desktop/README.md`).
-
-## Next
-
-Pick Tauri 2; move the three prerequisites into the build; make the updater
-opt-in and documented; then decide the signing story before calling it
-distributable.
+- **Signing/notarization** — no Developer ID yet, so silent macOS auto-install is
+  unproven; the shipped path reveals the download instead. This remains the open
+  release decision before calling it distributable.

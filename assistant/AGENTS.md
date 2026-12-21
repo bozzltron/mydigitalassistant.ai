@@ -180,9 +180,11 @@ consecutive turns, and the same model (not a different size) serves tool calls a
 the final answer so both share the hot cache.
 
 ## Web Search
-- **Default backend:** local SearXNG instance at `SEARCH_BASE_URL`. No query leaves
-  the machine in the default configuration.
-- **Optional backend:** Brave Search API. The only permitted non-local search
+- **Default backend:** local SearXNG endpoint at `SEARCH_BASE_URL`. SearXNG is a
+  local proxy: it forwards the distilled query to the upstream engines enabled in
+  `searxng/settings.yml` (currently Brave, Mojeek, Bing, Wikipedia and Startpage),
+  so queries leave the machine. See `docs/SECURITY.md` for the egress table.
+- **Optional backend:** Brave Search API. The only permitted direct non-local search
   provider because it does not profile users or sell query data. Disabled by
   default; requires both `BRAVE_ENABLED=true` and `BRAVE_API_KEY` to activate.
   When enabled, sanitized query text and the user's IP address are sent to
@@ -408,12 +410,22 @@ Critical paths that need regression tests (in priority order):
 The system is designed to support and protect the user and their data. 
 The agent must confirm before performing actions that could expose sensitive information:
 
-- **Search confirmation**: Before sending queries to external search APIs (Brave), confirm the user wants to send that data. Local SearXNG searches stay on-device.
+- **Search confirmation**: Before sending queries to direct external search APIs
+  (Brave), confirm the user wants to send that data. Default search uses a local
+  SearXNG proxy that forwards the distilled query to its configured upstream engines
+  (currently Brave, Mojeek, Bing, Wikipedia, Startpage); that egress is documented in
+  `docs/SECURITY.md`.
 - **File upload awareness**: When uploading files to chat, show what content will be sent to the LLM (preview, entities, questions).
 - **Web fetch transparency**: The `fetch_url` tool shows the target URL before fetching and extracting facts.
-- **Data locality**: All LLM inference runs locally via Ollama (127.0.0.1). No data leaves the machine unless the user explicitly opts into Brave Search.
+- **Data locality**: All LLM inference runs locally via Ollama (127.0.0.1). Conversations
+  and memory stay in the local brain. Outbound network paths are the SearXNG upstream
+  engines, opt-in Brave, fetch tools, image/OG proxies, opt-in maps tiles and opt-in
+  email — listed in `docs/SECURITY.md`.
 - **No telemetry**: Zero analytics, tracking, or phone-home code. The agent's memory stays in the local SQLite database.
-- **User consent for external calls**: Any network request beyond localhost (Ollama, SearXNG, Brave) requires explicit user action or configuration.
+- **User consent for external calls**: Any network request beyond localhost (Ollama,
+  local SearXNG) requires explicit user action or configuration; SearXNG's upstream
+  engine roster is configuration in `searxng/settings.yml` and is disclosed in
+  `docs/SECURITY.md`.
 
 ## Accounts: a user id is data, never a literal
 
@@ -786,85 +798,13 @@ did nothing.
 
 ## Background Conversation Summarization
 
-The agent runs a daily background summarization job that compresses conversation episodes into structured frame summaries. This enables "learning slowly but effectively" — compressing raw episodic memory into structured semantic frames, reducing prompt pressure while preserving long-term knowledge.
-
-### Architecture
-
-**New Files:**
-```
-assistant/backend/scheduler/summarizer.py      # Core summarization logic
-assistant/backend/scheduler/__init__.py        # Export public API
-```
-
-**Modified Files:**
-```
-assistant/backend/config.py                    # New Settings fields
-assistant/backend/scheduler/runner.py          # Register summarization task
-assistant/backend/memory/store.py              # Helper: upsert_summary_frame
-assistant/backend/memory/retrieval.py          # Include summary frames in retrieval
-```
-
-### Database Schema (no migration needed)
-- Uses existing `frames` table: `name="conversation_summary_{session_id}"`
-- Slots: `summary`, `key_entities`, `open_questions`, `session_id`, `turn_count`, `date_range`, `created_at`, `updated_at`
-- Associations: `summarizes` relation from summary frame → episode frames
-
-### Functional Requirements
-1. **Periodic summarization**: Runs as a scheduled task (configurable interval, default daily via `DAILY_TASKS_TIME`)
-2. **Session-scoped**: Summarizes episodes per session; produces one summary frame per session
-3. **Model-driven**: Uses the utility model (`UTILITY_MODEL`) — cheap, fast, already loaded
-4. **Structured output**: Generates frames with slots: `summary`, `key_entities`, `open_questions`, `session_id`, `turn_count`, `date_range`
-5. **Frame integration**: Summaries stored as frames (`conversation_summary_{session_id}`) with embeddings for retrieval
-6. **Episodic linkage**: Link summary frame to source episodes via associations (`summarizes` relation)
-7. **Idempotent**: Re-running on same session updates existing summary frame (upsert)
-
-### Non-Functional Requirements
-1. **Off-hot-path**: Runs in scheduler background; never blocks chat response
-2. **Timeout-safe**: Utility model call has 60s timeout; max 3 retries
-3. **Configurable**: Interval, max sessions per run, min turns to trigger via `.env`
-4. **Observable**: Logs `summary_created` / `summary_updated` with turn count, char count
-5. **Testable**: Unit + integration tests for summarization pipeline
-
-### Configuration (`.env`)
-```bash
-SUMMARIZATION_ENABLED=true
-SUMMARIZATION_INTERVAL_HOURS=6           # every 6 hours
-SUMMARIZATION_MIN_TURNS=10               # minimum turns before summarizing
-SUMMARIZATION_MAX_SESSIONS_PER_RUN=5     # limit per scheduler tick
-SUMMARIZATION_MAX_CHARS=4000             # max input chars to utility model
-SUMMARIZATION_TIMEOUT_SECONDS=60
-```
-
-### Design Principle Alignment
-| Principle | Application |
-|-----------|-------------|
-| **Model-first correction** | Utility model for summarization (not scripted rules) |
-| **No templated responses** | Summaries are model-generated narratives, not templates |
-| **Lean on model flexibility** | Utility model decides what's salient, not hardcoded rules |
-| **Scheduled tasks are memory** | Summarization runs as a scheduled task; output is frames/slots |
-| **Clean ship** | New module with tests; no dead code |
-| **Stability: no regressions** | Unit tests for summarizer; integration tests for pipeline |
-
-### Retrieval Integration
-Summary frames are included in memory context retrieval with a dedicated "## Conversation summaries" section, separate from regular frames. This keeps the prompt organized and lets the model reference past conversation summaries when relevant.
-
-### User-Initiated Summarization
-Endpoint: `POST /summarize` with body `{"session_id": "..."}`
-- Triggers immediate summarization of a session
-- Returns summary, key_entities, open_questions, turn_count, created status
-- Useful for manually triggering summarization after significant conversation changes
-
-### Tests
-- `assistant/tests/test_summarizer.py`: unit tests (create, update, skip)
-- `assistant/tests/test_api.py`: `test_correction_endpoint_basic` regression test for correction pipeline
-
-### Risk Mitigation
-| Risk | Mitigation |
-|------|------------|
-| Utility model timeout | 60s timeout + 3 retries; skip session on failure |
-| Prompt overflow | Truncate input to `SUMMARIZATION_MAX_CHARS` (4000) |
-| Duplicate summaries | Upsert by session_id; idempotent |
-| Prompt cache pollution | Summaries retrieved separately, not in hot prompt path |
+Conversation summarization is a scheduler task (`assistant/backend/scheduler/summarizer.py`):
+it folds every unsummarized episode after the stored `summarized_through_episode_id`
+watermark into a `conversation_summary_{session_id}` frame in bounded chunks, records
+`turn_count` / `total_turns` / `date_start` / `date_end`, and exposes coverage/stale
+state through the summary API and turn meta. `docs/CONVERSATION_SCALING.md` is the
+behaviour and operator reference; the frame name and slot writer live in
+`summarizer.py::_upsert_summary_frame`. Do not duplicate the old embedded spec here.
 
 ## Key files
 - `backend/auth/identity.py` — the identity DB: accounts, Argon2id passwords, the

@@ -8,8 +8,10 @@ text-to-image feature or model.
 
 - **Upload formats:** `png`, `jpg`, `jpeg`, `webp` (`IMAGE_UPLOAD_EXTS` in
   `pipeline/files.py`, mirrored by `frontend/src/utils/uploadFormats.ts`).
-  Uploads are validated by magic bytes before writing; corrupt or unsupported
-  images are rejected. Files page uploads and chat attachments share the same
+  Uploads are validated by magic bytes before writing; unsupported or
+  magic-byte-invalid images are rejected. A file with a valid image header but
+  corrupt payload is accepted at upload and skipped as unreadable when loaded for
+  the model. Files page uploads and chat attachments share the same
   `/files/upload` path.
 - **Chat attachment flow:**
   1. The input bar uploads the image through `POST /files/upload` (bytes as
@@ -39,7 +41,7 @@ text-to-image feature or model.
    the image.
 2. Attach five images: the turn proceeds with the first four and logs a warning
    for the extra one.
-3. Upload corrupt `.png` bytes: `POST /files/upload` returns `400 invalid image
-   data`; nothing is written.
+3. Upload unsupported bytes (e.g. `.png` with a non-image header):
+   `POST /files/upload` returns `400 invalid image data`; nothing is written.
 4. Check Files page: the image is listed with metadata and opens/downloads; its
    memory frame has no content/entity slots.

@@ -79,9 +79,29 @@ def test_security_check_types_are_exhaustive():
 
 
 def test_search_tool_localhost():
-    """SearXNG must default to localhost only."""
-    passed, _message = check_search_tool_localhost()
+    """The app talks to local SearXNG; upstream egress is disclosed separately."""
+    passed, message = check_search_tool_localhost()
     assert passed is True
+    assert "searxng/settings.yml" in message
+
+
+def test_searxng_upstream_engines_are_disclosed():
+    """Every enabled SearXNG upstream engine is named in the security/search docs."""
+    import re
+
+    settings_yml = (ROOT.parent / "searxng" / "settings.yml").read_text()
+    keep_only = re.search(
+        r"keep_only:\s*\n((?:\s*-\s*[\w.-]+\n)+)", settings_yml
+    )
+    assert keep_only, "searxng/settings.yml has no keep_only engine list"
+    engines = re.findall(r"-\s*([\w.-]+)", keep_only.group(1))
+    assert engines
+    for doc_name in ("docs/SECURITY.md", "docs/SEARCH.md"):
+        doc = (ROOT.parent / doc_name).read_text().lower()
+        for engine in engines:
+            assert engine.lower() in doc, (
+                f"{doc_name} does not disclose SearXNG upstream engine {engine!r}"
+            )
 
 
 def test_docker_compose_search_base_url_localhost():

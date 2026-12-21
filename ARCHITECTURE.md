@@ -9,7 +9,7 @@ This document describes the architecture of the cognitive digital assistant as i
 
 ## 1. Design principles
 
-1. **Privacy-first, local-only.** All LLM inference runs through Ollama on `127.0.0.1:11434`. No cloud LLM APIs are permitted. Web search uses a local SearXNG instance only.
+1. **Privacy-first, local-first inference.** All LLM inference runs through Ollama on `127.0.0.1:11434`. No cloud LLM APIs are permitted. Web search goes through a local SearXNG proxy whose configured upstream engines (and the opt-in Brave backend) are external; the full egress table is in [`docs/SECURITY.md`](./docs/SECURITY.md).
 2. **Frozen LLM weights, learned memory.** The system does not fine-tune models. Learning happens in the structured memory layer (frames, slots, associations, episodes).
 3. **Async, non-blocking hot path.** LLM calls and DB writes in the chat loop are async. Conversation fact extraction is fire-and-forget.
 4. **Transparent confidence.** Every memory element has confidence and priority. Conflicts are logged and resolved according to explicit math in `confidence.py`.

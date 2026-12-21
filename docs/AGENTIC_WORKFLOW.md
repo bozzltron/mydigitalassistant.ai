@@ -32,6 +32,7 @@ AGENTS.md                         # team rules every agent follows
     design-guardian.md            # audit, own run ID
     gardener.md                   # audit, own run ID: code + tests + docs
     memory-architect.md           # audit, own run ID
+    analyzer.md                   # periodic run-log cost audit, own run ID
   skills/
     ship-feature/SKILL.md         # spec → plan → code → tests → review → verify
     self-improve/SKILL.md         # register + logs → findings → plan → … → measure

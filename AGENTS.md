@@ -92,12 +92,19 @@ it works.
 
 ## Security constraints (HARD RULES — violate these and the project's purpose is broken)
 - All LLM inference via local Ollama on 127.0.0.1:11434.
-- Web search defaults to a local SearXNG instance (configurable in `.env`).
-- Optional Brave Search API is permitted as the only non-local search backend,
+- Web search defaults to a local SearXNG instance (configurable in `.env`). SearXNG
+  is a local proxy: it forwards the distilled query to the upstream engines enabled
+  in `searxng/settings.yml` (currently Brave, Mojeek, Bing, Wikipedia and Startpage).
+  That egress is disclosed in `docs/SECURITY.md`; do not describe default search as
+  on-device.
+- Optional Brave Search API is permitted as the only direct non-local search backend,
   and only with explicit opt-in (`BRAVE_ENABLED=true` + `BRAVE_API_KEY`).
 - No cloud LLM APIs (OpenAI, Anthropic, Google, etc.). All inference via local Ollama.
 - No telemetry, analytics, or phone-home code of any kind.
-- FastAPI must bind to 127.0.0.1 only — never 0.0.0.0 or a public interface.
+- FastAPI bare-metal default binds to 127.0.0.1 only — never 0.0.0.0 or a public
+  interface. In Docker the backend may bind `0.0.0.0` only inside the unpublished
+  container (Caddy reaches it on `appnet`); every published port must bind loopback
+  (`assistant/tests/test_published_ports.py`).
 - SearXNG must bind to 127.0.0.1 only — never expose to the network.
 - Secrets/config via `.env` (gitignored). Commit `.env.example` only.
 - Do not add dependencies that make external network calls without explicit review.
@@ -346,12 +353,22 @@ before considering any change done. The full suite must pass before merge.
 The system is designed to support and protect the user and their data. 
 The agent must confirm before performing actions that could expose sensitive information:
 
-- **Search confirmation**: Before sending queries to external search APIs (Brave), confirm the user wants to send that data. Local SearXNG searches stay on-device.
+- **Search confirmation**: Before sending queries to direct external search APIs
+  (Brave), confirm the user wants to send that data. Default search uses a local
+  SearXNG proxy that forwards the distilled query to its configured upstream engines
+  (currently Brave, Mojeek, Bing, Wikipedia, Startpage); that egress is documented in
+  `docs/SECURITY.md`.
 - **File upload awareness**: When uploading files to chat, show what content will be sent to the LLM (preview, entities, questions).
 - **Web fetch transparency**: The `fetch_url` tool shows the target URL before fetching and extracting facts.
-- **Data locality**: All LLM inference runs locally via Ollama (127.0.0.1). No data leaves the machine unless the user explicitly opts into Brave Search.
+- **Data locality**: All LLM inference runs locally via Ollama (127.0.0.1). Conversations
+  and memory stay in the local brain. Outbound network paths are the SearXNG upstream
+  engines, opt-in Brave, fetch tools, image/OG proxies, opt-in maps tiles and opt-in
+  email — listed in `docs/SECURITY.md`.
 - **No telemetry**: Zero analytics, tracking, or phone-home code. The agent's memory stays in the local SQLite database.
-- **User consent for external calls**: Any network request beyond localhost (Ollama, SearXNG, Brave) requires explicit user action or configuration.
+- **User consent for external calls**: Any network request beyond localhost (Ollama,
+  local SearXNG) requires explicit user action or configuration; SearXNG's upstream
+  engine roster is configuration in `searxng/settings.yml` and is disclosed in
+  `docs/SECURITY.md`.
 
 ## Agentic workflow — two runbooks
 
@@ -367,11 +384,11 @@ are the agent runbooks that automate its shape.
 Rules that hold in both:
 
 - A human approves the plan and merges. Agents never approve their own work.
-- **No agent edits** `spec-verifier.md`, `.agents/evals/` or `.agents/runs/log.jsonl`.
+- **No agent edits** `verifier.md`, `.agents/evals/` or `.agents/runs/log.jsonl`.
   An agent that can move its own score will.
-- **`design-guardian` owns the design principles** and checks every product pass
-  against them, after the reviewer. It reports a principle with no test or lint
-  enforcing it; the principles themselves stay human-owned.
+- **`design-guardian` owns the design principles** as a periodic audit with its own run
+  ID; the per-pass check is part of the verifier rubric. It reports a principle with no
+  test or lint enforcing it; the principles themselves stay human-owned.
 - **`memory-architect` reviews the memory code ad hoc** — invariants, write/read
   paths, consolidation, confidence, retrieval, extraction, summarization, and the
   hot-path cost of each. It proposes patches and the tests that lock them; it
@@ -386,8 +403,9 @@ Rules that hold in both:
   human deletes or rewrites, and the normative docs (`AGENTS.md`, `RUNBOOK.md`) are
   never edited by an agent.
 - **Gates live in `scripts/agent-gates.sh`**, not in each agent. `--scoped` for the
-  inner loop, `--full` for `run_ci.sh` + the security check. Change a gate in
-  `RUNBOOK.md` and the script in the same commit.
+  inner loop, `--full` for `pii-guard.sh`, `garden.py --check`, `agents-mode.py
+  --check`, the ledger audit, desktop tests, `run_ci.sh` and the security check.
+  Change a gate in `RUNBOOK.md` and the script in the same commit.
 - The planner pre-registers the metric, the bar and the falsification condition; the
   verifier checks that bar against a fresh measurement, and a missing measurement is
   `PARTIAL`, never `PASS`. `RUNBOOK.md` §10 still decides when to stop.
@@ -395,11 +413,11 @@ Rules that hold in both:
   which one worked.
 - `.agents/runs/<run-id>/` is transient (git-ignored); `log.jsonl` is committed.
 
-Model assignment lives in `docs/AGENTIC_WORKFLOW.md`: observer and tester on fast
-models, implementer on the coding model, planner and verifier on the strongest — and
-the reviewer **and verifier are a different family from the implementer**, because a
-second opinion from the same model is a formality. The agent harness (OpenCode) is
-dev tooling; the **assistant's** runtime inference is still local Ollama only.
+Model assignment lives in `docs/AGENTIC_WORKFLOW.md`: the roster table names the active
+roles and models — and the reviewer **and verifier are a different family from the
+implementor**, because a second opinion from the same model is a formality. The agent
+harness (OpenCode) is dev tooling; the **assistant's** runtime inference is still local
+Ollama only.
 
 ## Commit messages
 - Conventional commits: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`.

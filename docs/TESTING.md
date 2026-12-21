@@ -80,7 +80,7 @@ Good:
 - `test_retrieve_graph_walk_finds_neighbors_via_association`
 - `test_user_b_episodes_not_visible_to_user_a`
 - `test_extractor_retries_on_malformed_json`
-- `test_task_router_uses_heuristic_before_llm`
+- `test_route_always_asks_the_model_even_for_an_introspective_cue`
 
 Bad:
 - `test_x`, `test_works`, `test_basic_case`

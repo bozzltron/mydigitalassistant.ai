@@ -99,6 +99,18 @@ both directions; a stored answer is never overridden (the force requires
 backend implements `search()`; `search_images()` defaults to `[]` so a backend
 without an image index needs no change.
 
+### Egress: SearXNG is a local proxy
+
+The default backend is a **local SearXNG endpoint**, not an offline index. Each query
+is forwarded by SearXNG to the upstream engines enabled in `searxng/settings.yml`;
+currently that roster is **Brave, Mojeek, Bing, Wikipedia and Startpage**. Those
+requests leave the machine even when the optional direct Brave backend is off.
+SearXNG's image proxy may also fetch result images.
+
+The full outbound-egress table — including optional Brave, `fetch_url`/`download_file`,
+`/image-proxy`, `/og-preview`, opt-in maps tiles and opt-in SMTP email — lives in
+[`docs/SECURITY.md`](SECURITY.md). Do not describe default search as on-device.
+
 **A Brave turn spends one request when LLM Context drives it, two on the
 `/web/search` fallback** (web + images; image API limits are in §6), so quota is
 the binding constraint for opt-in Brave. Measured
@@ -143,10 +155,12 @@ used "if a location is provided (`X-Loc-Lat`/`X-Loc-Long`, or `X-Loc-City`)", an
 query — **never coordinates, never a default location on every search.** Recorded
 here so it is not rediscovered as an idea without the reason.
 
-**Brave is the only permitted non-local backend** (it does not profile users or
-sell query data). A **sensitive query is gated by consent** *before* it is sent
-(`classify_query_sensitivity` → `consent_required`); the search does not execute
-until the user consents. This is a hard privacy rule — see the root `AGENTS.md`.
+**Brave is the only permitted direct non-local search backend** (it does not profile
+users or sell query data); SearXNG's upstream engines are a separate, configured egress
+path documented in [`docs/SECURITY.md`](SECURITY.md). A **sensitive query is gated by
+consent** *before* it is sent to Brave (`classify_query_sensitivity` →
+`consent_required`); the search does not execute until the user consents. This is a
+hard privacy rule — see the root `AGENTS.md`.
 
 **Brave's LLM Context endpoint** (`/res/v1/llm/context`) returns pre-extracted,
 relevance-ranked content chunks per URL (text, tables, code) instead of the single

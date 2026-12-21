@@ -4,7 +4,7 @@ A privacy-first cognitive digital assistant that remembers, learns, and
 error-corrects. All inference runs locally through Ollama; nothing leaves your
 machine unless you explicitly opt into an external search backend.
 
-**Current alpha: `v0.11.25-alpha`** — what is in it is in
+**Current alpha: `v0.11.26-alpha`** — what is in it is in
 [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md). Alpha software, built for a
 single household, not hardened for untrusted multi-user input or exposure beyond
 localhost.
@@ -60,11 +60,15 @@ docker compose exec assistant python -m assistant.scripts.verify_security
 
 - **All LLM inference is local** — Ollama on `127.0.0.1:11434`. No cloud LLM
   provider exists in the codebase.
-- **Web search defaults to local SearXNG.** No query leaves the machine by
-  default.
-- **Brave Search is the only permitted external backend**, and only with
-  explicit opt-in (`BRAVE_ENABLED=true` + `BRAVE_API_KEY`). When enabled,
-  sanitized query text and your IP are sent to Brave; nothing else.
+- **Web search goes through local SearXNG.** The local proxy forwards the distilled
+  query to the engines enabled in `searxng/settings.yml` (currently Brave, Mojeek,
+  Bing, Wikipedia and Startpage), so search queries leave the machine. See
+  [`docs/SECURITY.md`](docs/SECURITY.md) for the full egress table.
+- **Optional Brave Search API is opt-in** (`BRAVE_ENABLED=true` + `BRAVE_API_KEY`).
+  When enabled, sanitized query text and your IP are sent to Brave. Direct
+  `fetch_url`/`download_file` calls, `/image-proxy`, `/og-preview`, opt-in maps tiles
+  and opt-in SMTP email are the other outbound paths; each is listed in
+  [`docs/SECURITY.md`](docs/SECURITY.md).
 - **No telemetry, analytics, or phone-home code.** The desktop app makes no
   update request unless you set `UPDATE_FEED_URL`.
 - **Every published port binds loopback.** Caddy (`8443` dev, `8444` prod), the

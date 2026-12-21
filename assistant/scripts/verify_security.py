@@ -70,7 +70,12 @@ def check_ollama_url_localhost() -> tuple[bool, str]:
 
 
 def check_search_tool_localhost() -> tuple[bool, str]:
-    """Verify search tool only allows localhost endpoints."""
+    """Verify the SearXNG endpoint defaults to localhost.
+
+    This checks the *endpoint* the app talks to. SearXNG itself forwards each
+    query to the upstream engines enabled in ``searxng/settings.yml``; that
+    egress is documented in ``docs/SECURITY.md`` and ``docs/SEARCH.md``.
+    """
     search_py = (BACKEND_DIR / "pipeline" / "search.py").read_text()
     if "WebSearchTool" not in search_py:
         return True, "No search tool found (optional check)"
@@ -83,7 +88,10 @@ def check_search_tool_localhost() -> tuple[bool, str]:
     if "0.0.0.0" in search_py:
         return False, "search.py contains 0.0.0.0 — should be localhost only"
      
-    return True, "Search tool uses localhost-only endpoints."
+    return True, (
+        "Search tool targets local SearXNG; upstream engine egress is "
+        "configured in searxng/settings.yml and listed in docs/SECURITY.md."
+    )
 
 
 def check_no_telemetry() -> tuple[bool, str]:
@@ -125,13 +133,25 @@ def check_no_telemetry() -> tuple[bool, str]:
 
 
 def check_bind_address() -> tuple[bool, str]:
-    """Verify FastAPI bind address documentation/config is 127.0.0.1."""
+    """Verify the bare-metal FastAPI default bind is loopback.
+
+    The official Docker path overrides ``BACKEND_HOST=0.0.0.0`` inside the
+    backend container so Caddy on ``appnet`` can reach it; that container
+    publishes no port. Every published port is loopback-only, pinned by
+    ``assistant/tests/test_published_ports.py``.
+    """
     main_py = (BACKEND_DIR / "main.py").read_text()
     if "0.0.0.0" in main_py:
         return False, "main.py contains 0.0.0.0 — FastAPI should bind to 127.0.0.1 only"
     if "host=" in main_py and "127.0.0.1" not in main_py:
         return False, "main.py sets host but not to 127.0.0.1"
-    return True, "No insecure bind addresses."
+    config = (BACKEND_DIR / "config.py").read_text()
+    if "backend_host" not in config or "127.0.0.1" not in config:
+        return False, "config.py does not default backend_host to loopback"
+    return True, (
+        "Bare-metal FastAPI default bind is loopback; Docker's internal "
+        "0.0.0.0 bind is unpublished and published ports are loopback-only."
+    )
 
 
 def check_env_gitignored() -> tuple[bool, str]:
@@ -183,9 +203,9 @@ CHECKS = [
      ("No forbidden external API URLs", check_no_external_urls),
      ("Brave Search is gated", check_brave_is_gated),
      ("Ollama URL is localhost", check_ollama_url_localhost),
-     ("SearXNG localhost only", check_search_tool_localhost),
+     ("SearXNG endpoint is localhost", check_search_tool_localhost),
      ("No telemetry code", check_no_telemetry),
-     ("No insecure bind addresses", check_bind_address),
+     ("Bare-metal bind is loopback", check_bind_address),
      (".env is gitignored", check_env_gitignored),
      (".env.example exists", check_env_example_exists),
      ("No .env file in source tree", check_no_secrets_committed),

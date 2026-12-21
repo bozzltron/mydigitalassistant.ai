@@ -57,6 +57,6 @@ repo does not have.
 | **run_now** | A tool that fires a named scheduled task immediately and records when it last ran. | trigger, execute | `pipeline/tools.py` |
 | **Queue** | Messages waiting to be sent, drained one at a time so a turn cannot be interleaved. | buffer, outbox | `frontend/src/state/messageQueue.ts`, `services/queueDrainer.ts` |
 | **Trace panel** | The UI surface showing what a turn actually used — retrieval, tools, timings. | debug panel | `frontend/src/components/chat/TracePanel.tsx` |
-| **SearXNG** | The local, self-hosted search backend. Default, loopback-only. | search engine, meta-search | `pipeline/search.py` |
-| **Brave** | The optional, **non-local** search backend, usable only with explicit opt-in. The one time data leaves the machine. | Brave API, search API | `pipeline/search.py` |
+| **SearXNG** | The local, self-hosted search proxy. Default, loopback-only endpoint; forwards queries to its configured upstream engines (currently Brave, Mojeek, Bing, Wikipedia, Startpage). | search engine, meta-search | `pipeline/search.py`, `searxng/settings.yml` |
+| **Brave** | The optional, **non-local** search backend, usable only with explicit opt-in. (Brave is also one of SearXNG's configured upstream engines.) | Brave API, search API | `pipeline/search.py` |
 | **fetch_url** | A direct HTTP fetch with extraction; robots-checked, SSRF-checked, extracts facts into memory. | scrape, crawl | `pipeline/tools.py` |

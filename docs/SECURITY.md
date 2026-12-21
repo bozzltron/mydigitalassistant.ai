@@ -2,20 +2,46 @@
 
 ## Guarantee
 
-This assistant is **local-first**. It never sends your conversations, prompts, or any
-personal memory to external servers. All inference happens locally via Ollama.
+This assistant is **local-first**. All LLM inference happens locally via Ollama, and
+your conversations, prompts and personal memory stay in the local brain. There is no
+cloud LLM API and no telemetry.
 
-Web search defaults to a local SearXNG instance. An optional Brave Search API backend
-is available with explicit opt-in (`BRAVE_ENABLED=true` + `BRAVE_API_KEY`). When Brave
-is enabled, sanitized query text and your IP address are sent to Brave's servers; see
-[Brave Search privacy policy](https://brave.com/privacy/search/) for details.
+It does make outbound network requests in specific, documented paths — most importantly
+web search:
+
+| Path | Default | What leaves the machine |
+|---|---|---|
+| Ollama inference | on, local | nothing — `127.0.0.1:11434` |
+| Web search via SearXNG | on, local endpoint | the distilled query is forwarded by the local SearXNG proxy to the upstream engines enabled in `searxng/settings.yml`: currently **Brave, Mojeek, Bing, Wikipedia and Startpage**. SearXNG's image proxy may also fetch result images. |
+| Brave Search API backend | off, explicit opt-in (`BRAVE_ENABLED=true` + `BRAVE_API_KEY`) | sanitized query text and your IP address; see [Brave Search privacy policy](https://brave.com/privacy/search/) |
+| `fetch_url` / `download_file` tools | available when the model calls them | a direct request to the target URL (SSRF/robots-checked, with the target shown for transparency) |
+| `/image-proxy` and `/og-preview` | when result media or a link preview is requested | a server-side request to the target URL |
+| OpenFreeMap map tiles | off (`MAPS_ENABLED=true`) | tile requests to OpenFreeMap |
+| SMTP email notifications | off (`EMAIL_ENABLED=true` + SMTP config) | the notification content and recipient to the configured SMTP server |
+| Desktop update check | off (`UPDATE_FEED_URL` unset) | no request until a feed URL is configured |
+
+**SearXNG is a local proxy, not an offline index.** Its engine roster lives in
+`searxng/settings.yml`; changing it changes what leaves the machine. `docs/SEARCH.md`
+documents the search path, and `assistant/tests/test_security.py` fails if an enabled
+upstream engine is not disclosed here.
 
 ## What's enforced
 
-- FastAPI binds to `127.0.0.1` only — never accessible from the network
+- Bare-metal runs: FastAPI binds to `127.0.0.1` only — never accessible from the network
+- Docker runs: the backend binds `0.0.0.0` **inside the unpublished container** so Caddy
+  on the internal `appnet` bridge can reach it; the backend publishes no port. Every
+  published port is bound to `127.0.0.1`, never a LAN-facing address:
+  - dev (`docker-compose.yml`): `8443` Caddy (TLS), `8080` SearXNG, `5174` the Vite dev
+    server — which also proxies API requests to the backend, so it is a way in, dev only
+  - prod (`docker-compose.prod.yml`): `8444` Caddy (TLS), `8081` SearXNG
+
+  `assistant/tests/test_published_ports.py` fails the build if any compose file publishes
+  a port without a loopback host IP.
 - All HTTP calls to Ollama at `http://127.0.0.1:11434`
-- Web search defaults to local SearXNG at `http://127.0.0.1:8080` (configurable in `.env`)
-- Optional Brave Search API is the only permitted cloud backend, and only with explicit opt-in
+- Web search defaults to a local SearXNG endpoint at `http://127.0.0.1:8080` (configurable
+  in `.env`); SearXNG forwards the query to the upstream engines listed above
+- Optional Brave Search API is gated by explicit opt-in (`BRAVE_ENABLED=true` +
+  `BRAVE_API_KEY`); it is the only direct non-local search backend
 - No telemetry, analytics, or phone-home code
 - No cloud LLM APIs (OpenAI, Anthropic, Google, etc.)
 - SQLite DB stored locally; backups via `assistant db backup`
@@ -27,8 +53,9 @@ This is a **single-household deployment**, not a multi-tenant SaaS.
 
 ### Protected against
 
-- Data leakage to tech giants (no cloud LLM APIs; only optional Brave Search)
-- Network exposure (localhost-only binding)
+- Data leakage to LLM/search providers beyond the documented paths (no cloud LLM APIs;
+  SearXNG upstream engines and optional Brave are named above)
+- Network exposure (bare-metal loopback binding; Docker publishes only loopback ports)
 - Telemetry / tracking (no analytics code)
 - Accidental secret commits (`.env` is gitignored, checked in CI)
 - Misconfigured Ollama endpoints (defaults and verification require localhost)
@@ -67,9 +94,11 @@ This checks:
 - No forbidden external API URLs in source code (OpenAI, Anthropic, Google, etc.)
 - Brave Search API, if present, is gated by an explicit enablement flag
 - Ollama URL defaults to localhost
-- SearXNG URL defaults to localhost (if search is enabled)
+- SearXNG endpoint defaults to localhost (its upstream engines are configured in
+  `searxng/settings.yml` and disclosed above)
 - No telemetry/analytics code
-- No insecure bind addresses (`0.0.0.0`)
+- Bare-metal FastAPI default bind is loopback; Docker's internal `0.0.0.0` bind is
+  unpublished and published ports are loopback-only
 - `.env` is gitignored
 - `.env.example` exists
 - No `.env` file is committed
@@ -83,11 +112,12 @@ The script exits `0` if all pass, `1` if any check fails.
 # Confirm no cloud API endpoints in backend/cli source
 grep -R "api.openai.com\|api.anthropic.com\|googleapis.com" backend/ cli/ || true
 
-# Confirm FastAPI is not bound to 0.0.0.0
-grep -R "0.0.0.0" backend/ cli/ || true
+# Confirm the bare-metal default is loopback; 0.0.0.0 is allowed only inside
+# the unpublished container (Dockerfile / compose), never on a published port
+grep -R "BACKEND_HOST\|0.0.0.0" docker-compose.yml docker-compose.prod.yml Dockerfile
 
 # Confirm SearXNG is configured for localhost (if search is enabled)
-grep -R "SEARXNG_URL" .env* backend/ cli/ || true
+grep -R "SEARCH_BASE_URL" .env* backend/ cli/ || true
 
 # Confirm .env is gitignored
 grep "\.env" .gitignore ../.gitignore

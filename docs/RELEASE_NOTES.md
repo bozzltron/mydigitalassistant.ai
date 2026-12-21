@@ -1,5 +1,61 @@
 # MyDigitalAssistant.ai — release notes
 
+## v0.11.26-alpha
+
+**A hierarchical file browser, local math and image understanding, and a summarizer that
+actually covers the whole conversation — plus a desktop first-run checklist.**
+
+- **Files became a real folder browser.** Path-qualified file frames with a one-time
+  migration, breadcrumb/URL folder navigation, new-folder/rename/move/delete with
+  recursive counts, uploads into the current folder, and path-aware chat mentions and
+  `list_files` parity. HTML/HTM files open in a sandboxed browser tab (opaque-origin
+  iframe, no egress, never raw HTML from the app origin), the in-place editor fills the
+  viewer height, and host-dropped sandbox files are reconciled into metadata-only memory
+  frames by a bounded, resumable index pass (`POST /files/index`, CLI, Files page).
+  Folder rows are bold so navigation reads differently from content.
+- **Chat renders TeX locally.** KaTeX 0.19.1 is bundled locally (no CDN/fonts requests)
+  behind a currency-safe `marked` extension for `$…$` and `$$…$$`; DOMPurify keeps
+  MathML semantics/annotation, grounding/file-link walkers skip `.katex`, and the chat
+  prompt carries a compact notation rule with plain-text/Unicode fallback. The H6 probe
+  measured 6/6 balanced TeX with the rule and currency left as text.
+- **qwen4 vision input is wired end-to-end.** Chat accepts PNG/JPEG/WebP uploads
+  (magic-byte validated); images store metadata/reference only, and the backend reads
+  the current sandbox bytes server-side to pass up to four transient images on the
+  current user message to local qwen4. No image bytes enter memory or episodes, and
+  qwen4 still generates text — not images.
+- **Thinking is opt-in on tool rounds.** The H7 audit found qwen4 defaults to high
+  thinking when `think` is omitted and tool-round thinking was ~8× slower on a trivial
+  call. Memory topic summaries now pass `think=False`; tool rounds default to no
+  thinking (`THINK_ON_TOOLS=true` opts in, Max still uses thinking).
+- **Long conversations now summarize the whole thread.** The H11 probe found the
+  summarizer read only the recent-tail budget while recording `turn_count` as the whole
+  session, so 50/100-exchange summaries omitted early/middle facts and the scheduler
+  never revisited them. It now folds every unsummarized episode after a
+  `summarized_through_episode_id` watermark in bounded chunks, joins independent chunk
+  summaries under the cap, enforces `SUMMARIZATION_TIMEOUT_SECONDS`, and exposes
+  coverage/stale state in the summary API, turn meta and chat UI. The after-fix probe
+  preserved early/middle/late facts at 20/50/100 exchanges. Summary injection and
+  rolling compaction stay off (no measured recall gain; H11 evidence in
+  `assistant/experiments/long_conversations/`).
+- **Native spelling/grammar help on prose fields.** Chat composer, correction panel,
+  task prompts, map point descriptions and title modals request `spellcheck=true` with
+  `lang=en`; path/code/identifier/search fields set `spellcheck=false`. No extension or
+  cloud service; `docs/INPUT_HELP.md` records the audit and manual browser checks.
+- **Desktop shell 0.1.2: a real first-run setup checklist.** It now checks Docker,
+  the backend container, Ollama reachability and the required model names, shows a
+  checklist with **Check again**, offers a **Pull** button for missing required models
+  (Ollama's own pull API, no shell), and explains missing Docker/Compose/Ollama
+  installs instead of falling back to OrbStack. The obsolete error/splash pages are
+  gone. 49 desktop tests pass; macOS 0.1.2 installer verified locally.
+- **Gardener audit corrections.** The full code/tests/docs audit (`2026-12-20-gdn01`)
+  corrected privacy/egress documentation to disclose that local SearXNG forwards
+  queries to its configured upstream engines (Brave, Mojeek, Bing, Wikipedia,
+  Startpage) and listed the other outbound paths; aligned the Docker internal-bind vs
+  loopback-published-port wording; fixed stale desktop/math/vision/files/testing/
+  summarizer docs; and added tests pinning upstream-engine disclosure, partial-chunk
+  summary resume, and the summarizer timeout. Remaining code-split proposals are
+  recorded for a future maintenance pass.
+
 ## v0.11.25-alpha
 
 **Alerts you can close in one click, and a gardener that keeps code, tests and docs from

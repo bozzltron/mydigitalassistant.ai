@@ -4,6 +4,7 @@ Periodically compresses conversation episodes into structured frame summaries
 using the utility model. Runs as a scheduled task off the hot path.
 """
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -433,7 +434,8 @@ Produce a JSON object with these fields:
 - "open_questions": list of unresolved topics or follow-ups needed"""
 
         try:
-            resp = await self.llm_client.chat(
+            timeout = settings.summarization_timeout_seconds
+            request = self.llm_client.chat(
                 [
                     ChatMessage(role="system", content=(
                         "You are a precise summarizer. Output ONLY valid JSON. "
@@ -444,6 +446,13 @@ Produce a JSON object with these fields:
                 model=self.llm_client.utility_model,
                 think=False,
             )
+            resp = await asyncio.wait_for(request, timeout=timeout) if timeout else await request
+        except TimeoutError:
+            logger.warning(
+                "Utility model summarization timed out for session %s after %ss",
+                session_id, settings.summarization_timeout_seconds,
+            )
+            return None
         except Exception as e:
             logger.warning("Utility model summarization failed for session %s: %s", session_id, e)
             return None

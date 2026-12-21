@@ -506,8 +506,9 @@ caching their contents:
 - The brain — the SQLite DB, its `backups/`, and `.assistant-brain` bundles — lives
   in a **separate volume mounted at `/app/brain`**, not in the sandbox. So
   `list_sandbox_files("**/*")` sees only user files, and `list_files` still
-  enriches from frames (only `file_upload` / `file_create` / `download` frames
-  with metadata are reported — the shared `FILE_FRAME_SOURCE_TYPES` set).
+  enriches from frames (only `file_upload` / `file_create` / `download` /
+  `file_index` frames with metadata are reported — the shared
+  `FILE_FRAME_SOURCE_TYPES` set).
 
 ## Host-visible sandbox
 
