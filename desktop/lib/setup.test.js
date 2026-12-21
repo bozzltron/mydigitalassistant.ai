@@ -133,6 +133,16 @@ test('findDockerExecutable prefers a docker already on PATH', () => {
   assert.equal(found, '/custom/bin/docker')
 })
 
+test('findDockerExecutable parses a Windows PATH with the target platform delimiter', () => {
+  const found = findDockerExecutable({
+    env: { PATH: 'C:\\custom\\bin;C:\\Windows\\System32' },
+    platform: 'win32',
+    candidates: ['C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe'],
+    isExecutable: (p) => p === 'C:\\custom\\bin\\docker.exe',
+  })
+  assert.equal(found, 'C:\\custom\\bin\\docker.exe')
+})
+
 test('findDockerExecutable returns null when nothing is executable', () => {
   assert.equal(
     findDockerExecutable({

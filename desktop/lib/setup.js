@@ -59,9 +59,12 @@ function findDockerExecutable({
   isExecutable = isExecutableFile,
 } = {}) {
   const name = platform === 'win32' ? 'docker.exe' : 'docker'
+  // Use the target platform's path rules, not the host's. The parameter is
+  // exercised from tests on every CI runner (a darwin case runs on Windows).
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix
   const searched = []
-  for (const dir of String(env.PATH || '').split(path.delimiter)) {
-    if (dir) searched.push(path.join(dir, name))
+  for (const dir of String(env.PATH || '').split(pathImpl.delimiter)) {
+    if (dir) searched.push(pathImpl.join(dir, name))
   }
   searched.push(...(candidates || defaultDockerCandidates(platform)))
   const seen = new Set()
