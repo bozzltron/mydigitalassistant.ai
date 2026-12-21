@@ -97,11 +97,6 @@ async def _run_summarization(
         return
 
     try:
-        Summarizer(
-            store=store,
-            llm_client=orchestrator.llm_client,
-        )
-
         users = await store.list_users()
         for user in users:
             sessions = await store.get_sessions_for_user(user.id)
@@ -114,24 +109,32 @@ async def _run_summarization(
             # 22 and 39 episodes).
             candidates: list[tuple[tuple[int, int], dict]] = []
             for sess in sessions:
-                episodes = await store.get_episodes_for_session(
-                    sess["id"], user_id=user.id
-                )
-                if len(episodes) < settings.summarization_min_turns:
-                    continue
-
                 summary_slots = await store.get_conversation_summary_slots(
                     sess["id"], user.id
                 )
+                try:
+                    watermark = int(
+                        summary_slots.get("summarized_through_episode_id", "")
+                    )
+                except (TypeError, ValueError):
+                    watermark = None
+                total_episodes, lag = await store.get_session_episode_counts(
+                    sess["id"],
+                    user_id=user.id,
+                    after_episode_id=watermark if watermark is not None else 0,
+                )
+                if total_episodes < settings.summarization_min_turns:
+                    continue
                 if not summary_slots:
                     # Missing summary: the largest gap, first in the queue.
                     candidates.append(((0, 0), sess))
                     continue
-                try:
-                    summarized_turns = int(summary_slots.get("turn_count", "0"))
-                except (TypeError, ValueError):
-                    summarized_turns = 0
-                lag = len(episodes) - summarized_turns
+                if watermark is None:
+                    # A summary without a watermark predates accurate coverage
+                    # tracking; it may describe only the recent tail while
+                    # claiming the whole session. Treat it as stale so it is
+                    # re-summarized over all episodes and gets a watermark.
+                    lag = total_episodes
                 if lag <= 0:
                     # Already current; do not re-summarize it this run.
                     continue
@@ -155,10 +158,11 @@ async def _run_summarization(
                     )
                     if result:
                         logger.info(
-                            "Summarized session %s (created=%s, turns=%d, chars=%d)",
+                            "Summarized session %s (created=%s, turns=%d/%d, chars=%d)",
                             sess["id"],
                             result.created,
                             result.turn_count,
+                            result.total_turns or result.turn_count,
                             len(result.summary),
                         )
                 except Exception as exc:

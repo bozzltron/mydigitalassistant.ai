@@ -2168,6 +2168,33 @@ class MemoryStore:
             rows = await db.execute_fetchall(sql, tuple(params))
             return [Episode(**self._episode_dict(row)) for row in reversed(rows)]
 
+    async def get_session_episode_counts(
+        self,
+        session_id: str,
+        user_id: int | None = None,
+        after_episode_id: int = 0,
+    ) -> tuple[int, int]:
+        """Return ``(total_episodes, episodes_after_id)`` for a session.
+
+        Owner-scoped when ``user_id`` is given. The second count is the summary
+        lag: episodes with an id greater than ``after_episode_id`` (0 means all
+        episodes). A single SQL aggregate avoids loading every episode just to
+        decide whether a stored summary is stale.
+        """
+        sql = (
+            "SELECT COUNT(*), "
+            "COALESCE(SUM(CASE WHEN id > ? THEN 1 ELSE 0 END), 0) "
+            "FROM episodes WHERE session_id = ?"
+        )
+        params: list = [after_episode_id, session_id]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            params.append(user_id)
+        async with self._connect() as db:
+            rows = await db.execute_fetchall(sql, tuple(params))
+            row = rows[0]
+            return int(row[0] or 0), int(row[1] or 0)
+
     async def get_conversation_summary_slots(
         self, session_id: str, user_id: int | None = None
     ) -> dict[str, str]:

@@ -75,6 +75,19 @@ export default function Message(props: MessageProps) {
   const extractionSummary = createMemo(() => message().meta?.extraction_summary)
   const searchExtractionSummary = createMemo(() => message().meta?.search_extraction_summary)
   const conversationSummary = createMemo(() => message().meta?.conversation_summary)
+  const conversationSummaryStale = createMemo(
+    () => message().meta?.conversation_summary_stale === true
+  )
+  const conversationSummaryCoverage = createMemo(() => {
+    const m = message().meta
+    if (!m?.conversation_summary_total_turns) return ''
+    const covered = m.conversation_summary_turn_count ?? 0
+    const total = m.conversation_summary_total_turns
+    if (conversationSummaryStale()) {
+      return ` (covers ${covered} of ${total} turns; newer turns are not summarized yet)`
+    }
+    return ` (covers all ${total} turns)`
+  })
   const learnedSlots = createMemo(() => [
     ...(extractionSummary()?.slots || []),
     ...(searchExtractionSummary()?.slots || [])
@@ -177,6 +190,7 @@ export default function Message(props: MessageProps) {
               {conversationSummary() && (
                 <div class="learned-item kind-learned">
                   Summary of this conversation: {conversationSummary()}
+                  {conversationSummaryCoverage()}
                 </div>
               )}
               <For each={learnedSlots()}>

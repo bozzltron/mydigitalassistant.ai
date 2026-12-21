@@ -783,6 +783,59 @@ async def test_session_summary_endpoint_is_read_only(client, store):
     assert empty.json()["summary"] is None
 
 
+@pytest.mark.asyncio
+async def test_session_summary_endpoint_reports_watermark_and_stale(client, store):
+    """The summary endpoint reports what the summary actually covers."""
+    user = await store.create_user("summarycoverage")
+    episodes = [
+        await store.create_episode(user.id, "conv-coverage", "user", f"m{i}")
+        for i in range(4)
+    ]
+    frame = await store.create_frame(
+        name="conversation_summary_conv-coverage",
+        type="conversation_summary",
+        confidence=0.8,
+        owner_user_id=user.id,
+        source_type="summarization",
+        source_reliability=0.8,
+    )
+    for key, value in {
+        "summary": "Partial summary.",
+        "turn_count": "2",
+        "total_turns": "2",
+        "summarized_through_episode_id": str(episodes[1].id),
+    }.items():
+        await store.set_derived_slot(
+            frame_id=frame.id, key=key, value=value, source_type="summarization"
+        )
+
+    r = client.get(
+        "/chat/session/conv-coverage/summary", params={"user_id": user.id}
+    )
+    body = r.json()
+    assert body["turn_count"] == "2"
+    assert body["total_turns"] == 4
+    assert body["summarized_through_episode_id"] == episodes[1].id
+    assert body["unsummarized_turns"] == 2
+    assert body["stale"] is True
+
+    await store.set_derived_slot(
+        frame_id=frame.id,
+        key="summarized_through_episode_id",
+        value=str(episodes[-1].id),
+        source_type="summarization",
+    )
+    await store.set_derived_slot(
+        frame_id=frame.id, key="turn_count", value="4", source_type="summarization"
+    )
+    fresh = client.get(
+        "/chat/session/conv-coverage/summary", params={"user_id": user.id}
+    ).json()
+    assert fresh["turn_count"] == "4"
+    assert fresh["unsummarized_turns"] == 0
+    assert fresh["stale"] is False
+
+
 def test_db_size_reports_the_main_database_file(client):
     """T5: the Brain header reports the main DB file, not a WAL or a total."""
     from pathlib import Path

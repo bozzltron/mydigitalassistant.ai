@@ -88,6 +88,46 @@ describe('MessageList streamed bubble', () => {
     expect(document.querySelector('.learned-indicator summary')?.textContent).toContain('Found from search')
     expect(document.querySelector('.badge-brave')?.textContent).toContain('Searched via Brave')
   })
+
+  it('renders conversation summary coverage and stale state from meta', async () => {
+    let onEvent: ((e: api.StreamEvent) => void) | undefined
+    let resolveStream: (v: unknown) => void
+    const streamDone = new Promise(r => { resolveStream = r })
+    vi.mocked(api.postChatStream).mockImplementation(
+      async (_message, _session, _files, _turn, _consent, _maxness, callback) => {
+        onEvent = callback
+        return streamDone
+      }
+    )
+
+    render(() => <MessageList messages={messages} />)
+
+    const promise = postChatMessageStream('summarize this long thread', 'session-sl-1')
+    await Promise.resolve()
+
+    onEvent!({ type: 'text_delta', delta: 'Answer' })
+    onEvent!({ type: 'finalize', answer: 'Answer' })
+    onEvent!({
+      type: 'meta',
+      task_type: 'functional',
+      conversation_summary: 'We agreed on the Atlas budget.',
+      conversation_summary_stale: true,
+      conversation_summary_turn_count: 20,
+      conversation_summary_total_turns: 30,
+    })
+    resolveStream!({
+      response: 'Answer',
+      task_type: 'functional',
+      session_id: 'session-sl-1',
+    })
+    await promise
+
+    const item = document.querySelector('.learned-item')
+    expect(item?.textContent).toContain('We agreed on the Atlas budget.')
+    expect(item?.textContent).toContain(
+      'covers 20 of 30 turns; newer turns are not summarized yet'
+    )
+  })
 })
 
 describe('MessageList entrance', () => {

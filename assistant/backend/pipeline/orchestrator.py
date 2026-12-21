@@ -249,6 +249,9 @@ def _meta_event_from_response(session_id: str | None, response: "ChatResponse"):
         prompt_tokens=response.prompt_tokens,
         context_window=response.context_window,
         conversation_summary=response.conversation_summary,
+        conversation_summary_stale=response.conversation_summary_stale,
+        conversation_summary_turn_count=response.conversation_summary_turn_count,
+        conversation_summary_total_turns=response.conversation_summary_total_turns,
         generation_failed=response.generation_failed,
     )
 
@@ -315,6 +318,11 @@ class ChatResponse(BaseModel):
     # UI can show what the agent compressed about the thread. Not part of the
     # prompt.
     conversation_summary: str = ""
+    # Whether episodes exist beyond the summary's stored coverage watermark,
+    # plus the covered/total counts so the UI can say what the summary covers.
+    conversation_summary_stale: bool = False
+    conversation_summary_turn_count: int = 0
+    conversation_summary_total_turns: int = 0
     # Which terminal branch the turn ended in — more precisely: did the turn
     # produce an answer at all? True when the generation call raised, and True
     # when it returned no content (the loop then substitutes the "my working
@@ -1134,14 +1142,44 @@ class Orchestrator:
         what the agent compressed about the thread, and is never added to the
         prompt. Owner-scoped. Best-effort -- a missing frame is "not summarized".
         """
+        meta = await self._conversation_summary_meta(session_id, user_id)
+        return meta.get("conversation_summary", "")
+
+    async def _conversation_summary_meta(
+        self, session_id: str | None, user_id: int
+    ) -> dict:
+        """Summary prose plus honest coverage/stale state for the turn meta."""
         if not session_id:
-            return ""
+            return {}
         try:
             slots = await self.store.get_conversation_summary_slots(session_id, user_id)
-            return slots.get("summary") or ""
+            if not slots:
+                return {}
+            summary = slots.get("summary") or ""
+            if not summary:
+                return {}
+            try:
+                watermark = int(slots.get("summarized_through_episode_id", ""))
+            except (TypeError, ValueError):
+                watermark = None
+            total, unsummarized = await self.store.get_session_episode_counts(
+                session_id,
+                user_id=user_id,
+                after_episode_id=watermark if watermark is not None else 0,
+            )
+            try:
+                covered = int(slots.get("turn_count", "0"))
+            except (TypeError, ValueError):
+                covered = 0
+            return {
+                "conversation_summary": summary,
+                "conversation_summary_stale": unsummarized > 0,
+                "conversation_summary_turn_count": covered,
+                "conversation_summary_total_turns": total,
+            }
         except Exception as exc:
             logger.debug("Could not read the conversation summary: %s", exc)
-            return ""
+            return {}
 
     async def _render_supplied_content(
         self, system_prompt: str, extraction_summary: dict
@@ -1422,6 +1460,13 @@ class Orchestrator:
             prompt_tokens=meta.get("prompt_tokens") or 0,
             context_window=meta.get("context_window") or 0,
             conversation_summary=meta.get("conversation_summary") or "",
+            conversation_summary_stale=bool(meta.get("conversation_summary_stale")),
+            conversation_summary_turn_count=int(
+                meta.get("conversation_summary_turn_count") or 0
+            ),
+            conversation_summary_total_turns=int(
+                meta.get("conversation_summary_total_turns") or 0
+            ),
             generation_failed=bool(meta.get("generation_failed")),
         )
 
@@ -3098,6 +3143,9 @@ class Orchestrator:
         confidence, confidence_basis = compute_answer_confidence(
             outcome.memory_context.retrieved_frames, outcome.search_info
         )
+        summary_meta = await self._conversation_summary_meta(
+            session_id, request.user_id
+        )
         yield serialize_event(
             MetaEvent(
                 session_id=session_id,
@@ -3111,10 +3159,8 @@ class Orchestrator:
                 memory_context=outcome.memory_context.formatted,
                 prompt_tokens=outcome.prompt_tokens,
                 context_window=outcome.context_window,
-                conversation_summary=await self._conversation_summary(
-                    session_id, request.user_id
-                ),
                 generation_failed=outcome.generation_failed,
+                **summary_meta,
             )
         )
 

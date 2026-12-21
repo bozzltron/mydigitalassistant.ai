@@ -3177,6 +3177,8 @@ class SummarizeResponse(BaseModel):
     key_entities: list[str] | None = None
     open_questions: list[str] | None = None
     turn_count: int | None = None
+    total_turns: int | None = None
+    summarized_through_episode_id: int | None = None
     created: bool | None = None
     detail: str | None = None
 
@@ -3228,6 +3230,8 @@ async def summarize_session(
         key_entities=result.key_entities,
         open_questions=result.open_questions,
         turn_count=result.turn_count,
+        total_turns=result.total_turns,
+        summarized_through_episode_id=result.summarized_through_episode_id,
         created=result.created,
     )
 
@@ -3249,12 +3253,25 @@ async def get_session_summary(
     slots = await store.get_conversation_summary_slots(session_id, user_id)
     if not slots:
         return {"session_id": session_id, "summary": None}
+    try:
+        watermark = int(slots.get("summarized_through_episode_id", ""))
+    except (TypeError, ValueError):
+        watermark = None
+    total_episodes, unsummarized = await store.get_session_episode_counts(
+        session_id,
+        user_id=user_id,
+        after_episode_id=watermark if watermark is not None else 0,
+    )
     return {
         "session_id": session_id,
         "summary": slots.get("summary"),
         "key_entities": slots.get("key_entities"),
         "open_questions": slots.get("open_questions"),
         "turn_count": slots.get("turn_count"),
+        "total_turns": total_episodes,
+        "summarized_through_episode_id": watermark,
+        "unsummarized_turns": unsummarized,
+        "stale": unsummarized > 0,
         "date_start": slots.get("date_start"),
         "date_end": slots.get("date_end"),
     }

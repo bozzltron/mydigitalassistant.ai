@@ -1,5 +1,7 @@
 """Tests for background conversation summarization."""
 
+import json
+
 import pytest
 
 from assistant.backend.pipeline.llm_client import OllamaClient
@@ -246,6 +248,297 @@ def test_recent_episodes_text_keeps_the_tail_not_the_head():
 
     assert "turn 19" in text  # the most recent turn is kept
     assert "turn 0 " not in text  # the opening is dropped to fit
+
+
+class ChunkRecordingLLM(EmbeddingStubLLMClient):
+    """Records every summary prompt and echoes fact markers it sees."""
+
+    def __init__(self):
+        super().__init__()
+        self.prompts: list[str] = []
+
+    async def chat(
+        self,
+        messages,
+        model=None,
+        temperature=0.7,
+        format=None,
+        stream=False,
+        think=None,
+        num_predict=None,
+        num_ctx=None,
+        tools=None,
+    ):
+        from assistant.backend.pipeline.llm_client import ChatResponse
+
+        prompt = next(
+            (m.content for m in messages if getattr(m, "role", None) == "user"), ""
+        )
+        self.prompts.append(prompt)
+        markers = [
+            marker
+            for marker in ("EARLY_FACT", "MIDDLE_FACT", "LATE_FACT")
+            if marker in prompt
+        ]
+        summary = "Summary: " + " ".join(markers) if markers else "Summary: filler"
+        return ChatResponse(
+            content=json.dumps(
+                {"summary": summary, "key_entities": ["Atlas"], "open_questions": []}
+            ),
+            model="test",
+            done=True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_long_session_summarizes_every_chunk_not_only_recent_tail(store, monkeypatch):
+    """H11 regression: a long session must cover its opening and middle.
+
+    The recent-tail-only summarizer dropped early facts on 50/100-turn threads
+    while recording turn_count as the whole session, so the scheduler never
+    revisited the skipped turns.
+    """
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_chars", 260)
+
+    user = await store.create_user("longsession")
+    session_id = "long-session"
+    markers = {
+        0: "EARLY_FACT budget is 42000.",
+        15: "MIDDLE_FACT launch city is Reykjavik.",
+        29: "LATE_FACT review is Thursday.",
+    }
+    for i in range(30):
+        content = markers.get(i, f"filler turn {i} with enough text to consume budget")
+        await store.create_episode(
+            user.id, session_id, "user" if i % 2 == 0 else "assistant", content
+        )
+
+    llm = ChunkRecordingLLM()
+    result = await Summarizer(store=store, llm_client=llm).summarize_session(
+        session_id, user.id
+    )
+    assert result is not None
+    assert result.created is True
+
+    # The session was split into multiple bounded chunks and every chunk was
+    # summarized in order, including the opening and middle.
+    assert len(llm.prompts) > 1
+    assert "EARLY_FACT" in llm.prompts[0]
+    assert "LATE_FACT" not in llm.prompts[0]
+    assert "LATE_FACT" in llm.prompts[-1]
+
+    episodes = await store.get_episodes_for_session(session_id, user_id=user.id)
+    slots = await store.get_conversation_summary_slots(session_id, user.id)
+    assert slots["turn_count"] == "30"
+    assert slots["total_turns"] == "30"
+    assert slots["summarized_through_episode_id"] == str(episodes[-1].id)
+    assert result.turn_count == 30
+    assert result.total_turns == 30
+    assert result.summarized_through_episode_id == episodes[-1].id
+    assert "EARLY_FACT" in slots["summary"]
+    assert "MIDDLE_FACT" in slots["summary"]
+    assert "LATE_FACT" in slots["summary"]
+
+
+@pytest.mark.asyncio
+async def test_summary_watermark_resumes_with_only_new_episodes(store, monkeypatch):
+    """A stored watermark means the next pass reads only unsummarized turns."""
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_chars", 4000)
+
+    user = await store.create_user("watermarkuser")
+    session_id = "watermark-session"
+    for i in range(4):
+        await store.create_episode(user.id, session_id, "user", f"old-{i}")
+
+    llm = ChunkRecordingLLM()
+    summarizer = Summarizer(store=store, llm_client=llm)
+    first = await summarizer.summarize_session(session_id, user.id)
+    assert first is not None
+    first_eps = await store.get_episodes_for_session(session_id, user_id=user.id)
+    assert first.summarized_through_episode_id == first_eps[-1].id
+
+    for i in range(2):
+        await store.create_episode(user.id, session_id, "user", f"new-{i}")
+
+    second = await summarizer.summarize_session(session_id, user.id)
+    assert second is not None
+    assert "new-0" in llm.prompts[-1]
+    assert "new-1" in llm.prompts[-1]
+    assert "old-0" not in llm.prompts[-1]
+    all_eps = await store.get_episodes_for_session(session_id, user_id=user.id)
+    assert second.turn_count == 6
+    assert second.total_turns == 6
+    assert second.summarized_through_episode_id == all_eps[-1].id
+    slots = await store.get_conversation_summary_slots(session_id, user.id)
+    assert slots["turn_count"] == "6"
+    assert slots["total_turns"] == "6"
+    assert slots["summarized_through_episode_id"] == str(all_eps[-1].id)
+
+
+@pytest.mark.asyncio
+async def test_summary_respects_the_configured_output_cap(store, monkeypatch):
+    """Folding chunks must not grow the stored summary beyond the cap."""
+    from assistant.backend.config import settings
+
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_chars", 80)
+
+    user = await store.create_user("capuser")
+    session_id = "cap-session"
+    for i in range(4):
+        await store.create_episode(user.id, session_id, "user", f"m{i}")
+
+    llm = StubLLMClient()
+    llm.set_summary({"summary": "x" * 500, "key_entities": [], "open_questions": []})
+    result = await Summarizer(store=store, llm_client=llm).summarize_session(
+        session_id, user.id
+    )
+    assert result is not None
+    assert len(result.summary) <= 80
+    assert result.summary.endswith("…")
+
+
+@pytest.mark.asyncio
+async def test_run_summarization_revisits_legacy_summary_without_watermark(
+    store, monkeypatch
+):
+    """Old summary frames without a watermark are treated as stale, not current."""
+    from types import SimpleNamespace
+
+    from assistant.backend.config import settings
+    from assistant.backend.scheduler.runner import _run_summarization
+
+    monkeypatch.setattr(settings, "summarization_enabled", True)
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_sessions_per_run", 5)
+
+    llm = EmbeddingStubLLMClient()
+    orchestrator = SimpleNamespace(llm_client=llm)
+    user = await store.create_user("legacy_summary_user")
+    session_id = "legacy-summary"
+    await store.create_session_if_missing(session_id, user.id)
+    for i in range(4):
+        await store.create_episode(user.id, session_id, "user", f"m{i}")
+
+    # Simulate the pre-fix frame: claims all 4 turns but has no watermark.
+    frame = await store.create_frame(
+        name=f"conversation_summary_{session_id}",
+        type="conversation_summary",
+        confidence=0.8,
+        owner_user_id=user.id,
+        source_type="summarization",
+        source_reliability=0.8,
+    )
+    await store.set_derived_slot(
+        frame_id=frame.id, key="summary", value="LEGACY", source_type="summarization"
+    )
+    await store.set_derived_slot(
+        frame_id=frame.id, key="turn_count", value="4", source_type="summarization"
+    )
+
+    await _run_summarization(store, orchestrator)
+
+    slots = await store.get_conversation_summary_slots(session_id, user.id)
+    episodes = await store.get_episodes_for_session(session_id, user_id=user.id)
+    assert slots["summary"] != "LEGACY"
+    assert slots["summarized_through_episode_id"] == str(episodes[-1].id)
+    assert slots["turn_count"] == "4"
+    assert slots["total_turns"] == "4"
+
+
+@pytest.mark.asyncio
+async def test_run_summarization_uses_watermark_not_turn_count(store, monkeypatch):
+    """A frame claiming all turns but with an older watermark is still stale."""
+    from types import SimpleNamespace
+
+    from assistant.backend.config import settings
+    from assistant.backend.scheduler.runner import _run_summarization
+
+    monkeypatch.setattr(settings, "summarization_enabled", True)
+    monkeypatch.setattr(settings, "summarization_min_turns", 3)
+    monkeypatch.setattr(settings, "summarization_max_sessions_per_run", 5)
+
+    llm = EmbeddingStubLLMClient()
+    orchestrator = SimpleNamespace(llm_client=llm)
+    user = await store.create_user("watermark_runner_user")
+    session_id = "watermark-runner"
+    await store.create_session_if_missing(session_id, user.id)
+    episodes = [
+        await store.create_episode(user.id, session_id, "user", f"m{i}")
+        for i in range(5)
+    ]
+    frame = await store.create_frame(
+        name=f"conversation_summary_{session_id}",
+        type="conversation_summary",
+        confidence=0.8,
+        owner_user_id=user.id,
+        source_type="summarization",
+        source_reliability=0.8,
+    )
+    for key, value in {
+        "summary": "MARKER",
+        "turn_count": "5",
+        "total_turns": "5",
+        "summarized_through_episode_id": str(episodes[2].id),
+    }.items():
+        await store.set_derived_slot(
+            frame_id=frame.id, key=key, value=value, source_type="summarization"
+        )
+
+    await _run_summarization(store, orchestrator)
+
+    slots = await store.get_conversation_summary_slots(session_id, user.id)
+    assert slots["summary"] != "MARKER"
+    assert slots["summarized_through_episode_id"] == str(episodes[-1].id)
+
+
+@pytest.mark.asyncio
+async def test_conversation_summary_meta_reports_coverage_and_stale(store):
+    """Turn meta exposes the same honest coverage state as the summary API."""
+    from types import SimpleNamespace
+
+    from assistant.backend.pipeline.orchestrator import Orchestrator
+
+    user = await store.create_user("meta_summary_user")
+    session_id = "meta-summary"
+    episodes = [
+        await store.create_episode(user.id, session_id, "user", f"m{i}")
+        for i in range(4)
+    ]
+    frame = await store.create_frame(
+        name=f"conversation_summary_{session_id}",
+        type="conversation_summary",
+        confidence=0.8,
+        owner_user_id=user.id,
+        source_type="summarization",
+        source_reliability=0.8,
+    )
+    for key, value in {
+        "summary": "Summary prose.",
+        "turn_count": "2",
+        "total_turns": "2",
+        "summarized_through_episode_id": str(episodes[1].id),
+    }.items():
+        await store.set_derived_slot(
+            frame_id=frame.id, key=key, value=value, source_type="summarization"
+        )
+
+    orchestrator = SimpleNamespace(store=store)
+    meta = await Orchestrator._conversation_summary_meta(
+        orchestrator, session_id, user.id
+    )
+    assert meta == {
+        "conversation_summary": "Summary prose.",
+        "conversation_summary_stale": True,
+        "conversation_summary_turn_count": 2,
+        "conversation_summary_total_turns": 4,
+    }
 
 
 @pytest.mark.asyncio

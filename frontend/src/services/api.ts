@@ -284,6 +284,11 @@ export interface StreamEvent {
   // context meter.
   prompt_tokens?: number
   context_window?: number
+  // Stored conversation summary and honest coverage/stale state, on `meta`.
+  conversation_summary?: string
+  conversation_summary_stale?: boolean
+  conversation_summary_turn_count?: number
+  conversation_summary_total_turns?: number
 }
 
 export async function postChatStream(

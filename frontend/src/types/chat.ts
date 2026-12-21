@@ -17,6 +17,11 @@ export interface MessageMeta {
   context_window?: number
   /** This conversation's stored summary, if the agent has compressed it. */
   conversation_summary?: string
+  /** True when episodes exist beyond the summary's coverage watermark. */
+  conversation_summary_stale?: boolean
+  /** Episodes covered by the stored summary, and total episodes in the thread. */
+  conversation_summary_turn_count?: number
+  conversation_summary_total_turns?: number
   ogData?: Record<string, OgData>
   media?: MediaContent[]
   /** True while assistant text is still arriving over the stream. */

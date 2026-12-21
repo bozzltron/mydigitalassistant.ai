@@ -31,15 +31,25 @@ session's own, older than the window — is recallable.
   turns were already verbatim — true only for the last few, so turn 7+ of a
   thread was unreachable.
 
-## Summaries track the present, incrementally
+## Summaries cover every turn, incrementally
 
-`summarize_session` summarizes the **recent** turns (the tail that fits
-`summarization_max_chars`) and folds in the **prior summary**, so the result
-reflects where the conversation *is* rather than where it started.
+`summarize_session` folds **all unsummarized episodes** into the running summary
+in bounded chunks (each chunk fits `summarization_max_chars`), oldest-first, and
+records `summarized_through_episode_id` as a coverage watermark. The scheduler
+uses that watermark to find stale sessions instead of trusting a total
+`turn_count`; a legacy frame without a watermark is treated as stale and
+re-summarized once.
 
-- It previously did `episodes_text[:max_chars]` on an oldest-first list — i.e. it
-  summarized the *opening* of a long session, and regenerated the same way, so it
-  never advanced.
+- It previously read only the recent tail (the tail that fit the budget) while
+  writing `turn_count` = the whole session. On 50/100-exchange threads the
+  opening and middle facts were silently omitted, and the scheduler believed the
+  summary was current (H11, `assistant/experiments/long_conversations/`).
+- If a chunk fails partway, the summary is saved through the last successful
+  chunk and the next run resumes from the watermark rather than re-reading
+  everything or marking skipped turns covered.
+- Generated prose is capped at `summarization_max_chars`; `turn_count` is the
+  number of episodes actually covered and `total_turns` the session total at the
+  last run.
 
 ## Transparency — the user can see it
 
@@ -48,10 +58,13 @@ type, no alert, no prompt cost):
 
 - `GET /chat/session/{id}/summary` — read-only; never re-summarizes. Owner-scoped
   (`user_id` is required and the summary frame is checked against it), the same
-  rule `/chat/session/{id}/messages` follows.
-- The current session's summary rides the turn `meta` (`conversation_summary`),
-  and the chat's "What I learned" panel shows it. After a long thread is
-  summarized, the user sees it on their next turn in that conversation.
+  rule `/chat/session/{id}/messages` follows. It returns `turn_count`,
+  `total_turns`, `summarized_through_episode_id`, `unsummarized_turns` and
+  `stale` so the reader can see what the summary actually covers.
+- The current session's summary (and the same coverage/stale fields) rides the
+  turn `meta` (`conversation_summary*`), and the chat's "What I learned" panel
+  shows it with its coverage. After a long thread is summarized, the user sees
+  it on their next turn in that conversation.
 
 ## Still open (design)
 

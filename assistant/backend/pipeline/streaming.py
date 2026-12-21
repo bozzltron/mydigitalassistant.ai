@@ -178,6 +178,9 @@ class MetaEvent(ToolLoopEvent):
         prompt_tokens: int = 0,
         context_window: int = 0,
         conversation_summary: str = "",
+        conversation_summary_stale: bool = False,
+        conversation_summary_turn_count: int = 0,
+        conversation_summary_total_turns: int = 0,
         generation_failed: bool = False,
     ):
         self.type = "meta"
@@ -200,6 +203,9 @@ class MetaEvent(ToolLoopEvent):
         # user can see what the agent compressed about the thread. It rides the
         # meta, not the prompt, so it costs no context.
         self.conversation_summary = conversation_summary
+        self.conversation_summary_stale = conversation_summary_stale
+        self.conversation_summary_turn_count = conversation_summary_turn_count
+        self.conversation_summary_total_turns = conversation_summary_total_turns
         # Which terminal branch the turn ended in. Live chat degrades to a
         # readable sentence on a generation failure, which is right for a user
         # who is present -- but a *consumer* (the scheduler) needs to know the
@@ -271,6 +277,14 @@ def serialize_event(event: ToolLoopEvent) -> str:
             'conversation_summary': event.conversation_summary,
             'generation_failed': event.generation_failed,
         }
+        # Only attach coverage metadata when there is a summary; turns without
+        # one keep the same event shape they had before coverage tracking.
+        if event.conversation_summary:
+            data.update({
+                'conversation_summary_stale': event.conversation_summary_stale,
+                'conversation_summary_turn_count': event.conversation_summary_turn_count,
+                'conversation_summary_total_turns': event.conversation_summary_total_turns,
+            })
         return f"data: {json.dumps(data, default=_event_json_default)}\n\n"
     else:
         return f"data: {json.dumps({'type': 'unknown'}, default=_event_json_default)}\n\n"

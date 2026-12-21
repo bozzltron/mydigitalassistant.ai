@@ -233,7 +233,8 @@ export async function postChatMessageStream(
           // renders (Brave indicator, "what I learned", trace panel, media).
           if (session_id && (event.task_type || event.extraction_summary ||
               event.search_extraction_summary || event.search_info ||
-              event.memory_context || event.citations || event.context_window)) {
+              event.memory_context || event.citations || event.context_window ||
+              event.conversation_summary || event.conversation_summary_stale)) {
             mergeStreamingMessageMeta(session_id, assistantMessageId, {
               ...(event.task_type ? { task_type: event.task_type } : {}),
               ...(event.memory_context ? { memory_context: event.memory_context } : {}),
@@ -245,6 +246,18 @@ export async function postChatMessageStream(
               ...(event.search_info ? { search_info: event.search_info } : {}),
               ...(event.prompt_tokens ? { prompt_tokens: event.prompt_tokens } : {}),
               ...(event.context_window ? { context_window: event.context_window } : {}),
+              ...(event.conversation_summary
+                ? { conversation_summary: event.conversation_summary }
+                : {}),
+              ...(event.conversation_summary_stale !== undefined
+                ? { conversation_summary_stale: event.conversation_summary_stale }
+                : {}),
+              ...(event.conversation_summary_turn_count !== undefined
+                ? { conversation_summary_turn_count: event.conversation_summary_turn_count }
+                : {}),
+              ...(event.conversation_summary_total_turns !== undefined
+                ? { conversation_summary_total_turns: event.conversation_summary_total_turns }
+                : {}),
             })
           }
           signalNameChangeIfNeeded(event.extraction_summary)
