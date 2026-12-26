@@ -84,6 +84,15 @@ test('an existing .env with an empty key and a brain still needs the key', async
   assert.match(env, /SEARXNG_SECRET=keep-me/)
 })
 
+test('readValue accepts common .env spellings and never returns quoted wrappers', () => {
+  assert.equal(readValue('DB_KEY=abc123\n', 'DB_KEY'), 'abc123')
+  assert.equal(readValue('  DB_KEY = abc123  \r\n', 'DB_KEY'), 'abc123')
+  assert.equal(readValue('export DB_KEY="abc123"\n', 'DB_KEY'), 'abc123')
+  assert.equal(readValue("export DB_KEY='abc123'\n", 'DB_KEY'), 'abc123')
+  assert.equal(readValue('# DB_KEY=commented\nTZ=UTC\n', 'DB_KEY'), '')
+  assert.equal(readValue('OTHER_DB_KEY=abc\n', 'DB_KEY'), '')
+})
+
 test('a key added to an existing .env is honoured on the retry', async () => {
   const { source, target } = await fixture()
   await fs.mkdir(target, { recursive: true })
@@ -92,6 +101,25 @@ test('a key added to an existing .env is honoured on the retry', async () => {
   const result = await provisionStack({ sourceDir: source, targetDir: target, volumeExists: async () => true })
   assert.equal(result.needsKey, false)
   assert.equal(result.created, false)
+})
+
+test('a spaced or quoted DB_KEY in an existing .env is detected', async () => {
+  const { source, target } = await fixture()
+  await fs.mkdir(target, { recursive: true })
+  await fs.writeFile(path.join(target, '.env'), 'DB_KEY = "added-by-owner"\n')
+
+  const result = await provisionStack({ sourceDir: source, targetDir: target, volumeExists: async () => true })
+  assert.equal(result.needsKey, false)
+})
+
+test('a read error does not overwrite an existing .env', async () => {
+  const { source, target } = await fixture()
+  await fs.mkdir(path.join(target, '.env'), { recursive: true })
+
+  await assert.rejects(
+    provisionStack({ sourceDir: source, targetDir: target, volumeExists: async () => true })
+  )
+  assert.equal((await fs.stat(path.join(target, '.env'))).isDirectory(), true)
 })
 
 test('an existing brain with a supplied key provisions normally', async () => {

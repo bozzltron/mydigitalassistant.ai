@@ -41,14 +41,14 @@ actually covers the whole conversation — plus a desktop first-run checklist.**
   task prompts, map point descriptions and title modals request `spellcheck=true` with
   `lang=en`; path/code/identifier/search fields set `spellcheck=false`. No extension or
   cloud service; `docs/INPUT_HELP.md` records the audit and manual browser checks.
-- **Desktop shell 0.1.3: a real first-run setup checklist.** It now checks Docker,
+- **Desktop shell 0.1.4: a real first-run setup checklist.** It now checks Docker,
   the backend container, Ollama reachability and the required model names, shows a
   checklist with **Check again**, offers a **Pull** button for missing required models
   (Ollama's own pull API, no shell), and explains missing Docker/Compose/Ollama
   installs instead of falling back to OrbStack. The obsolete error/splash pages are
-  gone. 50 desktop tests pass; macOS 0.1.2 was built locally and 0.1.3 fixes
-  cross-platform PATH parsing for the Windows CI job (the macOS/Linux jobs already
-  succeeded).
+  gone. 53 desktop tests pass; 0.1.3 fixed cross-platform PATH parsing for the Windows
+  CI job; 0.1.4 parses common `.env` spellings (spaces around `=`, `export`, quotes,
+  CRLF) and refuses to overwrite `.env` on a read error instead of orphaning the brain.
 - **Gardener audit corrections.** The full code/tests/docs audit (`2026-12-20-gdn01`)
   corrected privacy/egress documentation to disclose that local SearXNG forwards
   queries to its configured upstream engines (Brave, Mojeek, Bing, Wikipedia,

@@ -1,6 +1,6 @@
 {
   "name": "mydigitalassistant-desktop",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "Desktop shell for the household assistant: a window on the local app, owning the Docker backend.",
   "main": "main.js",

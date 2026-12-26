@@ -29,10 +29,23 @@ function generateSecret(bytes = 32) {
 }
 
 function readValue(text, key) {
-  const line = String(text || '')
-    .split('\n')
-    .find((row) => row.startsWith(`${key}=`))
-  return line ? line.slice(key.length + 1).trim() : ''
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const normalized = line.startsWith('export ') ? line.slice(7).trim() : line
+    const eq = normalized.indexOf('=')
+    if (eq === -1 || normalized.slice(0, eq).trim() !== key) continue
+    let value = normalized.slice(eq + 1).trim()
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1)
+    }
+    return value
+  }
+  return ''
 }
 
 function envText({ searxngSecret, dbKey, tz }) {
@@ -79,7 +92,11 @@ async function provisionStack({
   let existing = null
   try {
     existing = await fs.readFile(envPath, 'utf8')
-  } catch {
+  } catch (err) {
+    // Only "not there yet" means first run. Any other read error must not be
+    // mistaken for an absent file — that would overwrite the user's DB_KEY with
+    // an empty one and orphan the existing brain.
+    if (err?.code !== 'ENOENT') throw err
     existing = null
   }
 
